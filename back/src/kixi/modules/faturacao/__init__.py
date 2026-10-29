@@ -1,0 +1,1 @@
+"""Taxa anual (RF-FAT)."""

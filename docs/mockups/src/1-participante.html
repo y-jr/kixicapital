@@ -1,0 +1,423 @@
+<!-- titulo: Kixi Capital — App do participante -->
+
+<section class="ecra web" data-nome="00 · Fundamentos do design system">
+  <div style="padding:48px 56px;display:flex;flex-direction:column;gap:28px;height:100%">
+    <div class="linha"><div class="logo" style="font-size:22px"><span class="logo-m">K</span>Kixi <b>Capital</b></div><span class="estado azul">Design system v0.1 · MVP</span></div>
+    <div class="grelha3" style="grid-template-columns:1.2fr 1fr 1fr;gap:24px">
+      <div class="cartao col12"><span class="titulo-sec">Cor</span>
+        <div class="grelha3" style="gap:10px">
+          <div class="col"><div class="amostra" style="background:#0A1F5C"></div><span class="med forte">Marinho</span><span class="peq suave">#0A1F5C · primária</span></div>
+          <div class="col"><div class="amostra" style="background:#12C48B"></div><span class="med forte">Verde</span><span class="peq suave">#12C48B · marca</span></div>
+          <div class="col"><div class="amostra" style="background:#0A7F59"></div><span class="med forte">Verde escuro</span><span class="peq suave">#0A7F59 · positivo</span></div>
+          <div class="col"><div class="amostra" style="background:#F4F6FA;border:1px solid #E2E8F0"></div><span class="med forte">Fundo</span><span class="peq suave">#F4F6FA</span></div>
+          <div class="col"><div class="amostra" style="background:#D64545"></div><span class="med forte">Alerta</span><span class="peq suave">#D64545 · erro</span></div>
+          <div class="col"><div class="amostra" style="background:#E8A317"></div><span class="med forte">Aviso</span><span class="peq suave">#E8A317 · pendente</span></div>
+        </div>
+      </div>
+      <div class="cartao col12"><span class="titulo-sec">Tipografia · Inter</span>
+        <span style="font-size:30px;font-weight:700;letter-spacing:-.02em">1.485.000,00 Kz</span><span class="peq suave">Valor destaque · 30 / Bold</span>
+        <span style="font-size:24px;font-weight:700">Título de ecrã</span><span class="peq suave">24 / Bold</span>
+        <span class="titulo-sec">Título de secção</span><span class="peq suave">16 / Bold</span>
+        <span>Texto corrente para descrições e listas.</span><span class="peq suave">14 / Regular</span>
+        <span class="rot">Rótulo de indicador</span><span class="peq suave">12 / Semi Bold · maiúsculas</span>
+      </div>
+      <div class="cartao col12"><span class="titulo-sec">Regras de conteúdo</span>
+        <div class="caixa caixa-info">{{i:info:18}}<span>Valores sempre em Kz com 2 casas: 1.500.000,00 Kz. Datas dd/mm/aaaa.</span></div>
+        <div class="caixa caixa-aviso">{{i:alerta:18}}<span>Kixikila é poupança coletiva rotativa. Nunca usar “investimento”, “rendimento” ou “desempenho”.</span></div>
+        <div class="caixa caixa-ok">{{i:escudo:18}}<span>Dados pessoais mascarados: BI 00••••••LA041, conta 0040 •••• 8901.</span></div>
+      </div>
+    </div>
+    <div class="grelha3" style="grid-template-columns:1.2fr 1fr 1fr;gap:24px">
+      <div class="cartao col12"><span class="titulo-sec">Botões</span>
+        <div class="grelha2"><div class="botao">Primário</div><div class="botao verde">Participar</div><div class="botao sec">Secundário</div><div class="botao inativo">Inativo</div><div class="botao perigo">Rejeitar</div><div class="botao fantasma">Fantasma</div></div>
+      </div>
+      <div class="cartao col12"><span class="titulo-sec">Estados</span>
+        <div class="fila" style="flex-wrap:wrap;gap:8px"><span class="estado ok">Ativa</span><span class="estado ok">Aprovada</span><span class="estado pend">Em análise</span><span class="estado pend">Por aprovar</span><span class="estado erro">Suspensa</span><span class="estado erro">Rejeitada</span><span class="estado neutro">Rascunho</span><span class="estado azul">Ordem definida</span><span class="estado neutro">Concluída</span></div>
+        <span class="titulo-sec" style="margin-top:8px">Filtros</span>
+        <div class="fila"><span class="chip sel">Compatíveis</span><span class="chip">Todas</span><span class="chip">Terciário</span></div>
+      </div>
+      <div class="cartao col12"><span class="titulo-sec">Campos e controlos</span>
+        <div class="campo"><label>N.º da conta</label><div class="entrada foco">0040 0000 1234 5678 901</div></div>
+        <div class="campo"><label>Salário validado</label><div class="entrada erro-c">850.000,00 Kz</div><span class="peq vermelho">Obrigatório para aprovar</span></div>
+        <div class="fila" style="gap:16px"><span class="tog on"><i></i></span><span class="tog"><i></i></span><span class="chk on">{{i:visto:14}}</span><span class="chk"></span><span class="radio on"></span><span class="radio"></span></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="ecra movel escuro" data-nome="01 · Boas-vindas">
+  {{sb:claro}}
+  <div class="corpo" style="padding:28px 24px 0;gap:22px">
+    <div class="logo" style="font-size:22px"><span class="logo-m">K</span>Kixi <b>Capital</b></div>
+    <div style="font-size:34px;font-weight:700;line-height:1.15;letter-spacing:-.02em;margin-top:28px">A kixikila de sempre, agora validada pelo teu banco.</div>
+    <div style="color:#C7D2FE;font-size:16px">Poupa em grupo, com débito automático e pagamento da cabeça garantido na data.</div>
+    <div class="col16" style="margin-top:16px">
+      <div class="fila" style="gap:14px"><span class="qico" style="background:rgba(255,255,255,.1);color:#12C48B">{{i:escudo}}</span><span>Cada participante é validado pelo seu banco</span></div>
+      <div class="fila" style="gap:14px"><span class="qico" style="background:rgba(255,255,255,.1);color:#12C48B">{{i:cal}}</span><span>Calendário fixo de contribuições e recebimentos</span></div>
+      <div class="fila" style="gap:14px"><span class="qico" style="background:rgba(255,255,255,.1);color:#12C48B">{{i:grupo}}</span><span>Grupos de até 6 pessoas, sem juros</span></div>
+    </div>
+  </div>
+  <div class="rodape"><div class="botao verde">Abrir conta</div><div class="botao fantasma" style="color:#fff">Já tenho conta</div></div>
+</section>
+
+<section class="ecra movel" data-nome="02 · Entrar">
+  {{sb}}
+  <div class="topo-voltar"><div class="icbtn">{{i:voltar}}</div></div>
+  <div class="corpo" style="gap:20px">
+    <div class="col8"><span style="font-size:28px;font-weight:700">Entrar</span><span class="suave">Usa o e-mail ou o telefone da tua conta Kixi.</span></div>
+    <div class="campo"><label>E-mail ou telefone</label><div class="entrada foco">{{i:telemovel:18}}923 555 121</div></div>
+    <div class="campo"><label>Palavra-passe</label><div class="entrada">{{i:cadeado:18}}••••••••••<span class="cresce"></span>{{i:olho:18}}</div></div>
+    <span class="link med" style="align-self:flex-end">Recuperar palavra-passe</span>
+    <div class="caixa caixa-info">{{i:escudo:18}}<span>A seguir enviamos um código de confirmação. A autenticação de dois fatores é obrigatória.</span></div>
+  </div>
+  <div class="rodape"><div class="botao">Continuar</div><span class="centro med suave">Ainda não tens conta? <span class="link">Abrir conta</span></span></div>
+</section>
+
+<section class="ecra movel" data-nome="03 · Código de confirmação (2FA)">
+  {{sb}}
+  <div class="topo-voltar"><div class="icbtn">{{i:voltar}}</div></div>
+  <div class="corpo" style="gap:24px">
+    <div class="circ" style="width:64px;height:64px;background:#E8EEFB;color:#0A1F5C;align-self:flex-start">{{i:mensagem:28}}</div>
+    <div class="col8"><span style="font-size:28px;font-weight:700">Confirma que és tu</span><span class="suave">Enviámos um código de 6 dígitos para +244 923 ••• 121.</span></div>
+    <div class="otp"><div>4</div><div>8</div><div>2</div><div class="foco">7</div><div></div><div></div></div>
+    <span class="centro med suave">Reenviar código em <span class="forte" style="color:#0F172A">0:42</span></span>
+    <div class="caixa caixa-aviso">{{i:info:18}}<span>Após 5 tentativas erradas a conta fica bloqueada durante 15 minutos.</span></div>
+  </div>
+  <div class="rodape"><div class="botao inativo">Confirmar</div></div>
+</section>
+
+<section class="ecra movel" data-nome="04 · Abrir conta — dados pessoais">
+  {{sb}}
+  <div class="topo-voltar"><div class="icbtn">{{i:voltar}}</div><h2>Abrir conta</h2><span class="cresce"></span><span class="peq suave">Passo 1 de 2</span></div>
+  <div class="corpo" style="gap:14px">
+    <div class="passos"><i class="f"></i><i></i></div>
+    <div class="campo"><label>Nome completo</label><div class="entrada">Joana Tchikuteni</div></div>
+    <div class="grelha2">
+      <div class="campo"><label>Data de nascimento</label><div class="entrada">14/03/1991</div></div>
+      <div class="campo"><label>Telefone</label><div class="entrada">923 555 121</div></div>
+    </div>
+    <div class="campo"><label>Bilhete de identidade</label><div class="entrada foco">004718263LA041</div><span class="ajuda">Como aparece no BI. Só o teu banco vê o número completo.</span></div>
+    <div class="campo"><label>NIF</label><div class="entrada"><span class="ph">Número de identificação fiscal</span></div></div>
+    <div class="campo"><label>E-mail</label><div class="entrada">joana.tchikuteni@email.ao</div></div>
+  </div>
+  <div class="rodape"><div class="botao">Continuar</div></div>
+</section>
+
+<section class="ecra movel" data-nome="05 · Abrir conta — banco e consentimentos">
+  {{sb}}
+  <div class="topo-voltar"><div class="icbtn">{{i:voltar}}</div><h2>Abrir conta</h2><span class="cresce"></span><span class="peq suave">Passo 2 de 2</span></div>
+  <div class="corpo" style="gap:14px">
+    <div class="passos"><i class="f"></i><i class="f"></i></div>
+    <div class="campo"><label>Banco da conta-salário</label><div class="entrada">{{i:banco:18}}BAI — Banco Angolano de Investimentos<span class="cresce"></span>{{i:seta-d:18}}</div></div>
+    <div class="campo"><label>N.º da conta</label><div class="entrada">0040 0000 1234 5678 901</div></div>
+    <div class="caixa caixa-info">{{i:info:18}}<span>O BAI confirma a titularidade da conta e o teu salário. Não te pedimos extratos nem recibos.</span></div>
+    <div class="col12" style="margin-top:4px">
+      <div class="fila" style="gap:12px;align-items:flex-start"><span class="chk on">{{i:visto:14}}</span><span class="med">Autorizo a partilha dos meus dados com o BAI para validação.</span></div>
+      <div class="fila" style="gap:12px;align-items:flex-start"><span class="chk on">{{i:visto:14}}</span><span class="med">Autorizo o débito das contribuições das kixikilas em que eu participar.</span></div>
+      <div class="fila" style="gap:12px;align-items:flex-start"><span class="chk"></span><span class="med">Aceito os <span class="link">Termos (v1.0)</span> e a <span class="link">Política de Privacidade</span>.</span></div>
+    </div>
+    <div class="campo"><label>Palavra-passe</label><div class="entrada">••••••••••</div><span class="ajuda">Mínimo 8 caracteres.</span></div>
+  </div>
+  <div class="rodape"><div class="botao inativo">Criar conta</div></div>
+</section>
+
+<section class="ecra movel" data-nome="06 · Validação bancária pendente">
+  {{sb}}
+  <div class="corpo" style="gap:22px;padding-top:32px">
+    <div class="circ a">{{i:ampulheta:40}}</div>
+    <div class="col8 centro"><span style="font-size:24px;font-weight:700">Estamos à espera do BAI</span><span class="suave">O teu banco valida a conta e o salário, normalmente em até 2 dias úteis.</span></div>
+    <div class="cartao" style="padding:18px 18px 4px">
+      <div class="tl"><div class="m"><span class="b f">{{i:visto:14}}</span><span class="t"></span></div><div class="c"><div class="forte">Conta criada</div><div class="peq suave">29/10/2026 · 14:02</div></div></div>
+      <div class="tl"><div class="m"><span class="b f">{{i:visto:14}}</span><span class="t"></span></div><div class="c"><div class="forte">Pedido enviado ao BAI</div><div class="peq suave">29/10/2026 · 14:02</div></div></div>
+      <div class="tl"><div class="m"><span class="b at"></span><span class="t"></span></div><div class="c"><div class="forte">Validação de conta e salário</div><div class="peq suave">Prazo até 03/11/2026</div></div></div>
+      <div class="tl"><div class="m"><span class="b"></span></div><div class="c"><div class="forte suave">Acesso ao mercado</div><div class="peq suave">Avisamos-te por SMS</div></div></div>
+    </div>
+  </div>
+  <div class="rodape"><div class="botao sec">Ver o mercado</div><span class="centro peq suave">Podes ver as kixikilas, mas só te candidatas depois da validação.</span></div>
+</section>
+
+<section class="ecra movel" data-nome="07 · Mercado">
+  {{sb}}
+  <div class="topo"><h1>Mercado</h1><div class="icbtn">{{i:sino}}<span class="ponto"></span></div></div>
+  <div class="corpo">
+    <div class="cartao mar col12">
+      <div class="linha"><span class="med" style="color:#C7D2FE">A tua capacidade mensal disponível</span><span class="peq" style="color:#C7D2FE">Salário validado 850.000,00</span></div>
+      <div class="col8">
+        <div class="linha med"><span>Terciário · 30%</span><span class="forte">105.000,00 Kz</span></div><div class="barra" style="background:rgba(255,255,255,.18)"><i style="width:59%;background:#12C48B"></i></div>
+        <div class="linha med"><span>Secundário · 40%</span><span class="forte">190.000,00 Kz</span></div><div class="barra" style="background:rgba(255,255,255,.18)"><i style="width:44%;background:#12C48B"></i></div>
+      </div>
+    </div>
+    <div class="fila"><span class="chip sel">Compatíveis · 3</span><span class="chip">Todas · 5</span><span class="chip">{{i:filtro:14}}Nível</span></div>
+    <div class="cartao col12">
+      <div class="linha"><div class="fila"><span class="qico azul">{{i:banco:18}}</span><div class="col"><span class="forte">K-1045 · BPC</span><span class="peq suave">Mercado terciário</span></div></div><span class="estado ok">2 vagas</span></div>
+      <div class="linha"><div class="col"><span class="peq suave">Contribuição mensal</span><span class="valor-m">100.000,00 Kz</span></div><div class="col" style="text-align:right"><span class="peq suave">Recebes</span><span class="forte positivo">594.000,00 Kz</span></div></div>
+      <div class="linha peq suave"><span>6 participantes · 6 meses</span><span>Início 01/12/2026</span></div>
+    </div>
+    <div class="cartao col12">
+      <div class="linha"><div class="fila"><span class="qico azul">{{i:banco:18}}</span><div class="col"><span class="forte">K-1048 · BFA</span><span class="peq suave">Mercado secundário</span></div></div><span class="estado pend">1 vaga</span></div>
+      <div class="linha"><div class="col"><span class="peq suave">Contribuição mensal</span><span class="valor-m">180.000,00 Kz</span></div><div class="col" style="text-align:right"><span class="peq suave">Recebes</span><span class="forte positivo">891.000,00 Kz</span></div></div>
+      <div class="linha peq suave"><span>5 participantes · 5 meses</span><span>Início 15/12/2026</span></div>
+    </div>
+  </div>
+  {{nav:mercado}}
+</section>
+
+<section class="ecra movel" data-nome="08 · Detalhe da kixikila">
+  {{sb}}
+  <div class="topo-voltar"><div class="icbtn">{{i:voltar}}</div><h2>K-1045 · BPC</h2><span class="cresce"></span><span class="estado azul">Terciário</span></div>
+  <div class="corpo">
+    <div class="col"><span class="suave med">Contribuição mensal</span><span class="valor-g">100.000,00 Kz</span></div>
+    <div class="grelha2">
+      <div class="cartao col"><span class="peq suave">Participantes</span><span class="forte">6 · faltam 2</span></div>
+      <div class="cartao col"><span class="peq suave">Duração</span><span class="forte">6 meses</span></div>
+      <div class="cartao col"><span class="peq suave">1.º débito</span><span class="forte">28/12/2026</span></div>
+      <div class="cartao col"><span class="peq suave">Último recebimento</span><span class="forte">25/05/2027</span></div>
+    </div>
+    <div class="cartao col8">
+      <span class="titulo-sec">O que recebes no teu mês</span>
+      <div class="linha med"><span class="suave">Cabeça (6 × 100.000,00)</span><span>600.000,00</span></div>
+      <div class="linha med"><span class="suave">Comissão de 1%, descontada</span><span>−6.000,00</span></div>
+      <div class="sep"></div>
+      <div class="linha"><span class="forte">Recebes</span><span class="valor-m positivo">594.000,00 Kz</span></div>
+    </div>
+    <div class="cartao col8">
+      <div class="linha"><span class="titulo-sec">Impacto na capacidade</span><span class="peq suave">Limite 255.000,00</span></div>
+      <div class="barra amarela"><i style="width:98%"></i></div>
+      <div class="linha peq"><span class="suave">Hoje 150.000,00</span><span class="forte">Com esta 250.000,00 Kz</span></div>
+    </div>
+    <div class="caixa caixa-info">{{i:info:18}}<span>Sem juros: recebes o que o grupo contribui, menos a comissão. A ordem é sorteada quando o grupo fecha.</span></div>
+  </div>
+  <div class="rodape"><div class="botao verde">Candidatar-me</div></div>
+</section>
+
+<section class="ecra movel" data-nome="09 · Escolher meses de recebimento">
+  {{sb}}
+  <div class="topo-voltar"><div class="icbtn">{{i:voltar}}</div><h2>K-1045 · BPC</h2></div>
+  <div class="corpo"><div class="col"><span class="suave med">Contribuição mensal</span><span class="valor-g">100.000,00 Kz</span></div></div>
+  <div class="sobrepor"></div>
+  <div class="folha">
+    <div class="pega"></div>
+    <div class="col8"><span style="font-size:20px;font-weight:700">Em que meses preferes receber?</span><span class="suave med">Escolhe por ordem de preferência. Se várias pessoas quiserem o mesmo mês, decide um sorteio auditável.</span></div>
+    <div class="col8">
+      <div class="linha cartao" style="padding:12px 14px;border-color:#0A1F5C;border-width:2px"><div class="col"><span class="forte">Dezembro 2026</span><span class="peq suave">Posição 1</span></div><span class="estado azul">1.ª escolha</span></div>
+      <div class="linha cartao" style="padding:12px 14px"><div class="col"><span class="forte">Janeiro 2027</span><span class="peq suave">Posição 2</span></div><span class="chk"></span></div>
+      <div class="linha cartao" style="padding:12px 14px;border-color:#0A1F5C;border-width:2px"><div class="col"><span class="forte">Fevereiro 2027</span><span class="peq suave">Posição 3</span></div><span class="estado azul">2.ª escolha</span></div>
+      <div class="linha cartao" style="padding:12px 14px"><div class="col"><span class="forte">Março 2027</span><span class="peq suave">Posição 4</span></div><span class="chk"></span></div>
+      <div class="linha cartao" style="padding:12px 14px"><div class="col"><span class="forte">Abril 2027</span><span class="peq suave">Posição 5</span></div><span class="chk"></span></div>
+      <div class="linha cartao" style="padding:12px 14px"><div class="col"><span class="forte">Maio 2027</span><span class="peq suave">Posição 6</span></div><span class="chk"></span></div>
+    </div>
+    <div class="botao verde">Submeter candidatura</div>
+  </div>
+</section>
+
+<section class="ecra movel" data-nome="10 · Candidatura enviada">
+  {{sb}}
+  <div class="corpo" style="gap:22px;padding-top:56px">
+    <div class="circ v">{{i:visto:44}}</div>
+    <div class="col8 centro"><span style="font-size:24px;font-weight:700">Candidatura enviada ao BAI</span><span class="suave">O teu banco tem até 2 dias úteis para responder. Reservámos a vaga e 100.000,00 Kz da tua capacidade.</span></div>
+    <div class="cartao col12">
+      <div class="linha"><span class="suave med">Kixikila</span><span class="forte">K-1045 · BPC</span></div>
+      <div class="linha"><span class="suave med">Contribuição</span><span class="forte">100.000,00 Kz/mês</span></div>
+      <div class="linha"><span class="suave med">Preferências</span><span class="forte">Dez 2026, Fev 2027</span></div>
+      <div class="linha"><span class="suave med">Estado</span><span class="estado pend">Em análise no banco</span></div>
+      <div class="linha"><span class="suave med">Prazo de resposta</span><span class="forte">03/11/2026</span></div>
+    </div>
+  </div>
+  <div class="rodape"><div class="botao">Ver as minhas ordens</div><div class="botao fantasma">Voltar ao mercado</div></div>
+</section>
+
+<section class="ecra movel" data-nome="11 · Carteira">
+  {{sb}}
+  <div class="topo"><h1>Carteira</h1><div class="icbtn">{{i:descarregar}}</div></div>
+  <div class="corpo">
+    <div class="cartao mar col8">
+      <span class="med" style="color:#C7D2FE">Comprometido por mês</span>
+      <span class="valor-g">150.000,00 Kz</span>
+      <div class="linha med"><span style="color:#C7D2FE">Reservado em análise</span><span class="forte">100.000,00 Kz</span></div>
+    </div>
+    <div class="grelha2">
+      <div class="cartao col"><span class="peq suave">Total contribuído</span><span class="forte">950.000,00</span></div>
+      <div class="cartao col"><span class="peq suave">Total recebido</span><span class="forte positivo">495.000,00</span></div>
+      <div class="cartao col"><span class="peq suave">Próximo débito · 25/11</span><span class="forte">150.000,00</span></div>
+      <div class="cartao col"><span class="peq suave">A receber · 25/11</span><span class="forte positivo">891.000,00</span></div>
+    </div>
+    <div class="linha"><span class="titulo-sec">Movimentos</span><span class="link med">Ver todos</span></div>
+    <div class="cartao" style="padding:4px 16px">
+      <div class="mov"><span class="ico">{{i:saida-s:18}}</span><div class="col cresce"><span class="forte med">Contribuição K-1041</span><span class="peq suave">26/10/2026 · ciclo 3 de 6</span></div><span class="forte med">−150.000,00</span></div>
+      <div class="mov"><span class="ico">{{i:saida-s:18}}</span><div class="col cresce"><span class="forte med">Contribuição K-1041</span><span class="peq suave">25/09/2026 · ciclo 2 de 6</span></div><span class="forte med">−150.000,00</span></div>
+      <div class="mov"><span class="ico rec">{{i:entrada-s:18}}</span><div class="col cresce"><span class="forte med">Recebimento K-0987</span><span class="peq suave">25/06/2026 · comissão 5.000,00</span></div><span class="forte med positivo">+495.000,00</span></div>
+      <div class="mov"><span class="ico">{{i:ficheiro:18}}</span><div class="col cresce"><span class="forte med">Taxa anual 2026</span><span class="peq suave">05/05/2026</span></div><span class="forte med">−1.000,00</span></div>
+    </div>
+  </div>
+  {{nav:carteira}}
+</section>
+
+<section class="ecra movel" data-nome="12 · Ordens em curso">
+  {{sb}}
+  <div class="topo"><h1>Ordens</h1></div>
+  <div class="corpo">
+    <div class="seg"><div class="sel">Em curso · 2</div><div>Concluídas · 1</div></div>
+    <div class="cartao col12" style="border-color:#12C48B;border-width:2px">
+      <div class="linha"><div class="col"><span class="forte">K-1041 · BAI</span><span class="peq suave">Terciário · 150.000,00 Kz/mês</span></div><span class="estado ok">Ativa</span></div>
+      <div class="caixa caixa-ok">{{i:estrela:18}}<span><b>Este mês recebes 891.000,00 Kz</b> a 25/11/2026. És a posição 4 de 6.</span></div>
+      <div class="col8"><div class="linha peq"><span class="suave">Contribuições pagas</span><span class="forte">3 de 6</span></div><div class="barra"><i style="width:50%"></i></div></div>
+      <div class="linha med"><span class="suave">Próximo débito</span><span class="forte">25/11/2026 · 150.000,00</span></div>
+      <span class="link med">Ver calendário {{i:seta-d:14}}</span>
+    </div>
+    <div class="cartao col12">
+      <div class="linha"><div class="col"><span class="forte">K-1045 · BPC</span><span class="peq suave">Terciário · 100.000,00 Kz/mês</span></div><span class="estado pend">Em análise</span></div>
+      <div class="linha med"><span class="suave">Preferências</span><span class="forte">Dez 2026, Fev 2027</span></div>
+      <div class="linha med"><span class="suave">Resposta do BAI até</span><span class="forte">03/11/2026</span></div>
+      <div class="botao perigo-sec p" style="width:100%">Desistir da candidatura</div>
+    </div>
+  </div>
+  {{nav:ordens}}
+</section>
+
+<section class="ecra movel" data-nome="13 · Calendário da kixikila">
+  {{sb}}
+  <div class="topo-voltar"><div class="icbtn">{{i:voltar}}</div><h2>K-1041 · calendário</h2></div>
+  <div class="corpo">
+    <div class="cartao linha"><div class="col"><span class="peq suave">Cabeça líquida por mês</span><span class="valor-m">891.000,00 Kz</span></div><div class="col" style="text-align:right"><span class="peq suave">Débito mensal</span><span class="forte">150.000,00</span></div></div>
+    <div class="cartao" style="padding:18px 18px 4px">
+      <div class="tl"><div class="m"><span class="b f">{{i:visto:14}}</span><span class="t"></span></div><div class="c linha"><div class="col"><span class="forte">Agosto 2026</span><span class="peq suave">Posição 1 recebeu</span></div><span class="estado ok">Pago</span></div></div>
+      <div class="tl"><div class="m"><span class="b f">{{i:visto:14}}</span><span class="t"></span></div><div class="c linha"><div class="col"><span class="forte">Setembro 2026</span><span class="peq suave">Posição 2 recebeu</span></div><span class="estado ok">Pago</span></div></div>
+      <div class="tl"><div class="m"><span class="b f">{{i:visto:14}}</span><span class="t"></span></div><div class="c linha"><div class="col"><span class="forte">Outubro 2026</span><span class="peq suave">26/10 · dia 25 foi domingo</span></div><span class="estado ok">Pago</span></div></div>
+      <div class="tl"><div class="m"><span class="b eu">{{i:estrela:14}}</span><span class="t"></span></div><div class="c linha"><div class="col"><span class="forte">Novembro 2026 · tu</span><span class="peq suave">25/11 · recebes 891.000,00</span></div><span class="estado azul">A seguir</span></div></div>
+      <div class="tl"><div class="m"><span class="b"></span><span class="t"></span></div><div class="c linha"><div class="col"><span class="forte">Dezembro 2026</span><span class="peq suave">Posição 5</span></div><span class="estado neutro">Agendado</span></div></div>
+      <div class="tl"><div class="m"><span class="b"></span></div><div class="c linha"><div class="col"><span class="forte">Janeiro 2027</span><span class="peq suave">Posição 6</span></div><span class="estado neutro">Agendado</span></div></div>
+    </div>
+    <div class="caixa caixa-info">{{i:banco:18}}<span>Mandato de débito ativo na conta BAI 0040 •••• 8901. Aceite a 28/07/2026.</span></div>
+  </div>
+</section>
+
+<section class="ecra movel" data-nome="14 · Mandato de débito">
+  {{sb}}
+  <div class="topo-voltar"><div class="icbtn">{{i:voltar}}</div><h2>Mandato de débito</h2></div>
+  <div class="corpo" style="gap:14px">
+    <div class="caixa caixa-ok">{{i:visto:18}}<span><b>O BAI aprovou a tua candidatura.</b> O sorteio colocou-te na posição 3 (a tua 2.ª escolha).</span></div>
+    <div class="cartao col12">
+      <span class="titulo-sec">Autorizas o débito mensal</span>
+      <div class="linha med"><span class="suave">Kixikila</span><span class="forte">K-1045 · BPC</span></div>
+      <div class="linha med"><span class="suave">Valor de cada débito</span><span class="forte">100.000,00 Kz</span></div>
+      <div class="linha med"><span class="suave">Conta</span><span class="forte">BAI 0040 •••• 8901</span></div>
+      <div class="linha med"><span class="suave">Datas</span><span class="forte">Dia 25 · Dez 2026 a Mai 2027</span></div>
+      <div class="linha med"><span class="suave">Total de débitos</span><span class="forte">6 · 600.000,00 Kz</span></div>
+      <div class="sep"></div>
+      <div class="linha"><span class="forte">Recebes a 25/02/2027</span><span class="valor-m positivo">594.000,00 Kz</span></div>
+    </div>
+    <div class="fila" style="gap:12px;align-items:flex-start"><span class="chk on">{{i:visto:14}}</span><span class="med">Li e autorizo o BAI a debitar as contribuições nas datas indicadas.</span></div>
+    <div class="caixa caixa-aviso">{{i:info:18}}<span>Depois de assinares, a ordem fica fixa. Se uma contribuição falhar, o pagamento do grupo nesse mês é suspenso.</span></div>
+  </div>
+  <div class="rodape"><div class="botao">Assinar mandato</div></div>
+</section>
+
+<section class="ecra movel" data-nome="15 · Notificações">
+  {{sb}}
+  <div class="topo-voltar"><div class="icbtn">{{i:voltar}}</div><h2>Notificações</h2><span class="cresce"></span><span class="link med">Marcar lidas</span></div>
+  <div class="corpo" style="gap:8px">
+    <span class="rot">Hoje</span>
+    <div class="cartao fila" style="gap:12px;align-items:flex-start"><span class="qico aviso">{{i:cal:18}}</span><div class="col cresce"><span class="forte med">Débito de 150.000,00 Kz em 3 dias</span><span class="peq suave">K-1041 · 25/11/2026 · conta BAI •••• 8901</span></div><span class="ponto" style="position:static;margin-top:6px"></span></div>
+    <div class="cartao fila" style="gap:12px;align-items:flex-start"><span class="qico azul">{{i:dado:18}}</span><div class="col cresce"><span class="forte med">Sorteio feito: posição 3 na K-1045</span><span class="peq suave">Recebes a 25/02/2027. Assina o mandato para ativar.</span></div><span class="ponto" style="position:static;margin-top:6px"></span></div>
+    <span class="rot" style="margin-top:8px">Esta semana</span>
+    <div class="cartao fila" style="gap:12px;align-items:flex-start"><span class="qico rec">{{i:visto:18}}</span><div class="col cresce"><span class="forte med">O BAI aprovou a tua candidatura</span><span class="peq suave">K-1045 · 30/10/2026</span></div></div>
+    <div class="cartao fila" style="gap:12px;align-items:flex-start"><span class="qico rec">{{i:escudo:18}}</span><div class="col cresce"><span class="forte med">Conta validada pelo BAI</span><span class="peq suave">Já podes candidatar-te · 30/10/2026</span></div></div>
+    <span class="rot" style="margin-top:8px">Anteriores</span>
+    <div class="cartao fila" style="gap:12px;align-items:flex-start"><span class="qico rec">{{i:entrada-s:18}}</span><div class="col cresce"><span class="forte med">Recebeste 495.000,00 Kz</span><span class="peq suave">K-0987 · 25/06/2026</span></div></div>
+    <div class="cartao fila" style="gap:12px;align-items:flex-start"><span class="qico">{{i:ficheiro:18}}</span><div class="col cresce"><span class="forte med">Taxa anual 2026 cobrada: 1.000,00 Kz</span><span class="peq suave">05/05/2026</span></div></div>
+  </div>
+</section>
+
+<section class="ecra movel" data-nome="16 · Perfil e segurança">
+  {{sb}}
+  <div class="topo"><h1>Perfil</h1></div>
+  <div class="corpo">
+    <div class="cartao fila" style="gap:14px"><span class="av g">JT</span><div class="col cresce"><span class="forte" style="font-size:17px">Joana Tchikuteni</span><span class="peq suave">Conta KXC-2026-098341</span><span class="estado ok" style="margin-top:4px;align-self:flex-start">Validada pelo BAI</span></div></div>
+    <div class="cartao col12">
+      <div class="linha med"><span class="suave">Salário validado</span><span class="forte">850.000,00 Kz</span></div>
+      <div class="linha med"><span class="suave">Conta</span><span class="forte">BAI 0040 •••• 8901</span></div>
+      <div class="linha med"><span class="suave">Revalidação</span><span class="forte">até 30/10/2027</span></div>
+    </div>
+    <span class="rot">Segurança</span>
+    <div class="cartao col12">
+      <div class="linha"><div class="fila">{{i:chave:18}}<span class="med forte">Dois fatores</span></div><span class="estado ok">Obrigatório</span></div>
+      <div class="linha"><div class="fila">{{i:digital:18}}<span class="med forte">Desbloqueio biométrico</span></div><span class="tog"><i></i></span></div>
+      <div class="linha"><div class="fila">{{i:cadeado:18}}<span class="med forte">Alterar palavra-passe</span></div>{{i:seta-d:18}}</div>
+    </div>
+    <span class="rot">Notificações</span>
+    <div class="cartao col12">
+      <div class="linha"><span class="med forte">SMS de débitos e recebimentos</span><span class="tog on"><i></i></span></div>
+      <div class="linha"><span class="med forte">Alertas de novas kixikilas</span><span class="tog on"><i></i></span></div>
+    </div>
+    <div class="fila vermelho forte med" style="padding:4px 2px">{{i:sair:18}}Terminar sessão</div>
+  </div>
+  {{nav:perfil}}
+</section>
+
+<section class="ecra movel" data-nome="17 · Erro — excede a capacidade">
+  {{sb}}
+  <div class="topo"><h1>Mercado</h1><div class="icbtn">{{i:sino}}</div></div>
+  <div class="corpo"><div class="cartao" style="height:180px"></div><div class="cartao" style="height:160px"></div></div>
+  <div class="sobrepor"></div>
+  <div class="dialogo" style="left:20px;right:20px;top:170px">
+    <div class="circ" style="width:56px;height:56px;background:#FDECEC;color:#B42318;align-self:flex-start">{{i:alerta:28}}</div>
+    <div class="col8"><span style="font-size:20px;font-weight:700">Esta kixikila excede a tua capacidade</span><span class="suave med">No mercado primário podes comprometer até 50% do salário validado.</span></div>
+    <div class="col8">
+      <div class="linha med"><span class="suave">Já comprometido</span><span class="forte">150.000,00</span></div>
+      <div class="linha med"><span class="suave">K-1052 · BAI</span><span class="forte">+ 400.000,00</span></div>
+      <div class="sep"></div>
+      <div class="linha med"><span class="forte">Total</span><span class="forte vermelho">550.000,00 Kz</span></div>
+      <div class="linha med"><span class="suave">Limite (50% de 850.000,00)</span><span class="forte">425.000,00 Kz</span></div>
+    </div>
+    <div class="botao">Ver kixikilas compatíveis</div>
+    <div class="botao fantasma" style="height:40px">Fechar</div>
+  </div>
+</section>
+
+<section class="ecra movel" data-nome="18 · Sem resultados e sem ligação">
+  {{sb}}
+  <div class="caixa caixa-aviso" style="border-radius:0;padding:10px 20px">{{i:sem-rede:18}}<span><b>Sem ligação.</b> A mostrar dados das 14:02.</span><span class="cresce"></span>{{i:atualizar:18}}</div>
+  <div class="topo" style="padding-top:14px"><h1>Mercado</h1><div class="icbtn">{{i:sino}}</div></div>
+  <div class="corpo">
+    <div class="fila"><span class="chip sel">Compatíveis · 0</span><span class="chip">Todas · 2</span><span class="chip">{{i:filtro:14}}Primário</span></div>
+    <div class="col16 centro" style="padding:56px 12px 0">
+      <div class="circ c">{{i:lupa:40}}</div>
+      <span style="font-size:20px;font-weight:700">Ainda não há kixikilas compatíveis</span>
+      <span class="suave">Com a tua capacidade atual não há grupos abertos no mercado primário. Avisamos-te quando surgir um.</span>
+      <div class="botao sec" style="width:auto;padding:0 20px">{{i:sino:18}}Ativar alertas de mercado</div>
+      <span class="link med">Ver todos os níveis</span>
+    </div>
+  </div>
+  {{nav:mercado}}
+</section>
+
+<section class="ecra web" data-nome="19 · Mercado — versão web">
+  <div class="nav-web"><div class="logo"><span class="logo-m">K</span>Kixi <b>Capital</b></div><a class="ativo">Mercado</a><a>Carteira</a><a>Ordens</a><a>Perfil</a><span class="cresce"></span><div class="icbtn">{{i:sino}}<span class="ponto"></span></div><span class="av">JT</span></div>
+  <div style="flex:1;display:grid;grid-template-columns:1fr 360px;gap:28px;padding:32px 48px">
+    <div class="col16">
+      <div class="cab-pag"><div><h1>Mercado</h1><p>Kixikilas abertas, avaliadas pela tua capacidade financeira.</p></div><div class="filtros"><span class="chip sel">Compatíveis · 3</span><span class="chip">Todas · 5</span><span class="chip">Terciário</span><span class="chip">Secundário</span><span class="chip">Primário</span></div></div>
+      <div class="grelha3">
+        <div class="cartao col12"><div class="linha"><span class="forte">K-1045 · BPC</span><span class="estado ok">2 vagas</span></div><span class="estado azul" style="align-self:flex-start">Terciário</span><div class="col"><span class="peq suave">Contribuição mensal</span><span class="valor-m">100.000,00 Kz</span></div><div class="linha med"><span class="suave">Recebes</span><span class="forte positivo">594.000,00</span></div><div class="linha peq suave"><span>6 pessoas · 6 meses</span><span>Início 01/12/2026</span></div><div class="botao verde p" style="width:100%">Participar</div></div>
+        <div class="cartao col12"><div class="linha"><span class="forte">K-1048 · BFA</span><span class="estado pend">1 vaga</span></div><span class="estado azul" style="align-self:flex-start">Secundário</span><div class="col"><span class="peq suave">Contribuição mensal</span><span class="valor-m">180.000,00 Kz</span></div><div class="linha med"><span class="suave">Recebes</span><span class="forte positivo">891.000,00</span></div><div class="linha peq suave"><span>5 pessoas · 5 meses</span><span>Início 15/12/2026</span></div><div class="botao verde p" style="width:100%">Participar</div></div>
+        <div class="cartao col12"><div class="linha"><span class="forte">K-1044 · Atlântico</span><span class="estado ok">3 vagas</span></div><span class="estado azul" style="align-self:flex-start">Terciário</span><div class="col"><span class="peq suave">Contribuição mensal</span><span class="valor-m">80.000,00 Kz</span></div><div class="linha med"><span class="suave">Recebes</span><span class="forte positivo">316.800,00</span></div><div class="linha peq suave"><span>4 pessoas · 4 meses</span><span>Início 05/01/2027</span></div><div class="botao verde p" style="width:100%">Participar</div></div>
+        <div class="cartao bloq col12"><div class="linha"><span class="forte suave">K-1052 · BAI</span><span class="estado neutro">{{i:cadeado:12}} Fora da capacidade</span></div><span class="estado neutro" style="align-self:flex-start">Primário</span><div class="col"><span class="peq suave">Contribuição mensal</span><span class="valor-m suave">400.000,00 Kz</span></div><div class="linha med"><span class="suave">Recebes</span><span class="forte suave">2.376.000,00</span></div><div class="linha peq suave"><span>6 pessoas · 6 meses</span><span>Início 01/12/2026</span></div><div class="caixa caixa-erro" style="padding:8px 10px">Excede o limite de 50% do salário</div></div>
+        <div class="cartao bloq col12"><div class="linha"><span class="forte suave">K-1047 · BIC</span><span class="estado neutro">{{i:cadeado:12}} Fora da capacidade</span></div><span class="estado neutro" style="align-self:flex-start">Secundário</span><div class="col"><span class="peq suave">Contribuição mensal</span><span class="valor-m suave">300.000,00 Kz</span></div><div class="linha med"><span class="suave">Recebes</span><span class="forte suave">1.782.000,00</span></div><div class="linha peq suave"><span>6 pessoas · 6 meses</span><span>Início 10/12/2026</span></div><div class="caixa caixa-erro" style="padding:8px 10px">Excede o limite de 40% do salário</div></div>
+      </div>
+    </div>
+    <div class="col16">
+      <div class="cartao mar col12"><span class="med" style="color:#C7D2FE">Capacidade mensal disponível</span>
+        <div class="col8">
+          <div class="linha med"><span>Terciário · 30%</span><span class="forte">105.000,00</span></div><div class="barra" style="background:rgba(255,255,255,.18)"><i style="width:59%;background:#12C48B"></i></div>
+          <div class="linha med"><span>Secundário · 40%</span><span class="forte">190.000,00</span></div><div class="barra" style="background:rgba(255,255,255,.18)"><i style="width:44%;background:#12C48B"></i></div>
+          <div class="linha med"><span>Primário · 50%</span><span class="forte">275.000,00</span></div><div class="barra" style="background:rgba(255,255,255,.18)"><i style="width:35%;background:#12C48B"></i></div>
+        </div>
+        <span class="peq" style="color:#C7D2FE">Salário validado pelo BAI: 850.000,00 Kz · compromisso atual 150.000,00</span>
+      </div>
+      <div class="cartao col12"><span class="titulo-sec">Como funciona</span>
+        <div class="fila med" style="align-items:flex-start;gap:10px"><span class="qico azul">{{i:escudo:18}}</span><span>O teu banco aprova a candidatura e confirma a capacidade.</span></div>
+        <div class="fila med" style="align-items:flex-start;gap:10px"><span class="qico azul">{{i:dado:18}}</span><span>Quando o grupo fecha, a ordem de recebimento é sorteada segundo as preferências.</span></div>
+        <div class="fila med" style="align-items:flex-start;gap:10px"><span class="qico azul">{{i:cal:18}}</span><span>Todos os meses o banco debita a contribuição e um participante recebe a cabeça, menos 1%.</span></div>
+      </div>
+    </div>
+  </div>
+</section>

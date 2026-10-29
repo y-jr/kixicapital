@@ -1,0 +1,13 @@
+/// Cliente da API Kixi, sessão e modelos partilhados pelas 3 apps.
+///
+/// Os modelos e o cliente serão gerados a partir do OpenAPI do backend
+/// (`/openapi.json`) assim que os endpoints estabilizarem; até lá são escritos à mão.
+library;
+
+export 'src/api/cliente_api.dart';
+export 'src/api/problema_api.dart';
+export 'src/auth/sessao.dart';
+export 'src/config.dart';
+export 'src/modelos/kixikila.dart';
+export 'src/modelos/papel.dart';
+export 'src/providers.dart';

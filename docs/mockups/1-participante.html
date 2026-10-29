@@ -1,0 +1,636 @@
+<!doctype html><html lang="pt"><head><meta charset="utf-8"><title>Kixi Capital — App do participante</title><style>:root {
+  --marinho: #0A1F5C; --marinho-2: #14307F; --verde: #12C48B; --verde-esc: #0A7F59;
+  --verde-claro: #E3F8F0; --fundo: #F4F6FA; --texto: #0F172A; --suave: #64748B;
+  --linha: #E2E8F0; --alerta: #D64545; --alerta-claro: #FDECEC; --aviso: #9A6412;
+  --aviso-claro: #FDF3E1; --info-claro: #E8EEFB;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { font-family: Inter, 'Segoe UI', Arial, sans-serif; background: #D9DFE8; color: var(--texto);
+  padding: 48px; font-size: 14px; line-height: 1.4; }
+.quadro { display: flex; flex-wrap: wrap; gap: 56px; align-items: flex-start; }
+.peca figcaption { font-weight: 600; font-size: 16px; color: #334155; margin-bottom: 12px; }
+.ic { flex: none; }
+
+/* ecrãs */
+.ecra { background: var(--fundo); overflow: hidden; position: relative; display: flex; flex-direction: column; }
+.movel { width: 390px; height: 844px; }
+.desk { width: 1440px; height: 900px; flex-direction: row; }
+.web { width: 1440px; height: 900px; }
+.sb { height: 44px; flex: none; display: flex; justify-content: space-between; align-items: center;
+  padding: 0 26px; font-weight: 600; font-size: 15px; }
+.bat { width: 25px; height: 12px; border: 2px solid currentColor; border-radius: 4px; opacity: .8; }
+.escuro { background: var(--marinho); color: #fff; }
+.topo { display: flex; align-items: center; justify-content: space-between; padding: 6px 20px 14px; flex: none; }
+.topo h1 { font-size: 24px; font-weight: 700; letter-spacing: -.01em; }
+.topo-voltar { display: flex; align-items: center; gap: 12px; padding: 6px 20px 14px; flex: none; }
+.topo-voltar h2 { font-size: 18px; font-weight: 700; }
+.icbtn { width: 40px; height: 40px; border-radius: 12px; background: #fff; border: 1px solid var(--linha);
+  display: flex; align-items: center; justify-content: center; color: var(--texto); position: relative; flex: none; }
+.ponto { position: absolute; top: 8px; right: 9px; width: 8px; height: 8px; border-radius: 50%; background: var(--alerta); }
+.corpo { flex: 1; padding: 0 20px 16px; display: flex; flex-direction: column; gap: 12px; overflow: hidden; }
+.rodape { padding: 12px 20px 34px; display: flex; flex-direction: column; gap: 10px; flex: none; }
+.nav { height: 84px; flex: none; background: #fff; border-top: 1px solid var(--linha); display: flex;
+  justify-content: space-around; padding: 8px 8px 22px; }
+.nav a { display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 12px; color: var(--suave);
+  text-decoration: none; width: 76px; }
+.nav .pil { width: 56px; height: 30px; border-radius: 15px; display: flex; align-items: center; justify-content: center; }
+.nav a.ativo { color: var(--marinho); font-weight: 700; }
+.nav a.ativo .pil { background: var(--info-claro); }
+
+/* tipografia e utilitários */
+.titulo-sec { font-size: 16px; font-weight: 700; }
+.suave { color: var(--suave); }
+.peq { font-size: 12px; }
+.med { font-size: 13px; }
+.forte { font-weight: 700; }
+.valor-g { font-size: 30px; font-weight: 700; letter-spacing: -.02em; }
+.valor-m { font-size: 20px; font-weight: 700; letter-spacing: -.01em; }
+.positivo { color: var(--verde-esc); }
+.vermelho { color: #B42318; }
+.linha { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.fila { display: flex; align-items: center; gap: 8px; }
+.col { display: flex; flex-direction: column; gap: 4px; }
+.col8 { display: flex; flex-direction: column; gap: 8px; }
+.col12 { display: flex; flex-direction: column; gap: 12px; }
+.col16 { display: flex; flex-direction: column; gap: 16px; }
+.grelha2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.grelha3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 16px; }
+.sep { height: 1px; background: var(--linha); flex: none; }
+.centro { text-align: center; align-items: center; }
+.mono { font-family: Consolas, 'Courier New', monospace; font-size: 12.5px; }
+.cresce { flex: 1; }
+
+/* logótipo */
+.logo { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 18px; }
+.logo-m { width: 32px; height: 32px; border-radius: 9px; background: var(--verde); color: var(--marinho);
+  display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 18px; }
+.logo b { color: var(--verde); font-weight: 700; }
+
+/* componentes */
+.cartao { background: #fff; border: 1px solid var(--linha); border-radius: 16px; padding: 16px; }
+.cartao.mar { background: var(--marinho); color: #fff; border-color: var(--marinho); }
+.cartao.bloq { background: #F8FAFC; }
+.botao { height: 52px; border-radius: 14px; background: var(--marinho); color: #fff; font-weight: 600; font-size: 16px;
+  display: flex; align-items: center; justify-content: center; gap: 8px; border: none; width: 100%; flex: none; }
+.botao.verde { background: var(--verde-esc); }
+.botao.sec { background: #fff; color: var(--marinho); border: 1.5px solid var(--marinho); }
+.botao.fantasma { background: transparent; color: var(--marinho); }
+.botao.perigo { background: var(--alerta); }
+.botao.perigo-sec { background: #fff; color: #B42318; border: 1.5px solid #F3B8B8; }
+.botao.inativo { background: #CBD5E1; color: #fff; }
+.botao.p { height: 40px; font-size: 14px; border-radius: 10px; width: auto; padding: 0 16px; }
+.link { color: var(--marinho); font-weight: 600; }
+.campo { display: flex; flex-direction: column; gap: 6px; }
+.campo label { font-size: 13px; font-weight: 600; color: #334155; }
+.entrada { height: 48px; border: 1.5px solid var(--linha); border-radius: 12px; background: #fff; display: flex;
+  align-items: center; padding: 0 14px; gap: 10px; color: var(--texto); font-size: 15px; }
+.entrada.foco { border-color: var(--marinho); box-shadow: 0 0 0 3px rgba(10, 31, 92, .12); }
+.entrada.erro-c { border-color: var(--alerta); }
+.entrada .ph { color: #94A3B8; }
+.entrada.area-t { height: 96px; align-items: flex-start; padding-top: 12px; }
+.ajuda { font-size: 12px; color: var(--suave); }
+.estado { display: inline-flex; align-items: center; height: 26px; padding: 0 10px; border-radius: 999px;
+  font-size: 12px; font-weight: 600; white-space: nowrap; flex: none; }
+.ok { background: var(--verde-claro); color: var(--verde-esc); }
+.pend { background: var(--aviso-claro); color: var(--aviso); }
+.erro { background: var(--alerta-claro); color: #B42318; }
+.neutro { background: #EEF2F7; color: #475569; }
+.azul { background: var(--info-claro); color: var(--marinho); }
+.chip { height: 34px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--linha); background: #fff;
+  display: inline-flex; align-items: center; font-size: 13px; font-weight: 600; color: #334155; gap: 6px; flex: none; }
+.chip.sel { background: var(--marinho); color: #fff; border-color: var(--marinho); }
+.barra { height: 8px; background: #E2E8F0; border-radius: 99px; overflow: hidden; }
+.barra i { display: block; height: 100%; background: var(--verde-esc); border-radius: 99px; }
+.barra.amarela i { background: #E8A317; }
+.barra.marinha i { background: var(--marinho); }
+.barra.vermelha i { background: var(--alerta); }
+.mov { display: flex; align-items: center; gap: 12px; padding: 11px 0; border-bottom: 1px solid var(--linha); }
+.mov:last-child { border-bottom: none; }
+.mov .ico, .qico { width: 38px; height: 38px; border-radius: 11px; display: flex; align-items: center; justify-content: center;
+  background: #EEF2F7; color: #475569; flex: none; }
+.ico.rec, .qico.rec { background: var(--verde-claro); color: var(--verde-esc); }
+.qico.azul { background: var(--info-claro); color: var(--marinho); }
+.qico.aviso { background: var(--aviso-claro); color: var(--aviso); }
+.qico.mau { background: var(--alerta-claro); color: #B42318; }
+.caixa { border-radius: 12px; padding: 12px 14px; display: flex; gap: 10px; font-size: 13px; align-items: flex-start; }
+.caixa-info { background: var(--info-claro); color: #1E3A8A; }
+.caixa-aviso { background: var(--aviso-claro); color: #7A4F0E; }
+.caixa-erro { background: var(--alerta-claro); color: #8F1D14; }
+.caixa-ok { background: var(--verde-claro); color: #075E43; }
+.tog { width: 44px; height: 26px; border-radius: 99px; background: #CBD5E1; position: relative; flex: none; }
+.tog i { position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; }
+.tog.on { background: var(--verde-esc); }
+.tog.on i { left: 21px; }
+.chk { width: 22px; height: 22px; border-radius: 6px; border: 2px solid #CBD5E1; display: flex; align-items: center;
+  justify-content: center; flex: none; background: #fff; color: #fff; }
+.chk.on { background: var(--marinho); border-color: var(--marinho); }
+.radio { width: 20px; height: 20px; border-radius: 50%; border: 2px solid #CBD5E1; flex: none; background: #fff; position: relative; }
+.radio.on { border: 6px solid var(--marinho); }
+.av { width: 36px; height: 36px; border-radius: 50%; background: var(--info-claro); color: var(--marinho); font-weight: 700;
+  display: flex; align-items: center; justify-content: center; font-size: 13px; flex: none; }
+.av.g { width: 64px; height: 64px; font-size: 22px; }
+.sobrepor { position: absolute; top: 0; left: 0; right: 0; bottom: 0; background: rgba(15, 23, 42, .5); }
+.folha { position: absolute; left: 0; right: 0; bottom: 0; background: #fff; border-radius: 24px 24px 0 0;
+  padding: 12px 20px 34px; display: flex; flex-direction: column; gap: 14px; }
+.pega { width: 40px; height: 5px; border-radius: 9px; background: #CBD5E1; align-self: center; }
+.dialogo { position: absolute; background: #fff; border-radius: 20px; padding: 24px; display: flex; flex-direction: column;
+  gap: 16px; box-shadow: 0 24px 60px rgba(15, 23, 42, .25); }
+.otp { display: flex; gap: 10px; justify-content: center; }
+.otp div { width: 48px; height: 56px; border-radius: 12px; border: 1.5px solid var(--linha); background: #fff;
+  display: flex; align-items: center; justify-content: center; font-size: 22px; font-weight: 700; }
+.otp div.foco { border-color: var(--marinho); box-shadow: 0 0 0 3px rgba(10, 31, 92, .12); }
+.passos { display: flex; gap: 6px; }
+.passos i { flex: 1; height: 5px; border-radius: 9px; background: #E2E8F0; }
+.passos i.f { background: var(--marinho); }
+.circ { width: 88px; height: 88px; border-radius: 50%; display: flex; align-items: center; justify-content: center; align-self: center; }
+.circ.v { background: var(--verde-claro); color: var(--verde-esc); }
+.circ.a { background: var(--aviso-claro); color: var(--aviso); }
+.circ.c { background: #EEF2F7; color: #64748B; }
+.tl { display: flex; gap: 12px; }
+.tl .m { display: flex; flex-direction: column; align-items: center; width: 24px; flex: none; }
+.tl .b { width: 24px; height: 24px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+  background: #E2E8F0; color: #fff; flex: none; }
+.tl .b.f { background: var(--verde-esc); }
+.tl .b.at { background: #fff; border: 3px solid #E8A317; }
+.tl .b.eu { background: var(--marinho); }
+.tl .t { width: 2px; flex: 1; background: #E2E8F0; min-height: 18px; }
+.tl .c { padding-bottom: 14px; flex: 1; }
+.seg { display: flex; background: #EEF2F7; border-radius: 12px; padding: 4px; gap: 4px; }
+.seg div { flex: 1; height: 36px; border-radius: 9px; display: flex; align-items: center; justify-content: center;
+  font-size: 13px; font-weight: 600; color: #475569; }
+.seg div.sel { background: #fff; color: var(--marinho); box-shadow: 0 1px 3px rgba(15, 23, 42, .12); }
+
+/* desktop */
+.lado { width: 256px; background: var(--marinho); color: #fff; display: flex; flex-direction: column;
+  padding: 22px 14px; gap: 4px; flex: none; }
+.lado .logo { padding: 0 8px 4px; }
+.lado .sub-logo { font-size: 12px; color: #A5B4FC; padding: 0 8px 18px; }
+.lado a { display: flex; align-items: center; gap: 12px; height: 44px; padding: 0 12px; border-radius: 10px;
+  color: #C7D2FE; font-weight: 500; text-decoration: none; font-size: 14px; }
+.lado a.ativo { background: rgba(255, 255, 255, .12); color: #fff; font-weight: 600; }
+.lado .badge { margin-left: auto; background: var(--verde); color: var(--marinho); font-size: 11px; font-weight: 700;
+  border-radius: 99px; padding: 2px 8px; }
+.lado .fim { margin-top: auto; border-top: 1px solid rgba(255, 255, 255, .14); padding: 14px 8px 0; display: flex; gap: 10px; align-items: center; }
+.principal { flex: 1; display: flex; flex-direction: column; min-width: 0; position: relative; }
+.topo-d { height: 68px; flex: none; background: #fff; border-bottom: 1px solid var(--linha); display: flex;
+  align-items: center; padding: 0 32px; gap: 16px; }
+.busca { width: 440px; height: 40px; border-radius: 10px; background: var(--fundo); display: flex; align-items: center;
+  gap: 8px; padding: 0 12px; color: #94A3B8; font-size: 14px; }
+.area { flex: 1; padding: 28px 32px; display: flex; flex-direction: column; gap: 20px; overflow: hidden; }
+.cab-pag { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; }
+.cab-pag h1 { font-size: 26px; font-weight: 700; letter-spacing: -.01em; }
+.cab-pag p { color: var(--suave); margin-top: 4px; }
+.kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
+.kpi { background: #fff; border: 1px solid var(--linha); border-radius: 16px; padding: 18px; display: flex; flex-direction: column; gap: 8px; }
+.rot { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--suave); font-weight: 600; }
+.tab-wrap { border: 1px solid var(--linha); border-radius: 14px; overflow: hidden; background: #fff; }
+table.tab { width: 100%; border-collapse: collapse; }
+.tab th { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--suave); text-align: left;
+  padding: 12px 16px; border-bottom: 1px solid var(--linha); font-weight: 600; background: #F8FAFC; }
+.tab td { padding: 13px 16px; border-bottom: 1px solid var(--linha); font-size: 14px; vertical-align: middle; }
+.tab tr:last-child td { border-bottom: none; }
+.tab tr.sel td { background: #F5F8FF; }
+.tab .num { text-align: right; }
+.tab tfoot td { background: #F8FAFC; font-weight: 700; }
+.filtros { display: flex; gap: 8px; align-items: center; }
+.duas { display: grid; grid-template-columns: 1fr 420px; gap: 20px; flex: 1; min-height: 0; }
+.painel-lat { background: #fff; border: 1px solid var(--linha); border-radius: 16px; padding: 20px; display: flex; flex-direction: column; gap: 16px; }
+.dd { display: grid; grid-template-columns: 150px 1fr; gap: 10px 12px; font-size: 14px; }
+.dd dt { color: var(--suave); }
+.dd dd { font-weight: 600; }
+.nav-web { height: 72px; background: #fff; border-bottom: 1px solid var(--linha); display: flex; align-items: center; padding: 0 48px; gap: 32px; flex: none; }
+.nav-web a { color: var(--suave); font-weight: 600; text-decoration: none; height: 72px; display: flex; align-items: center; }
+.nav-web a.ativo { color: var(--marinho); box-shadow: inset 0 -3px 0 var(--marinho); }
+.grafico { display: flex; align-items: flex-end; gap: 18px; height: 160px; padding-top: 8px; }
+.grafico .bc { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 6px; height: 100%; justify-content: flex-end; }
+.grafico .bc i { display: block; width: 100%; border-radius: 6px 6px 0 0; background: #CBD5E1; }
+.grafico .bc.at i { background: var(--marinho); }
+.amostra { width: 100%; height: 64px; border-radius: 12px; }
+
+/* correções */
+.botao.cresce { width: auto; flex: 1; }
+.tab td.mono, .tab td .mono { white-space: nowrap; }
+</style></head><body><div class="quadro"><!-- titulo: Kixi Capital — App do participante -->
+
+<figure class="peca"><figcaption>00 · Fundamentos do design system</figcaption><section class="ecra web" data-nome="00 · Fundamentos do design system">
+  <div style="padding:48px 56px;display:flex;flex-direction:column;gap:28px;height:100%">
+    <div class="linha"><div class="logo" style="font-size:22px"><span class="logo-m">K</span>Kixi <b>Capital</b></div><span class="estado azul">Design system v0.1 · MVP</span></div>
+    <div class="grelha3" style="grid-template-columns:1.2fr 1fr 1fr;gap:24px">
+      <div class="cartao col12"><span class="titulo-sec">Cor</span>
+        <div class="grelha3" style="gap:10px">
+          <div class="col"><div class="amostra" style="background:#0A1F5C"></div><span class="med forte">Marinho</span><span class="peq suave">#0A1F5C · primária</span></div>
+          <div class="col"><div class="amostra" style="background:#12C48B"></div><span class="med forte">Verde</span><span class="peq suave">#12C48B · marca</span></div>
+          <div class="col"><div class="amostra" style="background:#0A7F59"></div><span class="med forte">Verde escuro</span><span class="peq suave">#0A7F59 · positivo</span></div>
+          <div class="col"><div class="amostra" style="background:#F4F6FA;border:1px solid #E2E8F0"></div><span class="med forte">Fundo</span><span class="peq suave">#F4F6FA</span></div>
+          <div class="col"><div class="amostra" style="background:#D64545"></div><span class="med forte">Alerta</span><span class="peq suave">#D64545 · erro</span></div>
+          <div class="col"><div class="amostra" style="background:#E8A317"></div><span class="med forte">Aviso</span><span class="peq suave">#E8A317 · pendente</span></div>
+        </div>
+      </div>
+      <div class="cartao col12"><span class="titulo-sec">Tipografia · Inter</span>
+        <span style="font-size:30px;font-weight:700;letter-spacing:-.02em">1.485.000,00 Kz</span><span class="peq suave">Valor destaque · 30 / Bold</span>
+        <span style="font-size:24px;font-weight:700">Título de ecrã</span><span class="peq suave">24 / Bold</span>
+        <span class="titulo-sec">Título de secção</span><span class="peq suave">16 / Bold</span>
+        <span>Texto corrente para descrições e listas.</span><span class="peq suave">14 / Regular</span>
+        <span class="rot">Rótulo de indicador</span><span class="peq suave">12 / Semi Bold · maiúsculas</span>
+      </div>
+      <div class="cartao col12"><span class="titulo-sec">Regras de conteúdo</span>
+        <div class="caixa caixa-info"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 8h.01"/></svg><span>Valores sempre em Kz com 2 casas: 1.500.000,00 Kz. Datas dd/mm/aaaa.</span></div>
+        <div class="caixa caixa-aviso"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg><span>Kixikila é poupança coletiva rotativa. Nunca usar “investimento”, “rendimento” ou “desempenho”.</span></div>
+        <div class="caixa caixa-ok"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/></svg><span>Dados pessoais mascarados: BI 00••••••LA041, conta 0040 •••• 8901.</span></div>
+      </div>
+    </div>
+    <div class="grelha3" style="grid-template-columns:1.2fr 1fr 1fr;gap:24px">
+      <div class="cartao col12"><span class="titulo-sec">Botões</span>
+        <div class="grelha2"><div class="botao">Primário</div><div class="botao verde">Participar</div><div class="botao sec">Secundário</div><div class="botao inativo">Inativo</div><div class="botao perigo">Rejeitar</div><div class="botao fantasma">Fantasma</div></div>
+      </div>
+      <div class="cartao col12"><span class="titulo-sec">Estados</span>
+        <div class="fila" style="flex-wrap:wrap;gap:8px"><span class="estado ok">Ativa</span><span class="estado ok">Aprovada</span><span class="estado pend">Em análise</span><span class="estado pend">Por aprovar</span><span class="estado erro">Suspensa</span><span class="estado erro">Rejeitada</span><span class="estado neutro">Rascunho</span><span class="estado azul">Ordem definida</span><span class="estado neutro">Concluída</span></div>
+        <span class="titulo-sec" style="margin-top:8px">Filtros</span>
+        <div class="fila"><span class="chip sel">Compatíveis</span><span class="chip">Todas</span><span class="chip">Terciário</span></div>
+      </div>
+      <div class="cartao col12"><span class="titulo-sec">Campos e controlos</span>
+        <div class="campo"><label>N.º da conta</label><div class="entrada foco">0040 0000 1234 5678 901</div></div>
+        <div class="campo"><label>Salário validado</label><div class="entrada erro-c">850.000,00 Kz</div><span class="peq vermelho">Obrigatório para aprovar</span></div>
+        <div class="fila" style="gap:16px"><span class="tog on"><i></i></span><span class="tog"><i></i></span><span class="chk on"><svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></span><span class="chk"></span><span class="radio on"></span><span class="radio"></span></div>
+      </div>
+    </div>
+  </div>
+</section></figure>
+
+<figure class="peca"><figcaption>01 · Boas-vindas</figcaption><section class="ecra movel escuro" data-nome="01 · Boas-vindas">
+  <div class="sb" style="color:#fff"><span>9:41</span><span class="fila"><span class="bat"></span></span></div>
+  <div class="corpo" style="padding:28px 24px 0;gap:22px">
+    <div class="logo" style="font-size:22px"><span class="logo-m">K</span>Kixi <b>Capital</b></div>
+    <div style="font-size:34px;font-weight:700;line-height:1.15;letter-spacing:-.02em;margin-top:28px">A kixikila de sempre, agora validada pelo teu banco.</div>
+    <div style="color:#C7D2FE;font-size:16px">Poupa em grupo, com débito automático e pagamento da cabeça garantido na data.</div>
+    <div class="col16" style="margin-top:16px">
+      <div class="fila" style="gap:14px"><span class="qico" style="background:rgba(255,255,255,.1);color:#12C48B"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/></svg></span><span>Cada participante é validado pelo seu banco</span></div>
+      <div class="fila" style="gap:14px"><span class="qico" style="background:rgba(255,255,255,.1);color:#12C48B"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg></span><span>Calendário fixo de contribuições e recebimentos</span></div>
+      <div class="fila" style="gap:14px"><span class="qico" style="background:rgba(255,255,255,.1);color:#12C48B"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2 20c0-3.5 3-5.5 7-5.5s7 2 7 5.5"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.6c2.4.6 4 2.5 4 5.4"/></svg></span><span>Grupos de até 6 pessoas, sem juros</span></div>
+    </div>
+  </div>
+  <div class="rodape"><div class="botao verde">Abrir conta</div><div class="botao fantasma" style="color:#fff">Já tenho conta</div></div>
+</section></figure>
+
+<figure class="peca"><figcaption>02 · Entrar</figcaption><section class="ecra movel" data-nome="02 · Entrar">
+  <div class="sb"><span>9:41</span><span class="fila"><span class="bat"></span></span></div>
+  <div class="topo-voltar"><div class="icbtn"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg></div></div>
+  <div class="corpo" style="gap:20px">
+    <div class="col8"><span style="font-size:28px;font-weight:700">Entrar</span><span class="suave">Usa o e-mail ou o telefone da tua conta Kixi.</span></div>
+    <div class="campo"><label>E-mail ou telefone</label><div class="entrada foco"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/></svg>923 555 121</div></div>
+    <div class="campo"><label>Palavra-passe</label><div class="entrada"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>••••••••••<span class="cresce"></span><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></div></div>
+    <span class="link med" style="align-self:flex-end">Recuperar palavra-passe</span>
+    <div class="caixa caixa-info"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/></svg><span>A seguir enviamos um código de confirmação. A autenticação de dois fatores é obrigatória.</span></div>
+  </div>
+  <div class="rodape"><div class="botao">Continuar</div><span class="centro med suave">Ainda não tens conta? <span class="link">Abrir conta</span></span></div>
+</section></figure>
+
+<figure class="peca"><figcaption>03 · Código de confirmação (2FA)</figcaption><section class="ecra movel" data-nome="03 · Código de confirmação (2FA)">
+  <div class="sb"><span>9:41</span><span class="fila"><span class="bat"></span></span></div>
+  <div class="topo-voltar"><div class="icbtn"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg></div></div>
+  <div class="corpo" style="gap:24px">
+    <div class="circ" style="width:64px;height:64px;background:#E8EEFB;color:#0A1F5C;align-self:flex-start"><svg class="ic" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg></div>
+    <div class="col8"><span style="font-size:28px;font-weight:700">Confirma que és tu</span><span class="suave">Enviámos um código de 6 dígitos para +244 923 ••• 121.</span></div>
+    <div class="otp"><div>4</div><div>8</div><div>2</div><div class="foco">7</div><div></div><div></div></div>
+    <span class="centro med suave">Reenviar código em <span class="forte" style="color:#0F172A">0:42</span></span>
+    <div class="caixa caixa-aviso"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 8h.01"/></svg><span>Após 5 tentativas erradas a conta fica bloqueada durante 15 minutos.</span></div>
+  </div>
+  <div class="rodape"><div class="botao inativo">Confirmar</div></div>
+</section></figure>
+
+<figure class="peca"><figcaption>04 · Abrir conta — dados pessoais</figcaption><section class="ecra movel" data-nome="04 · Abrir conta — dados pessoais">
+  <div class="sb"><span>9:41</span><span class="fila"><span class="bat"></span></span></div>
+  <div class="topo-voltar"><div class="icbtn"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg></div><h2>Abrir conta</h2><span class="cresce"></span><span class="peq suave">Passo 1 de 2</span></div>
+  <div class="corpo" style="gap:14px">
+    <div class="passos"><i class="f"></i><i></i></div>
+    <div class="campo"><label>Nome completo</label><div class="entrada">Joana Tchikuteni</div></div>
+    <div class="grelha2">
+      <div class="campo"><label>Data de nascimento</label><div class="entrada">14/03/1991</div></div>
+      <div class="campo"><label>Telefone</label><div class="entrada">923 555 121</div></div>
+    </div>
+    <div class="campo"><label>Bilhete de identidade</label><div class="entrada foco">004718263LA041</div><span class="ajuda">Como aparece no BI. Só o teu banco vê o número completo.</span></div>
+    <div class="campo"><label>NIF</label><div class="entrada"><span class="ph">Número de identificação fiscal</span></div></div>
+    <div class="campo"><label>E-mail</label><div class="entrada">joana.tchikuteni@email.ao</div></div>
+  </div>
+  <div class="rodape"><div class="botao">Continuar</div></div>
+</section></figure>
+
+<figure class="peca"><figcaption>05 · Abrir conta — banco e consentimentos</figcaption><section class="ecra movel" data-nome="05 · Abrir conta — banco e consentimentos">
+  <div class="sb"><span>9:41</span><span class="fila"><span class="bat"></span></span></div>
+  <div class="topo-voltar"><div class="icbtn"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg></div><h2>Abrir conta</h2><span class="cresce"></span><span class="peq suave">Passo 2 de 2</span></div>
+  <div class="corpo" style="gap:14px">
+    <div class="passos"><i class="f"></i><i class="f"></i></div>
+    <div class="campo"><label>Banco da conta-salário</label><div class="entrada"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10 12 4l9 6"/><path d="M5 10v8M9.5 10v8M14.5 10v8M19 10v8M3 21h18"/></svg>BAI — Banco Angolano de Investimentos<span class="cresce"></span><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg></div></div>
+    <div class="campo"><label>N.º da conta</label><div class="entrada">0040 0000 1234 5678 901</div></div>
+    <div class="caixa caixa-info"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 8h.01"/></svg><span>O BAI confirma a titularidade da conta e o teu salário. Não te pedimos extratos nem recibos.</span></div>
+    <div class="col12" style="margin-top:4px">
+      <div class="fila" style="gap:12px;align-items:flex-start"><span class="chk on"><svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></span><span class="med">Autorizo a partilha dos meus dados com o BAI para validação.</span></div>
+      <div class="fila" style="gap:12px;align-items:flex-start"><span class="chk on"><svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></span><span class="med">Autorizo o débito das contribuições das kixikilas em que eu participar.</span></div>
+      <div class="fila" style="gap:12px;align-items:flex-start"><span class="chk"></span><span class="med">Aceito os <span class="link">Termos (v1.0)</span> e a <span class="link">Política de Privacidade</span>.</span></div>
+    </div>
+    <div class="campo"><label>Palavra-passe</label><div class="entrada">••••••••••</div><span class="ajuda">Mínimo 8 caracteres.</span></div>
+  </div>
+  <div class="rodape"><div class="botao inativo">Criar conta</div></div>
+</section></figure>
+
+<figure class="peca"><figcaption>06 · Validação bancária pendente</figcaption><section class="ecra movel" data-nome="06 · Validação bancária pendente">
+  <div class="sb"><span>9:41</span><span class="fila"><span class="bat"></span></span></div>
+  <div class="corpo" style="gap:22px;padding-top:32px">
+    <div class="circ a"><svg class="ic" width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2h12M6 22h12M7 2c0 5 10 5 10 10S7 17 7 22M17 2c0 5-10 5-10 10s10 5 10 10"/></svg></div>
+    <div class="col8 centro"><span style="font-size:24px;font-weight:700">Estamos à espera do BAI</span><span class="suave">O teu banco valida a conta e o salário, normalmente em até 2 dias úteis.</span></div>
+    <div class="cartao" style="padding:18px 18px 4px">
+      <div class="tl"><div class="m"><span class="b f"><svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></span><span class="t"></span></div><div class="c"><div class="forte">Conta criada</div><div class="peq suave">29/10/2026 · 14:02</div></div></div>
+      <div class="tl"><div class="m"><span class="b f"><svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></span><span class="t"></span></div><div class="c"><div class="forte">Pedido enviado ao BAI</div><div class="peq suave">29/10/2026 · 14:02</div></div></div>
+      <div class="tl"><div class="m"><span class="b at"></span><span class="t"></span></div><div class="c"><div class="forte">Validação de conta e salário</div><div class="peq suave">Prazo até 03/11/2026</div></div></div>
+      <div class="tl"><div class="m"><span class="b"></span></div><div class="c"><div class="forte suave">Acesso ao mercado</div><div class="peq suave">Avisamos-te por SMS</div></div></div>
+    </div>
+  </div>
+  <div class="rodape"><div class="botao sec">Ver o mercado</div><span class="centro peq suave">Podes ver as kixikilas, mas só te candidatas depois da validação.</span></div>
+</section></figure>
+
+<figure class="peca"><figcaption>07 · Mercado</figcaption><section class="ecra movel" data-nome="07 · Mercado">
+  <div class="sb"><span>9:41</span><span class="fila"><span class="bat"></span></span></div>
+  <div class="topo"><h1>Mercado</h1><div class="icbtn"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10 21a2 2 0 0 0 4 0"/></svg><span class="ponto"></span></div></div>
+  <div class="corpo">
+    <div class="cartao mar col12">
+      <div class="linha"><span class="med" style="color:#C7D2FE">A tua capacidade mensal disponível</span><span class="peq" style="color:#C7D2FE">Salário validado 850.000,00</span></div>
+      <div class="col8">
+        <div class="linha med"><span>Terciário · 30%</span><span class="forte">105.000,00 Kz</span></div><div class="barra" style="background:rgba(255,255,255,.18)"><i style="width:59%;background:#12C48B"></i></div>
+        <div class="linha med"><span>Secundário · 40%</span><span class="forte">190.000,00 Kz</span></div><div class="barra" style="background:rgba(255,255,255,.18)"><i style="width:44%;background:#12C48B"></i></div>
+      </div>
+    </div>
+    <div class="fila"><span class="chip sel">Compatíveis · 3</span><span class="chip">Todas · 5</span><span class="chip"><svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h18l-7 8v6l-4-2v-4z"/></svg>Nível</span></div>
+    <div class="cartao col12">
+      <div class="linha"><div class="fila"><span class="qico azul"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10 12 4l9 6"/><path d="M5 10v8M9.5 10v8M14.5 10v8M19 10v8M3 21h18"/></svg></span><div class="col"><span class="forte">K-1045 · BPC</span><span class="peq suave">Mercado terciário</span></div></div><span class="estado ok">2 vagas</span></div>
+      <div class="linha"><div class="col"><span class="peq suave">Contribuição mensal</span><span class="valor-m">100.000,00 Kz</span></div><div class="col" style="text-align:right"><span class="peq suave">Recebes</span><span class="forte positivo">594.000,00 Kz</span></div></div>
+      <div class="linha peq suave"><span>6 participantes · 6 meses</span><span>Início 01/12/2026</span></div>
+    </div>
+    <div class="cartao col12">
+      <div class="linha"><div class="fila"><span class="qico azul"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10 12 4l9 6"/><path d="M5 10v8M9.5 10v8M14.5 10v8M19 10v8M3 21h18"/></svg></span><div class="col"><span class="forte">K-1048 · BFA</span><span class="peq suave">Mercado secundário</span></div></div><span class="estado pend">1 vaga</span></div>
+      <div class="linha"><div class="col"><span class="peq suave">Contribuição mensal</span><span class="valor-m">180.000,00 Kz</span></div><div class="col" style="text-align:right"><span class="peq suave">Recebes</span><span class="forte positivo">891.000,00 Kz</span></div></div>
+      <div class="linha peq suave"><span>5 participantes · 5 meses</span><span>Início 15/12/2026</span></div>
+    </div>
+  </div>
+  <div class="nav"><a class="ativo"><span class="pil"><svg class="ic" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l1.5-5h15L21 9"/><path d="M4 9v11h16V9"/><path d="M9 20v-6h6v6"/><path d="M3 9c0 1.7 1.3 3 3 3s3-1.3 3-3c0 1.7 1.3 3 3 3s3-1.3 3-3c0 1.7 1.3 3 3 3s3-1.3 3-3"/></svg></span>Mercado</a><a class=""><span class="pil"><svg class="ic" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="14" rx="2"/><path d="M3 10h18"/><path d="M16 15h.01"/><path d="M6 6l9-3 1 3"/></svg></span>Carteira</a><a class=""><span class="pil"><svg class="ic" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h13M8 12h13M8 18h13"/><path d="M3.5 6h.01M3.5 12h.01M3.5 18h.01"/></svg></span>Ordens</a><a class=""><span class="pil"><svg class="ic" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6 8-6s8 2 8 6"/></svg></span>Perfil</a></div>
+</section></figure>
+
+<figure class="peca"><figcaption>08 · Detalhe da kixikila</figcaption><section class="ecra movel" data-nome="08 · Detalhe da kixikila">
+  <div class="sb"><span>9:41</span><span class="fila"><span class="bat"></span></span></div>
+  <div class="topo-voltar"><div class="icbtn"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg></div><h2>K-1045 · BPC</h2><span class="cresce"></span><span class="estado azul">Terciário</span></div>
+  <div class="corpo">
+    <div class="col"><span class="suave med">Contribuição mensal</span><span class="valor-g">100.000,00 Kz</span></div>
+    <div class="grelha2">
+      <div class="cartao col"><span class="peq suave">Participantes</span><span class="forte">6 · faltam 2</span></div>
+      <div class="cartao col"><span class="peq suave">Duração</span><span class="forte">6 meses</span></div>
+      <div class="cartao col"><span class="peq suave">1.º débito</span><span class="forte">28/12/2026</span></div>
+      <div class="cartao col"><span class="peq suave">Último recebimento</span><span class="forte">25/05/2027</span></div>
+    </div>
+    <div class="cartao col8">
+      <span class="titulo-sec">O que recebes no teu mês</span>
+      <div class="linha med"><span class="suave">Cabeça (6 × 100.000,00)</span><span>600.000,00</span></div>
+      <div class="linha med"><span class="suave">Comissão de 1%, descontada</span><span>−6.000,00</span></div>
+      <div class="sep"></div>
+      <div class="linha"><span class="forte">Recebes</span><span class="valor-m positivo">594.000,00 Kz</span></div>
+    </div>
+    <div class="cartao col8">
+      <div class="linha"><span class="titulo-sec">Impacto na capacidade</span><span class="peq suave">Limite 255.000,00</span></div>
+      <div class="barra amarela"><i style="width:98%"></i></div>
+      <div class="linha peq"><span class="suave">Hoje 150.000,00</span><span class="forte">Com esta 250.000,00 Kz</span></div>
+    </div>
+    <div class="caixa caixa-info"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 8h.01"/></svg><span>Sem juros: recebes o que o grupo contribui, menos a comissão. A ordem é sorteada quando o grupo fecha.</span></div>
+  </div>
+  <div class="rodape"><div class="botao verde">Candidatar-me</div></div>
+</section></figure>
+
+<figure class="peca"><figcaption>09 · Escolher meses de recebimento</figcaption><section class="ecra movel" data-nome="09 · Escolher meses de recebimento">
+  <div class="sb"><span>9:41</span><span class="fila"><span class="bat"></span></span></div>
+  <div class="topo-voltar"><div class="icbtn"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg></div><h2>K-1045 · BPC</h2></div>
+  <div class="corpo"><div class="col"><span class="suave med">Contribuição mensal</span><span class="valor-g">100.000,00 Kz</span></div></div>
+  <div class="sobrepor"></div>
+  <div class="folha">
+    <div class="pega"></div>
+    <div class="col8"><span style="font-size:20px;font-weight:700">Em que meses preferes receber?</span><span class="suave med">Escolhe por ordem de preferência. Se várias pessoas quiserem o mesmo mês, decide um sorteio auditável.</span></div>
+    <div class="col8">
+      <div class="linha cartao" style="padding:12px 14px;border-color:#0A1F5C;border-width:2px"><div class="col"><span class="forte">Dezembro 2026</span><span class="peq suave">Posição 1</span></div><span class="estado azul">1.ª escolha</span></div>
+      <div class="linha cartao" style="padding:12px 14px"><div class="col"><span class="forte">Janeiro 2027</span><span class="peq suave">Posição 2</span></div><span class="chk"></span></div>
+      <div class="linha cartao" style="padding:12px 14px;border-color:#0A1F5C;border-width:2px"><div class="col"><span class="forte">Fevereiro 2027</span><span class="peq suave">Posição 3</span></div><span class="estado azul">2.ª escolha</span></div>
+      <div class="linha cartao" style="padding:12px 14px"><div class="col"><span class="forte">Março 2027</span><span class="peq suave">Posição 4</span></div><span class="chk"></span></div>
+      <div class="linha cartao" style="padding:12px 14px"><div class="col"><span class="forte">Abril 2027</span><span class="peq suave">Posição 5</span></div><span class="chk"></span></div>
+      <div class="linha cartao" style="padding:12px 14px"><div class="col"><span class="forte">Maio 2027</span><span class="peq suave">Posição 6</span></div><span class="chk"></span></div>
+    </div>
+    <div class="botao verde">Submeter candidatura</div>
+  </div>
+</section></figure>
+
+<figure class="peca"><figcaption>10 · Candidatura enviada</figcaption><section class="ecra movel" data-nome="10 · Candidatura enviada">
+  <div class="sb"><span>9:41</span><span class="fila"><span class="bat"></span></span></div>
+  <div class="corpo" style="gap:22px;padding-top:56px">
+    <div class="circ v"><svg class="ic" width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></div>
+    <div class="col8 centro"><span style="font-size:24px;font-weight:700">Candidatura enviada ao BAI</span><span class="suave">O teu banco tem até 2 dias úteis para responder. Reservámos a vaga e 100.000,00 Kz da tua capacidade.</span></div>
+    <div class="cartao col12">
+      <div class="linha"><span class="suave med">Kixikila</span><span class="forte">K-1045 · BPC</span></div>
+      <div class="linha"><span class="suave med">Contribuição</span><span class="forte">100.000,00 Kz/mês</span></div>
+      <div class="linha"><span class="suave med">Preferências</span><span class="forte">Dez 2026, Fev 2027</span></div>
+      <div class="linha"><span class="suave med">Estado</span><span class="estado pend">Em análise no banco</span></div>
+      <div class="linha"><span class="suave med">Prazo de resposta</span><span class="forte">03/11/2026</span></div>
+    </div>
+  </div>
+  <div class="rodape"><div class="botao">Ver as minhas ordens</div><div class="botao fantasma">Voltar ao mercado</div></div>
+</section></figure>
+
+<figure class="peca"><figcaption>11 · Carteira</figcaption><section class="ecra movel" data-nome="11 · Carteira">
+  <div class="sb"><span>9:41</span><span class="fila"><span class="bat"></span></span></div>
+  <div class="topo"><h1>Carteira</h1><div class="icbtn"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg></div></div>
+  <div class="corpo">
+    <div class="cartao mar col8">
+      <span class="med" style="color:#C7D2FE">Comprometido por mês</span>
+      <span class="valor-g">150.000,00 Kz</span>
+      <div class="linha med"><span style="color:#C7D2FE">Reservado em análise</span><span class="forte">100.000,00 Kz</span></div>
+    </div>
+    <div class="grelha2">
+      <div class="cartao col"><span class="peq suave">Total contribuído</span><span class="forte">950.000,00</span></div>
+      <div class="cartao col"><span class="peq suave">Total recebido</span><span class="forte positivo">495.000,00</span></div>
+      <div class="cartao col"><span class="peq suave">Próximo débito · 25/11</span><span class="forte">150.000,00</span></div>
+      <div class="cartao col"><span class="peq suave">A receber · 25/11</span><span class="forte positivo">891.000,00</span></div>
+    </div>
+    <div class="linha"><span class="titulo-sec">Movimentos</span><span class="link med">Ver todos</span></div>
+    <div class="cartao" style="padding:4px 16px">
+      <div class="mov"><span class="ico"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7M8 7h9v9"/></svg></span><div class="col cresce"><span class="forte med">Contribuição K-1041</span><span class="peq suave">26/10/2026 · ciclo 3 de 6</span></div><span class="forte med">−150.000,00</span></div>
+      <div class="mov"><span class="ico"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7M8 7h9v9"/></svg></span><div class="col cresce"><span class="forte med">Contribuição K-1041</span><span class="peq suave">25/09/2026 · ciclo 2 de 6</span></div><span class="forte med">−150.000,00</span></div>
+      <div class="mov"><span class="ico rec"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 7 7 17M7 8v9h9"/></svg></span><div class="col cresce"><span class="forte med">Recebimento K-0987</span><span class="peq suave">25/06/2026 · comissão 5.000,00</span></div><span class="forte med positivo">+495.000,00</span></div>
+      <div class="mov"><span class="ico"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/></svg></span><div class="col cresce"><span class="forte med">Taxa anual 2026</span><span class="peq suave">05/05/2026</span></div><span class="forte med">−1.000,00</span></div>
+    </div>
+  </div>
+  <div class="nav"><a class=""><span class="pil"><svg class="ic" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l1.5-5h15L21 9"/><path d="M4 9v11h16V9"/><path d="M9 20v-6h6v6"/><path d="M3 9c0 1.7 1.3 3 3 3s3-1.3 3-3c0 1.7 1.3 3 3 3s3-1.3 3-3c0 1.7 1.3 3 3 3s3-1.3 3-3"/></svg></span>Mercado</a><a class="ativo"><span class="pil"><svg class="ic" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="14" rx="2"/><path d="M3 10h18"/><path d="M16 15h.01"/><path d="M6 6l9-3 1 3"/></svg></span>Carteira</a><a class=""><span class="pil"><svg class="ic" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h13M8 12h13M8 18h13"/><path d="M3.5 6h.01M3.5 12h.01M3.5 18h.01"/></svg></span>Ordens</a><a class=""><span class="pil"><svg class="ic" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6 8-6s8 2 8 6"/></svg></span>Perfil</a></div>
+</section></figure>
+
+<figure class="peca"><figcaption>12 · Ordens em curso</figcaption><section class="ecra movel" data-nome="12 · Ordens em curso">
+  <div class="sb"><span>9:41</span><span class="fila"><span class="bat"></span></span></div>
+  <div class="topo"><h1>Ordens</h1></div>
+  <div class="corpo">
+    <div class="seg"><div class="sel">Em curso · 2</div><div>Concluídas · 1</div></div>
+    <div class="cartao col12" style="border-color:#12C48B;border-width:2px">
+      <div class="linha"><div class="col"><span class="forte">K-1041 · BAI</span><span class="peq suave">Terciário · 150.000,00 Kz/mês</span></div><span class="estado ok">Ativa</span></div>
+      <div class="caixa caixa-ok"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 2.7 5.6 6.3.9-4.5 4.4 1 6.1L12 17l-5.5 3 1-6.1L3 9.5l6.3-.9z"/></svg><span><b>Este mês recebes 891.000,00 Kz</b> a 25/11/2026. És a posição 4 de 6.</span></div>
+      <div class="col8"><div class="linha peq"><span class="suave">Contribuições pagas</span><span class="forte">3 de 6</span></div><div class="barra"><i style="width:50%"></i></div></div>
+      <div class="linha med"><span class="suave">Próximo débito</span><span class="forte">25/11/2026 · 150.000,00</span></div>
+      <span class="link med">Ver calendário <svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg></span>
+    </div>
+    <div class="cartao col12">
+      <div class="linha"><div class="col"><span class="forte">K-1045 · BPC</span><span class="peq suave">Terciário · 100.000,00 Kz/mês</span></div><span class="estado pend">Em análise</span></div>
+      <div class="linha med"><span class="suave">Preferências</span><span class="forte">Dez 2026, Fev 2027</span></div>
+      <div class="linha med"><span class="suave">Resposta do BAI até</span><span class="forte">03/11/2026</span></div>
+      <div class="botao perigo-sec p" style="width:100%">Desistir da candidatura</div>
+    </div>
+  </div>
+  <div class="nav"><a class=""><span class="pil"><svg class="ic" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l1.5-5h15L21 9"/><path d="M4 9v11h16V9"/><path d="M9 20v-6h6v6"/><path d="M3 9c0 1.7 1.3 3 3 3s3-1.3 3-3c0 1.7 1.3 3 3 3s3-1.3 3-3c0 1.7 1.3 3 3 3s3-1.3 3-3"/></svg></span>Mercado</a><a class=""><span class="pil"><svg class="ic" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="14" rx="2"/><path d="M3 10h18"/><path d="M16 15h.01"/><path d="M6 6l9-3 1 3"/></svg></span>Carteira</a><a class="ativo"><span class="pil"><svg class="ic" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h13M8 12h13M8 18h13"/><path d="M3.5 6h.01M3.5 12h.01M3.5 18h.01"/></svg></span>Ordens</a><a class=""><span class="pil"><svg class="ic" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6 8-6s8 2 8 6"/></svg></span>Perfil</a></div>
+</section></figure>
+
+<figure class="peca"><figcaption>13 · Calendário da kixikila</figcaption><section class="ecra movel" data-nome="13 · Calendário da kixikila">
+  <div class="sb"><span>9:41</span><span class="fila"><span class="bat"></span></span></div>
+  <div class="topo-voltar"><div class="icbtn"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg></div><h2>K-1041 · calendário</h2></div>
+  <div class="corpo">
+    <div class="cartao linha"><div class="col"><span class="peq suave">Cabeça líquida por mês</span><span class="valor-m">891.000,00 Kz</span></div><div class="col" style="text-align:right"><span class="peq suave">Débito mensal</span><span class="forte">150.000,00</span></div></div>
+    <div class="cartao" style="padding:18px 18px 4px">
+      <div class="tl"><div class="m"><span class="b f"><svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></span><span class="t"></span></div><div class="c linha"><div class="col"><span class="forte">Agosto 2026</span><span class="peq suave">Posição 1 recebeu</span></div><span class="estado ok">Pago</span></div></div>
+      <div class="tl"><div class="m"><span class="b f"><svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></span><span class="t"></span></div><div class="c linha"><div class="col"><span class="forte">Setembro 2026</span><span class="peq suave">Posição 2 recebeu</span></div><span class="estado ok">Pago</span></div></div>
+      <div class="tl"><div class="m"><span class="b f"><svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></span><span class="t"></span></div><div class="c linha"><div class="col"><span class="forte">Outubro 2026</span><span class="peq suave">26/10 · dia 25 foi domingo</span></div><span class="estado ok">Pago</span></div></div>
+      <div class="tl"><div class="m"><span class="b eu"><svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 2.7 5.6 6.3.9-4.5 4.4 1 6.1L12 17l-5.5 3 1-6.1L3 9.5l6.3-.9z"/></svg></span><span class="t"></span></div><div class="c linha"><div class="col"><span class="forte">Novembro 2026 · tu</span><span class="peq suave">25/11 · recebes 891.000,00</span></div><span class="estado azul">A seguir</span></div></div>
+      <div class="tl"><div class="m"><span class="b"></span><span class="t"></span></div><div class="c linha"><div class="col"><span class="forte">Dezembro 2026</span><span class="peq suave">Posição 5</span></div><span class="estado neutro">Agendado</span></div></div>
+      <div class="tl"><div class="m"><span class="b"></span></div><div class="c linha"><div class="col"><span class="forte">Janeiro 2027</span><span class="peq suave">Posição 6</span></div><span class="estado neutro">Agendado</span></div></div>
+    </div>
+    <div class="caixa caixa-info"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10 12 4l9 6"/><path d="M5 10v8M9.5 10v8M14.5 10v8M19 10v8M3 21h18"/></svg><span>Mandato de débito ativo na conta BAI 0040 •••• 8901. Aceite a 28/07/2026.</span></div>
+  </div>
+</section></figure>
+
+<figure class="peca"><figcaption>14 · Mandato de débito</figcaption><section class="ecra movel" data-nome="14 · Mandato de débito">
+  <div class="sb"><span>9:41</span><span class="fila"><span class="bat"></span></span></div>
+  <div class="topo-voltar"><div class="icbtn"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg></div><h2>Mandato de débito</h2></div>
+  <div class="corpo" style="gap:14px">
+    <div class="caixa caixa-ok"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg><span><b>O BAI aprovou a tua candidatura.</b> O sorteio colocou-te na posição 3 (a tua 2.ª escolha).</span></div>
+    <div class="cartao col12">
+      <span class="titulo-sec">Autorizas o débito mensal</span>
+      <div class="linha med"><span class="suave">Kixikila</span><span class="forte">K-1045 · BPC</span></div>
+      <div class="linha med"><span class="suave">Valor de cada débito</span><span class="forte">100.000,00 Kz</span></div>
+      <div class="linha med"><span class="suave">Conta</span><span class="forte">BAI 0040 •••• 8901</span></div>
+      <div class="linha med"><span class="suave">Datas</span><span class="forte">Dia 25 · Dez 2026 a Mai 2027</span></div>
+      <div class="linha med"><span class="suave">Total de débitos</span><span class="forte">6 · 600.000,00 Kz</span></div>
+      <div class="sep"></div>
+      <div class="linha"><span class="forte">Recebes a 25/02/2027</span><span class="valor-m positivo">594.000,00 Kz</span></div>
+    </div>
+    <div class="fila" style="gap:12px;align-items:flex-start"><span class="chk on"><svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></span><span class="med">Li e autorizo o BAI a debitar as contribuições nas datas indicadas.</span></div>
+    <div class="caixa caixa-aviso"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 8h.01"/></svg><span>Depois de assinares, a ordem fica fixa. Se uma contribuição falhar, o pagamento do grupo nesse mês é suspenso.</span></div>
+  </div>
+  <div class="rodape"><div class="botao">Assinar mandato</div></div>
+</section></figure>
+
+<figure class="peca"><figcaption>15 · Notificações</figcaption><section class="ecra movel" data-nome="15 · Notificações">
+  <div class="sb"><span>9:41</span><span class="fila"><span class="bat"></span></span></div>
+  <div class="topo-voltar"><div class="icbtn"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg></div><h2>Notificações</h2><span class="cresce"></span><span class="link med">Marcar lidas</span></div>
+  <div class="corpo" style="gap:8px">
+    <span class="rot">Hoje</span>
+    <div class="cartao fila" style="gap:12px;align-items:flex-start"><span class="qico aviso"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg></span><div class="col cresce"><span class="forte med">Débito de 150.000,00 Kz em 3 dias</span><span class="peq suave">K-1041 · 25/11/2026 · conta BAI •••• 8901</span></div><span class="ponto" style="position:static;margin-top:6px"></span></div>
+    <div class="cartao fila" style="gap:12px;align-items:flex-start"><span class="qico azul"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="M8 8h.01M16 16h.01M12 12h.01M16 8h.01M8 16h.01"/></svg></span><div class="col cresce"><span class="forte med">Sorteio feito: posição 3 na K-1045</span><span class="peq suave">Recebes a 25/02/2027. Assina o mandato para ativar.</span></div><span class="ponto" style="position:static;margin-top:6px"></span></div>
+    <span class="rot" style="margin-top:8px">Esta semana</span>
+    <div class="cartao fila" style="gap:12px;align-items:flex-start"><span class="qico rec"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></span><div class="col cresce"><span class="forte med">O BAI aprovou a tua candidatura</span><span class="peq suave">K-1045 · 30/10/2026</span></div></div>
+    <div class="cartao fila" style="gap:12px;align-items:flex-start"><span class="qico rec"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/></svg></span><div class="col cresce"><span class="forte med">Conta validada pelo BAI</span><span class="peq suave">Já podes candidatar-te · 30/10/2026</span></div></div>
+    <span class="rot" style="margin-top:8px">Anteriores</span>
+    <div class="cartao fila" style="gap:12px;align-items:flex-start"><span class="qico rec"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 7 7 17M7 8v9h9"/></svg></span><div class="col cresce"><span class="forte med">Recebeste 495.000,00 Kz</span><span class="peq suave">K-0987 · 25/06/2026</span></div></div>
+    <div class="cartao fila" style="gap:12px;align-items:flex-start"><span class="qico"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6M8 13h8M8 17h5"/></svg></span><div class="col cresce"><span class="forte med">Taxa anual 2026 cobrada: 1.000,00 Kz</span><span class="peq suave">05/05/2026</span></div></div>
+  </div>
+</section></figure>
+
+<figure class="peca"><figcaption>16 · Perfil e segurança</figcaption><section class="ecra movel" data-nome="16 · Perfil e segurança">
+  <div class="sb"><span>9:41</span><span class="fila"><span class="bat"></span></span></div>
+  <div class="topo"><h1>Perfil</h1></div>
+  <div class="corpo">
+    <div class="cartao fila" style="gap:14px"><span class="av g">JT</span><div class="col cresce"><span class="forte" style="font-size:17px">Joana Tchikuteni</span><span class="peq suave">Conta KXC-2026-098341</span><span class="estado ok" style="margin-top:4px;align-self:flex-start">Validada pelo BAI</span></div></div>
+    <div class="cartao col12">
+      <div class="linha med"><span class="suave">Salário validado</span><span class="forte">850.000,00 Kz</span></div>
+      <div class="linha med"><span class="suave">Conta</span><span class="forte">BAI 0040 •••• 8901</span></div>
+      <div class="linha med"><span class="suave">Revalidação</span><span class="forte">até 30/10/2027</span></div>
+    </div>
+    <span class="rot">Segurança</span>
+    <div class="cartao col12">
+      <div class="linha"><div class="fila"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4"/><path d="m10.8 12.2 8.2-8.2M17 6l2 2M15 8l2 2"/></svg><span class="med forte">Dois fatores</span></div><span class="estado ok">Obrigatório</span></div>
+      <div class="linha"><div class="fila"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 11v3a7 7 0 0 1-1.5 4.4"/><path d="M8.5 9.5a3.5 3.5 0 0 1 7 1.5v2.5a10 10 0 0 1-.8 4"/><path d="M5.5 11.5a6.5 6.5 0 0 1 13-1.5v3"/><path d="M4 7.5A9 9 0 0 1 20 8"/></svg><span class="med forte">Desbloqueio biométrico</span></div><span class="tog"><i></i></span></div>
+      <div class="linha"><div class="fila"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg><span class="med forte">Alterar palavra-passe</span></div><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg></div>
+    </div>
+    <span class="rot">Notificações</span>
+    <div class="cartao col12">
+      <div class="linha"><span class="med forte">SMS de débitos e recebimentos</span><span class="tog on"><i></i></span></div>
+      <div class="linha"><span class="med forte">Alertas de novas kixikilas</span><span class="tog on"><i></i></span></div>
+    </div>
+    <div class="fila vermelho forte med" style="padding:4px 2px"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg>Terminar sessão</div>
+  </div>
+  <div class="nav"><a class=""><span class="pil"><svg class="ic" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l1.5-5h15L21 9"/><path d="M4 9v11h16V9"/><path d="M9 20v-6h6v6"/><path d="M3 9c0 1.7 1.3 3 3 3s3-1.3 3-3c0 1.7 1.3 3 3 3s3-1.3 3-3c0 1.7 1.3 3 3 3s3-1.3 3-3"/></svg></span>Mercado</a><a class=""><span class="pil"><svg class="ic" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="14" rx="2"/><path d="M3 10h18"/><path d="M16 15h.01"/><path d="M6 6l9-3 1 3"/></svg></span>Carteira</a><a class=""><span class="pil"><svg class="ic" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h13M8 12h13M8 18h13"/><path d="M3.5 6h.01M3.5 12h.01M3.5 18h.01"/></svg></span>Ordens</a><a class="ativo"><span class="pil"><svg class="ic" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6 8-6s8 2 8 6"/></svg></span>Perfil</a></div>
+</section></figure>
+
+<figure class="peca"><figcaption>17 · Erro — excede a capacidade</figcaption><section class="ecra movel" data-nome="17 · Erro — excede a capacidade">
+  <div class="sb"><span>9:41</span><span class="fila"><span class="bat"></span></span></div>
+  <div class="topo"><h1>Mercado</h1><div class="icbtn"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10 21a2 2 0 0 0 4 0"/></svg></div></div>
+  <div class="corpo"><div class="cartao" style="height:180px"></div><div class="cartao" style="height:160px"></div></div>
+  <div class="sobrepor"></div>
+  <div class="dialogo" style="left:20px;right:20px;top:170px">
+    <div class="circ" style="width:56px;height:56px;background:#FDECEC;color:#B42318;align-self:flex-start"><svg class="ic" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg></div>
+    <div class="col8"><span style="font-size:20px;font-weight:700">Esta kixikila excede a tua capacidade</span><span class="suave med">No mercado primário podes comprometer até 50% do salário validado.</span></div>
+    <div class="col8">
+      <div class="linha med"><span class="suave">Já comprometido</span><span class="forte">150.000,00</span></div>
+      <div class="linha med"><span class="suave">K-1052 · BAI</span><span class="forte">+ 400.000,00</span></div>
+      <div class="sep"></div>
+      <div class="linha med"><span class="forte">Total</span><span class="forte vermelho">550.000,00 Kz</span></div>
+      <div class="linha med"><span class="suave">Limite (50% de 850.000,00)</span><span class="forte">425.000,00 Kz</span></div>
+    </div>
+    <div class="botao">Ver kixikilas compatíveis</div>
+    <div class="botao fantasma" style="height:40px">Fechar</div>
+  </div>
+</section></figure>
+
+<figure class="peca"><figcaption>18 · Sem resultados e sem ligação</figcaption><section class="ecra movel" data-nome="18 · Sem resultados e sem ligação">
+  <div class="sb"><span>9:41</span><span class="fila"><span class="bat"></span></span></div>
+  <div class="caixa caixa-aviso" style="border-radius:0;padding:10px 20px"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 2l20 20"/><path d="M8.5 16.5a5 5 0 0 1 7 0"/><path d="M5 12.6a10 10 0 0 1 5.2-2.8M14 9.8a10 10 0 0 1 5 2.8"/><path d="M2 8.8a15 15 0 0 1 4.2-2.6M10.8 5a15 15 0 0 1 11.2 3.8"/><path d="M12 20h.01"/></svg><span><b>Sem ligação.</b> A mostrar dados das 14:02.</span><span class="cresce"></span><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.4L21 8"/><path d="M21 3v5h-5"/></svg></div>
+  <div class="topo" style="padding-top:14px"><h1>Mercado</h1><div class="icbtn"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10 21a2 2 0 0 0 4 0"/></svg></div></div>
+  <div class="corpo">
+    <div class="fila"><span class="chip sel">Compatíveis · 0</span><span class="chip">Todas · 2</span><span class="chip"><svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h18l-7 8v6l-4-2v-4z"/></svg>Primário</span></div>
+    <div class="col16 centro" style="padding:56px 12px 0">
+      <div class="circ c"><svg class="ic" width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg></div>
+      <span style="font-size:20px;font-weight:700">Ainda não há kixikilas compatíveis</span>
+      <span class="suave">Com a tua capacidade atual não há grupos abertos no mercado primário. Avisamos-te quando surgir um.</span>
+      <div class="botao sec" style="width:auto;padding:0 20px"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10 21a2 2 0 0 0 4 0"/></svg>Ativar alertas de mercado</div>
+      <span class="link med">Ver todos os níveis</span>
+    </div>
+  </div>
+  <div class="nav"><a class="ativo"><span class="pil"><svg class="ic" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l1.5-5h15L21 9"/><path d="M4 9v11h16V9"/><path d="M9 20v-6h6v6"/><path d="M3 9c0 1.7 1.3 3 3 3s3-1.3 3-3c0 1.7 1.3 3 3 3s3-1.3 3-3c0 1.7 1.3 3 3 3s3-1.3 3-3"/></svg></span>Mercado</a><a class=""><span class="pil"><svg class="ic" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="14" rx="2"/><path d="M3 10h18"/><path d="M16 15h.01"/><path d="M6 6l9-3 1 3"/></svg></span>Carteira</a><a class=""><span class="pil"><svg class="ic" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h13M8 12h13M8 18h13"/><path d="M3.5 6h.01M3.5 12h.01M3.5 18h.01"/></svg></span>Ordens</a><a class=""><span class="pil"><svg class="ic" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6 8-6s8 2 8 6"/></svg></span>Perfil</a></div>
+</section></figure>
+
+<figure class="peca"><figcaption>19 · Mercado — versão web</figcaption><section class="ecra web" data-nome="19 · Mercado — versão web">
+  <div class="nav-web"><div class="logo"><span class="logo-m">K</span>Kixi <b>Capital</b></div><a class="ativo">Mercado</a><a>Carteira</a><a>Ordens</a><a>Perfil</a><span class="cresce"></span><div class="icbtn"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10 21a2 2 0 0 0 4 0"/></svg><span class="ponto"></span></div><span class="av">JT</span></div>
+  <div style="flex:1;display:grid;grid-template-columns:1fr 360px;gap:28px;padding:32px 48px">
+    <div class="col16">
+      <div class="cab-pag"><div><h1>Mercado</h1><p>Kixikilas abertas, avaliadas pela tua capacidade financeira.</p></div><div class="filtros"><span class="chip sel">Compatíveis · 3</span><span class="chip">Todas · 5</span><span class="chip">Terciário</span><span class="chip">Secundário</span><span class="chip">Primário</span></div></div>
+      <div class="grelha3">
+        <div class="cartao col12"><div class="linha"><span class="forte">K-1045 · BPC</span><span class="estado ok">2 vagas</span></div><span class="estado azul" style="align-self:flex-start">Terciário</span><div class="col"><span class="peq suave">Contribuição mensal</span><span class="valor-m">100.000,00 Kz</span></div><div class="linha med"><span class="suave">Recebes</span><span class="forte positivo">594.000,00</span></div><div class="linha peq suave"><span>6 pessoas · 6 meses</span><span>Início 01/12/2026</span></div><div class="botao verde p" style="width:100%">Participar</div></div>
+        <div class="cartao col12"><div class="linha"><span class="forte">K-1048 · BFA</span><span class="estado pend">1 vaga</span></div><span class="estado azul" style="align-self:flex-start">Secundário</span><div class="col"><span class="peq suave">Contribuição mensal</span><span class="valor-m">180.000,00 Kz</span></div><div class="linha med"><span class="suave">Recebes</span><span class="forte positivo">891.000,00</span></div><div class="linha peq suave"><span>5 pessoas · 5 meses</span><span>Início 15/12/2026</span></div><div class="botao verde p" style="width:100%">Participar</div></div>
+        <div class="cartao col12"><div class="linha"><span class="forte">K-1044 · Atlântico</span><span class="estado ok">3 vagas</span></div><span class="estado azul" style="align-self:flex-start">Terciário</span><div class="col"><span class="peq suave">Contribuição mensal</span><span class="valor-m">80.000,00 Kz</span></div><div class="linha med"><span class="suave">Recebes</span><span class="forte positivo">316.800,00</span></div><div class="linha peq suave"><span>4 pessoas · 4 meses</span><span>Início 05/01/2027</span></div><div class="botao verde p" style="width:100%">Participar</div></div>
+        <div class="cartao bloq col12"><div class="linha"><span class="forte suave">K-1052 · BAI</span><span class="estado neutro"><svg class="ic" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg> Fora da capacidade</span></div><span class="estado neutro" style="align-self:flex-start">Primário</span><div class="col"><span class="peq suave">Contribuição mensal</span><span class="valor-m suave">400.000,00 Kz</span></div><div class="linha med"><span class="suave">Recebes</span><span class="forte suave">2.376.000,00</span></div><div class="linha peq suave"><span>6 pessoas · 6 meses</span><span>Início 01/12/2026</span></div><div class="caixa caixa-erro" style="padding:8px 10px">Excede o limite de 50% do salário</div></div>
+        <div class="cartao bloq col12"><div class="linha"><span class="forte suave">K-1047 · BIC</span><span class="estado neutro"><svg class="ic" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg> Fora da capacidade</span></div><span class="estado neutro" style="align-self:flex-start">Secundário</span><div class="col"><span class="peq suave">Contribuição mensal</span><span class="valor-m suave">300.000,00 Kz</span></div><div class="linha med"><span class="suave">Recebes</span><span class="forte suave">1.782.000,00</span></div><div class="linha peq suave"><span>6 pessoas · 6 meses</span><span>Início 10/12/2026</span></div><div class="caixa caixa-erro" style="padding:8px 10px">Excede o limite de 40% do salário</div></div>
+      </div>
+    </div>
+    <div class="col16">
+      <div class="cartao mar col12"><span class="med" style="color:#C7D2FE">Capacidade mensal disponível</span>
+        <div class="col8">
+          <div class="linha med"><span>Terciário · 30%</span><span class="forte">105.000,00</span></div><div class="barra" style="background:rgba(255,255,255,.18)"><i style="width:59%;background:#12C48B"></i></div>
+          <div class="linha med"><span>Secundário · 40%</span><span class="forte">190.000,00</span></div><div class="barra" style="background:rgba(255,255,255,.18)"><i style="width:44%;background:#12C48B"></i></div>
+          <div class="linha med"><span>Primário · 50%</span><span class="forte">275.000,00</span></div><div class="barra" style="background:rgba(255,255,255,.18)"><i style="width:35%;background:#12C48B"></i></div>
+        </div>
+        <span class="peq" style="color:#C7D2FE">Salário validado pelo BAI: 850.000,00 Kz · compromisso atual 150.000,00</span>
+      </div>
+      <div class="cartao col12"><span class="titulo-sec">Como funciona</span>
+        <div class="fila med" style="align-items:flex-start;gap:10px"><span class="qico azul"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/></svg></span><span>O teu banco aprova a candidatura e confirma a capacidade.</span></div>
+        <div class="fila med" style="align-items:flex-start;gap:10px"><span class="qico azul"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="M8 8h.01M16 16h.01M12 12h.01M16 8h.01M8 16h.01"/></svg></span><span>Quando o grupo fecha, a ordem de recebimento é sorteada segundo as preferências.</span></div>
+        <div class="fila med" style="align-items:flex-start;gap:10px"><span class="qico azul"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg></span><span>Todos os meses o banco debita a contribuição e um participante recebe a cabeça, menos 1%.</span></div>
+      </div>
+    </div>
+  </div>
+</section></figure>
+</div></body></html>

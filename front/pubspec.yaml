@@ -1,0 +1,32 @@
+name: kixi_workspace
+publish_to: none
+description: Monorepo Flutter da Kixi Capital (3 apps + 2 pacotes partilhados).
+
+environment:
+  sdk: ^3.13.0
+
+workspace:
+  - apps/kixi_app
+  - apps/kixi_banco
+  - apps/kixi_backoffice
+  - packages/kixi_core
+  - packages/kixi_ui
+
+dev_dependencies:
+  melos: ^7.0.0
+
+melos:
+  name: kixi
+  scripts:
+    analyze:
+      run: melos exec -- flutter analyze
+      description: Análise estática em todos os pacotes.
+    test:
+      run: melos exec --dir-exists=test -- flutter test
+      description: Testes de widgets e unitários.
+    run:app:
+      run: melos exec --scope=kixi_app -- flutter run -d chrome --web-port 8080
+    run:banco:
+      run: melos exec --scope=kixi_banco -- flutter run -d chrome --web-port 8081
+    run:backoffice:
+      run: melos exec --scope=kixi_backoffice -- flutter run -d chrome --web-port 8082

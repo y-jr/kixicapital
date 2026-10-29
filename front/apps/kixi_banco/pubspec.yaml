@@ -1,0 +1,27 @@
+name: kixi_banco
+description: "Portal do Banco: validações, candidaturas e ciclos."
+publish_to: none
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.13.0
+
+resolution: workspace
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_riverpod: ^3.4.3
+  go_router: ^18.1.2
+  kixi_core:
+    path: ../../packages/kixi_core
+  kixi_ui:
+    path: ../../packages/kixi_ui
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true

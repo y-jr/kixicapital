@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: back
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev,gateway]"
+      - run: ruff check src tests
+      - run: lint-imports
+      - run: mypy src || true  # tornar obrigatório quando os services estiverem implementados
+      - run: pytest -q
+      - run: pytest -q -m integration  # Testcontainers usa o Docker do runner
+      - run: bandit -q -r src
+      - run: pip-audit
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: front
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - run: flutter pub get
+      - run: dart format --output=none --set-exit-if-changed .
+      - run: flutter analyze
+      - run: dart run melos test
+      - run: cd apps/kixi_app && flutter build web --release

@@ -1,0 +1,423 @@
+<!doctype html><html lang="pt"><head><meta charset="utf-8"><title>Kixi Capital — Portal do Banco</title><style>:root {
+  --marinho: #0A1F5C; --marinho-2: #14307F; --verde: #12C48B; --verde-esc: #0A7F59;
+  --verde-claro: #E3F8F0; --fundo: #F4F6FA; --texto: #0F172A; --suave: #64748B;
+  --linha: #E2E8F0; --alerta: #D64545; --alerta-claro: #FDECEC; --aviso: #9A6412;
+  --aviso-claro: #FDF3E1; --info-claro: #E8EEFB;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { font-family: Inter, 'Segoe UI', Arial, sans-serif; background: #D9DFE8; color: var(--texto);
+  padding: 48px; font-size: 14px; line-height: 1.4; }
+.quadro { display: flex; flex-wrap: wrap; gap: 56px; align-items: flex-start; }
+.peca figcaption { font-weight: 600; font-size: 16px; color: #334155; margin-bottom: 12px; }
+.ic { flex: none; }
+
+/* ecrãs */
+.ecra { background: var(--fundo); overflow: hidden; position: relative; display: flex; flex-direction: column; }
+.movel { width: 390px; height: 844px; }
+.desk { width: 1440px; height: 900px; flex-direction: row; }
+.web { width: 1440px; height: 900px; }
+.sb { height: 44px; flex: none; display: flex; justify-content: space-between; align-items: center;
+  padding: 0 26px; font-weight: 600; font-size: 15px; }
+.bat { width: 25px; height: 12px; border: 2px solid currentColor; border-radius: 4px; opacity: .8; }
+.escuro { background: var(--marinho); color: #fff; }
+.topo { display: flex; align-items: center; justify-content: space-between; padding: 6px 20px 14px; flex: none; }
+.topo h1 { font-size: 24px; font-weight: 700; letter-spacing: -.01em; }
+.topo-voltar { display: flex; align-items: center; gap: 12px; padding: 6px 20px 14px; flex: none; }
+.topo-voltar h2 { font-size: 18px; font-weight: 700; }
+.icbtn { width: 40px; height: 40px; border-radius: 12px; background: #fff; border: 1px solid var(--linha);
+  display: flex; align-items: center; justify-content: center; color: var(--texto); position: relative; flex: none; }
+.ponto { position: absolute; top: 8px; right: 9px; width: 8px; height: 8px; border-radius: 50%; background: var(--alerta); }
+.corpo { flex: 1; padding: 0 20px 16px; display: flex; flex-direction: column; gap: 12px; overflow: hidden; }
+.rodape { padding: 12px 20px 34px; display: flex; flex-direction: column; gap: 10px; flex: none; }
+.nav { height: 84px; flex: none; background: #fff; border-top: 1px solid var(--linha); display: flex;
+  justify-content: space-around; padding: 8px 8px 22px; }
+.nav a { display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 12px; color: var(--suave);
+  text-decoration: none; width: 76px; }
+.nav .pil { width: 56px; height: 30px; border-radius: 15px; display: flex; align-items: center; justify-content: center; }
+.nav a.ativo { color: var(--marinho); font-weight: 700; }
+.nav a.ativo .pil { background: var(--info-claro); }
+
+/* tipografia e utilitários */
+.titulo-sec { font-size: 16px; font-weight: 700; }
+.suave { color: var(--suave); }
+.peq { font-size: 12px; }
+.med { font-size: 13px; }
+.forte { font-weight: 700; }
+.valor-g { font-size: 30px; font-weight: 700; letter-spacing: -.02em; }
+.valor-m { font-size: 20px; font-weight: 700; letter-spacing: -.01em; }
+.positivo { color: var(--verde-esc); }
+.vermelho { color: #B42318; }
+.linha { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.fila { display: flex; align-items: center; gap: 8px; }
+.col { display: flex; flex-direction: column; gap: 4px; }
+.col8 { display: flex; flex-direction: column; gap: 8px; }
+.col12 { display: flex; flex-direction: column; gap: 12px; }
+.col16 { display: flex; flex-direction: column; gap: 16px; }
+.grelha2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.grelha3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 16px; }
+.sep { height: 1px; background: var(--linha); flex: none; }
+.centro { text-align: center; align-items: center; }
+.mono { font-family: Consolas, 'Courier New', monospace; font-size: 12.5px; }
+.cresce { flex: 1; }
+
+/* logótipo */
+.logo { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 18px; }
+.logo-m { width: 32px; height: 32px; border-radius: 9px; background: var(--verde); color: var(--marinho);
+  display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 18px; }
+.logo b { color: var(--verde); font-weight: 700; }
+
+/* componentes */
+.cartao { background: #fff; border: 1px solid var(--linha); border-radius: 16px; padding: 16px; }
+.cartao.mar { background: var(--marinho); color: #fff; border-color: var(--marinho); }
+.cartao.bloq { background: #F8FAFC; }
+.botao { height: 52px; border-radius: 14px; background: var(--marinho); color: #fff; font-weight: 600; font-size: 16px;
+  display: flex; align-items: center; justify-content: center; gap: 8px; border: none; width: 100%; flex: none; }
+.botao.verde { background: var(--verde-esc); }
+.botao.sec { background: #fff; color: var(--marinho); border: 1.5px solid var(--marinho); }
+.botao.fantasma { background: transparent; color: var(--marinho); }
+.botao.perigo { background: var(--alerta); }
+.botao.perigo-sec { background: #fff; color: #B42318; border: 1.5px solid #F3B8B8; }
+.botao.inativo { background: #CBD5E1; color: #fff; }
+.botao.p { height: 40px; font-size: 14px; border-radius: 10px; width: auto; padding: 0 16px; }
+.link { color: var(--marinho); font-weight: 600; }
+.campo { display: flex; flex-direction: column; gap: 6px; }
+.campo label { font-size: 13px; font-weight: 600; color: #334155; }
+.entrada { height: 48px; border: 1.5px solid var(--linha); border-radius: 12px; background: #fff; display: flex;
+  align-items: center; padding: 0 14px; gap: 10px; color: var(--texto); font-size: 15px; }
+.entrada.foco { border-color: var(--marinho); box-shadow: 0 0 0 3px rgba(10, 31, 92, .12); }
+.entrada.erro-c { border-color: var(--alerta); }
+.entrada .ph { color: #94A3B8; }
+.entrada.area-t { height: 96px; align-items: flex-start; padding-top: 12px; }
+.ajuda { font-size: 12px; color: var(--suave); }
+.estado { display: inline-flex; align-items: center; height: 26px; padding: 0 10px; border-radius: 999px;
+  font-size: 12px; font-weight: 600; white-space: nowrap; flex: none; }
+.ok { background: var(--verde-claro); color: var(--verde-esc); }
+.pend { background: var(--aviso-claro); color: var(--aviso); }
+.erro { background: var(--alerta-claro); color: #B42318; }
+.neutro { background: #EEF2F7; color: #475569; }
+.azul { background: var(--info-claro); color: var(--marinho); }
+.chip { height: 34px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--linha); background: #fff;
+  display: inline-flex; align-items: center; font-size: 13px; font-weight: 600; color: #334155; gap: 6px; flex: none; }
+.chip.sel { background: var(--marinho); color: #fff; border-color: var(--marinho); }
+.barra { height: 8px; background: #E2E8F0; border-radius: 99px; overflow: hidden; }
+.barra i { display: block; height: 100%; background: var(--verde-esc); border-radius: 99px; }
+.barra.amarela i { background: #E8A317; }
+.barra.marinha i { background: var(--marinho); }
+.barra.vermelha i { background: var(--alerta); }
+.mov { display: flex; align-items: center; gap: 12px; padding: 11px 0; border-bottom: 1px solid var(--linha); }
+.mov:last-child { border-bottom: none; }
+.mov .ico, .qico { width: 38px; height: 38px; border-radius: 11px; display: flex; align-items: center; justify-content: center;
+  background: #EEF2F7; color: #475569; flex: none; }
+.ico.rec, .qico.rec { background: var(--verde-claro); color: var(--verde-esc); }
+.qico.azul { background: var(--info-claro); color: var(--marinho); }
+.qico.aviso { background: var(--aviso-claro); color: var(--aviso); }
+.qico.mau { background: var(--alerta-claro); color: #B42318; }
+.caixa { border-radius: 12px; padding: 12px 14px; display: flex; gap: 10px; font-size: 13px; align-items: flex-start; }
+.caixa-info { background: var(--info-claro); color: #1E3A8A; }
+.caixa-aviso { background: var(--aviso-claro); color: #7A4F0E; }
+.caixa-erro { background: var(--alerta-claro); color: #8F1D14; }
+.caixa-ok { background: var(--verde-claro); color: #075E43; }
+.tog { width: 44px; height: 26px; border-radius: 99px; background: #CBD5E1; position: relative; flex: none; }
+.tog i { position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; }
+.tog.on { background: var(--verde-esc); }
+.tog.on i { left: 21px; }
+.chk { width: 22px; height: 22px; border-radius: 6px; border: 2px solid #CBD5E1; display: flex; align-items: center;
+  justify-content: center; flex: none; background: #fff; color: #fff; }
+.chk.on { background: var(--marinho); border-color: var(--marinho); }
+.radio { width: 20px; height: 20px; border-radius: 50%; border: 2px solid #CBD5E1; flex: none; background: #fff; position: relative; }
+.radio.on { border: 6px solid var(--marinho); }
+.av { width: 36px; height: 36px; border-radius: 50%; background: var(--info-claro); color: var(--marinho); font-weight: 700;
+  display: flex; align-items: center; justify-content: center; font-size: 13px; flex: none; }
+.av.g { width: 64px; height: 64px; font-size: 22px; }
+.sobrepor { position: absolute; top: 0; left: 0; right: 0; bottom: 0; background: rgba(15, 23, 42, .5); }
+.folha { position: absolute; left: 0; right: 0; bottom: 0; background: #fff; border-radius: 24px 24px 0 0;
+  padding: 12px 20px 34px; display: flex; flex-direction: column; gap: 14px; }
+.pega { width: 40px; height: 5px; border-radius: 9px; background: #CBD5E1; align-self: center; }
+.dialogo { position: absolute; background: #fff; border-radius: 20px; padding: 24px; display: flex; flex-direction: column;
+  gap: 16px; box-shadow: 0 24px 60px rgba(15, 23, 42, .25); }
+.otp { display: flex; gap: 10px; justify-content: center; }
+.otp div { width: 48px; height: 56px; border-radius: 12px; border: 1.5px solid var(--linha); background: #fff;
+  display: flex; align-items: center; justify-content: center; font-size: 22px; font-weight: 700; }
+.otp div.foco { border-color: var(--marinho); box-shadow: 0 0 0 3px rgba(10, 31, 92, .12); }
+.passos { display: flex; gap: 6px; }
+.passos i { flex: 1; height: 5px; border-radius: 9px; background: #E2E8F0; }
+.passos i.f { background: var(--marinho); }
+.circ { width: 88px; height: 88px; border-radius: 50%; display: flex; align-items: center; justify-content: center; align-self: center; }
+.circ.v { background: var(--verde-claro); color: var(--verde-esc); }
+.circ.a { background: var(--aviso-claro); color: var(--aviso); }
+.circ.c { background: #EEF2F7; color: #64748B; }
+.tl { display: flex; gap: 12px; }
+.tl .m { display: flex; flex-direction: column; align-items: center; width: 24px; flex: none; }
+.tl .b { width: 24px; height: 24px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+  background: #E2E8F0; color: #fff; flex: none; }
+.tl .b.f { background: var(--verde-esc); }
+.tl .b.at { background: #fff; border: 3px solid #E8A317; }
+.tl .b.eu { background: var(--marinho); }
+.tl .t { width: 2px; flex: 1; background: #E2E8F0; min-height: 18px; }
+.tl .c { padding-bottom: 14px; flex: 1; }
+.seg { display: flex; background: #EEF2F7; border-radius: 12px; padding: 4px; gap: 4px; }
+.seg div { flex: 1; height: 36px; border-radius: 9px; display: flex; align-items: center; justify-content: center;
+  font-size: 13px; font-weight: 600; color: #475569; }
+.seg div.sel { background: #fff; color: var(--marinho); box-shadow: 0 1px 3px rgba(15, 23, 42, .12); }
+
+/* desktop */
+.lado { width: 256px; background: var(--marinho); color: #fff; display: flex; flex-direction: column;
+  padding: 22px 14px; gap: 4px; flex: none; }
+.lado .logo { padding: 0 8px 4px; }
+.lado .sub-logo { font-size: 12px; color: #A5B4FC; padding: 0 8px 18px; }
+.lado a { display: flex; align-items: center; gap: 12px; height: 44px; padding: 0 12px; border-radius: 10px;
+  color: #C7D2FE; font-weight: 500; text-decoration: none; font-size: 14px; }
+.lado a.ativo { background: rgba(255, 255, 255, .12); color: #fff; font-weight: 600; }
+.lado .badge { margin-left: auto; background: var(--verde); color: var(--marinho); font-size: 11px; font-weight: 700;
+  border-radius: 99px; padding: 2px 8px; }
+.lado .fim { margin-top: auto; border-top: 1px solid rgba(255, 255, 255, .14); padding: 14px 8px 0; display: flex; gap: 10px; align-items: center; }
+.principal { flex: 1; display: flex; flex-direction: column; min-width: 0; position: relative; }
+.topo-d { height: 68px; flex: none; background: #fff; border-bottom: 1px solid var(--linha); display: flex;
+  align-items: center; padding: 0 32px; gap: 16px; }
+.busca { width: 440px; height: 40px; border-radius: 10px; background: var(--fundo); display: flex; align-items: center;
+  gap: 8px; padding: 0 12px; color: #94A3B8; font-size: 14px; }
+.area { flex: 1; padding: 28px 32px; display: flex; flex-direction: column; gap: 20px; overflow: hidden; }
+.cab-pag { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; }
+.cab-pag h1 { font-size: 26px; font-weight: 700; letter-spacing: -.01em; }
+.cab-pag p { color: var(--suave); margin-top: 4px; }
+.kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
+.kpi { background: #fff; border: 1px solid var(--linha); border-radius: 16px; padding: 18px; display: flex; flex-direction: column; gap: 8px; }
+.rot { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--suave); font-weight: 600; }
+.tab-wrap { border: 1px solid var(--linha); border-radius: 14px; overflow: hidden; background: #fff; }
+table.tab { width: 100%; border-collapse: collapse; }
+.tab th { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--suave); text-align: left;
+  padding: 12px 16px; border-bottom: 1px solid var(--linha); font-weight: 600; background: #F8FAFC; }
+.tab td { padding: 13px 16px; border-bottom: 1px solid var(--linha); font-size: 14px; vertical-align: middle; }
+.tab tr:last-child td { border-bottom: none; }
+.tab tr.sel td { background: #F5F8FF; }
+.tab .num { text-align: right; }
+.tab tfoot td { background: #F8FAFC; font-weight: 700; }
+.filtros { display: flex; gap: 8px; align-items: center; }
+.duas { display: grid; grid-template-columns: 1fr 420px; gap: 20px; flex: 1; min-height: 0; }
+.painel-lat { background: #fff; border: 1px solid var(--linha); border-radius: 16px; padding: 20px; display: flex; flex-direction: column; gap: 16px; }
+.dd { display: grid; grid-template-columns: 150px 1fr; gap: 10px 12px; font-size: 14px; }
+.dd dt { color: var(--suave); }
+.dd dd { font-weight: 600; }
+.nav-web { height: 72px; background: #fff; border-bottom: 1px solid var(--linha); display: flex; align-items: center; padding: 0 48px; gap: 32px; flex: none; }
+.nav-web a { color: var(--suave); font-weight: 600; text-decoration: none; height: 72px; display: flex; align-items: center; }
+.nav-web a.ativo { color: var(--marinho); box-shadow: inset 0 -3px 0 var(--marinho); }
+.grafico { display: flex; align-items: flex-end; gap: 18px; height: 160px; padding-top: 8px; }
+.grafico .bc { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 6px; height: 100%; justify-content: flex-end; }
+.grafico .bc i { display: block; width: 100%; border-radius: 6px 6px 0 0; background: #CBD5E1; }
+.grafico .bc.at i { background: var(--marinho); }
+.amostra { width: 100%; height: 64px; border-radius: 12px; }
+
+/* correções */
+.botao.cresce { width: auto; flex: 1; }
+.tab td.mono, .tab td .mono { white-space: nowrap; }
+</style></head><body><div class="quadro"><!-- titulo: Kixi Capital — Portal do Banco -->
+
+<figure class="peca"><figcaption>B01 · Entrar (operador do banco)</figcaption><section class="ecra desk" data-nome="B01 · Entrar (operador do banco)">
+  <div class="escuro" style="width:620px;padding:56px;display:flex;flex-direction:column;justify-content:space-between">
+    <div class="logo" style="font-size:22px"><span class="logo-m">K</span>Kixi <b>Capital</b></div>
+    <div class="col16"><span style="font-size:40px;font-weight:700;line-height:1.15;letter-spacing:-.02em">Portal do Banco</span><span style="font-size:17px;color:#C7D2FE">Valide clientes, aprove candidaturas e acompanhe as contribuições de cada ciclo.</span></div>
+    <div class="fila" style="gap:10px;color:#A5B4FC"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg><span class="med">Acesso restrito a colaboradores autorizados. Todas as ações ficam registadas.</span></div>
+  </div>
+  <div style="flex:1;display:flex;align-items:center;justify-content:center">
+    <div class="col16" style="width:400px">
+      <div class="col8"><span style="font-size:28px;font-weight:700">Entrar</span><span class="suave">Use as credenciais do seu banco.</span></div>
+      <div class="campo"><label>E-mail institucional</label><div class="entrada">carlos.mendes@bancobai.ao</div></div>
+      <div class="campo"><label>Palavra-passe</label><div class="entrada">••••••••••••</div></div>
+      <div class="campo"><label>Código da aplicação autenticadora</label><div class="entrada foco"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4"/><path d="m10.8 12.2 8.2-8.2M17 6l2 2M15 8l2 2"/></svg><span class="mono" style="font-size:16px;letter-spacing:.3em">391 7</span></div><span class="ajuda">Dois fatores obrigatórios para todos os operadores.</span></div>
+      <div class="botao">Entrar</div>
+      <span class="centro med suave">Problemas no acesso? Contacte o supervisor do seu banco.</span>
+    </div>
+  </div>
+</section></figure>
+
+<figure class="peca"><figcaption>B02 · Painel do banco</figcaption><section class="ecra desk" data-nome="B02 · Painel do banco">
+  <div class="lado"><div class="logo"><span class="logo-m">K</span>Kixi <b>Capital</b></div><div class="sub-logo">Portal do Banco · BAI</div><a class="ativo"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>Painel</a><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/></svg>Validações<span class=badge>7</span></a><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2 20c0-3.5 3-5.5 7-5.5s7 2 7 5.5"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.6c2.4.6 4 2.5 4 5.4"/></svg>Candidaturas<span class=badge>4</span></a><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>Ciclos</a><div class="fim"><span class="av" style="background:rgba(255,255,255,.14);color:#fff">CM</span><div class="col"><span class="forte med">Carlos Mendes</span><span class="peq" style="color:#A5B4FC">Analista · BAI</span></div></div></div>
+  <div class="principal">
+    <div class="topo-d"><div class="busca"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>Pesquisar cliente, BI mascarado ou referência</div><div class="cresce"></div><span class="estado ok">Produção · piloto</span><div class="icbtn"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10 21a2 2 0 0 0 4 0"/></svg><span class="ponto"></span></div></div>
+    <div class="area">
+      <div class="cab-pag"><div><h1>Bom dia, Carlos</h1><p>BAI · quinta-feira, 29/10/2026</p></div><div class="botao sec p"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>Exportar relatório</div></div>
+      <div class="kpis">
+        <div class="kpi"><span class="rot">Validações pendentes</span><span class="valor-g">7</span><span class="peq vermelho forte">2 terminam o prazo hoje</span></div>
+        <div class="kpi"><span class="rot">Candidaturas pendentes</span><span class="valor-g">4</span><span class="peq suave">Prazo padrão: 2 dias úteis</span></div>
+        <div class="kpi"><span class="rot">Clientes ativos na Kixi</span><span class="valor-g">58</span><span class="peq positivo forte">+9 este mês</span></div>
+        <div class="kpi"><span class="rot">Ciclo de outubro</span><span class="valor-g">41/41</span><span class="peq positivo forte">Contribuições creditadas no FLG</span></div>
+      </div>
+      <div class="duas" style="grid-template-columns:1fr 1fr">
+        <div class="painel-lat">
+          <div class="linha"><span class="titulo-sec">Prazos a terminar</span><span class="link med">Ver filas</span></div>
+          <div class="mov"><span class="qico mau"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span><div class="col cresce"><span class="forte med">Validação · Pedro Cassoma</span><span class="peq suave">Pedido 27/10 · termina hoje às 17:00</span></div><span class="estado erro">Hoje</span></div>
+          <div class="mov"><span class="qico mau"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span><div class="col cresce"><span class="forte med">Validação · Luísa Bento</span><span class="peq suave">Pedido 27/10 · termina hoje às 18:30</span></div><span class="estado erro">Hoje</span></div>
+          <div class="mov"><span class="qico aviso"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2 20c0-3.5 3-5.5 7-5.5s7 2 7 5.5"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.6c2.4.6 4 2.5 4 5.4"/></svg></span><div class="col cresce"><span class="forte med">Candidatura · Joana Tchikuteni · K-1045</span><span class="peq suave">Pedido 29/10 · termina 03/11</span></div><span class="estado pend">2 dias</span></div>
+          <div class="mov"><span class="qico aviso"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2 20c0-3.5 3-5.5 7-5.5s7 2 7 5.5"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.6c2.4.6 4 2.5 4 5.4"/></svg></span><div class="col cresce"><span class="forte med">Candidatura · Mário Dala · K-1048</span><span class="peq suave">Pedido 29/10 · termina 03/11</span></div><span class="estado pend">2 dias</span></div>
+        </div>
+        <div class="painel-lat">
+          <div class="linha"><span class="titulo-sec">Próximo ciclo · novembro</span><span class="estado neutro">Agendado</span></div>
+          <div class="tl"><div class="m"><span class="b at"></span><span class="t"></span></div><div class="c"><div class="forte">18/11 · D−5 · lote de cobrança</div><div class="peq suave">43 débitos · 6.450.000,00 Kz a transferir para o FLG</div></div></div>
+          <div class="tl"><div class="m"><span class="b"></span><span class="t"></span></div><div class="c"><div class="forte">24/11 · retorno do banco</div><div class="peq suave">Ficheiro de retorno por SFTP até às 18:00</div></div></div>
+          <div class="tl"><div class="m"><span class="b"></span></div><div class="c"><div class="forte">25/11 · D0 · pagamento das cabeças</div><div class="peq suave">Crédito aos beneficiários pelo banco de custódia</div></div></div>
+          <div class="caixa caixa-info"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 8h.01"/></svg><span>O banco recupera cada contribuição do cliente quando o salário é processado (dia 23).</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section></figure>
+
+<figure class="peca"><figcaption>B03 · Validações de clientes (fila)</figcaption><section class="ecra desk" data-nome="B03 · Validações de clientes (fila)">
+  <div class="lado"><div class="logo"><span class="logo-m">K</span>Kixi <b>Capital</b></div><div class="sub-logo">Portal do Banco · BAI</div><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>Painel</a><a class="ativo"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/></svg>Validações<span class=badge>7</span></a><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2 20c0-3.5 3-5.5 7-5.5s7 2 7 5.5"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.6c2.4.6 4 2.5 4 5.4"/></svg>Candidaturas<span class=badge>4</span></a><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>Ciclos</a><div class="fim"><span class="av" style="background:rgba(255,255,255,.14);color:#fff">CM</span><div class="col"><span class="forte med">Carlos Mendes</span><span class="peq" style="color:#A5B4FC">Analista · BAI</span></div></div></div>
+  <div class="principal">
+    <div class="topo-d"><div class="busca"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>Pesquisar cliente, BI mascarado ou referência</div><div class="cresce"></div><span class="estado ok">Produção · piloto</span><div class="icbtn"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10 21a2 2 0 0 0 4 0"/></svg><span class="ponto"></span></div></div>
+    <div class="area">
+      <div class="cab-pag"><div><h1>Validações de clientes</h1><p>Confirme a titularidade da conta e o salário mensal líquido.</p></div><div class="filtros"><span class="chip sel">Pendentes · 7</span><span class="chip">Aprovadas</span><span class="chip">Rejeitadas</span><span class="chip"><svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h18l-7 8v6l-4-2v-4z"/></svg>Prazo</span></div></div>
+      <div class="tab-wrap"><table class="tab">
+        <thead><tr><th>Cliente</th><th>BI</th><th>Conta</th><th>Salário</th><th>Pedido</th><th>Prazo</th><th>Estado</th><th></th></tr></thead>
+        <tbody>
+          <tr><td><div class="fila"><span class="av">PC</span><span class="forte">Pedro Cassoma</span></div></td><td class="mono">00••••••LA032</td><td class="mono">0040 •••• 3321</td><td class="suave">Por validar</td><td>27/10 · 09:12</td><td class="vermelho forte">Hoje 17:00</td><td><span class="estado pend">Pendente</span></td><td><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg></td></tr>
+          <tr><td><div class="fila"><span class="av">LB</span><span class="forte">Luísa Bento</span></div></td><td class="mono">00••••••LA118</td><td class="mono">0040 •••• 0457</td><td class="suave">Por validar</td><td>27/10 · 10:30</td><td class="vermelho forte">Hoje 18:30</td><td><span class="estado pend">Pendente</span></td><td><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg></td></tr>
+          <tr class="sel"><td><div class="fila"><span class="av">JT</span><span class="forte">Joana Tchikuteni</span></div></td><td class="mono">00••••••LA041</td><td class="mono">0040 •••• 8901</td><td class="suave">Por validar</td><td>28/10 · 14:02</td><td>30/10 · 14:02</td><td><span class="estado pend">Em análise</span></td><td><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg></td></tr>
+          <tr><td><div class="fila"><span class="av">AK</span><span class="forte">António Kiala</span></div></td><td class="mono">00••••••LA207</td><td class="mono">0040 •••• 7710</td><td class="suave">Por validar</td><td>28/10 · 16:45</td><td>30/10 · 16:45</td><td><span class="estado pend">Pendente</span></td><td><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg></td></tr>
+          <tr><td><div class="fila"><span class="av">MN</span><span class="forte">Marta Nzinga</span></div></td><td class="mono">00••••••LA090</td><td class="mono">0040 •••• 1288</td><td class="suave">Por validar</td><td>29/10 · 08:20</td><td>03/11 · 08:20</td><td><span class="estado pend">Pendente</span></td><td><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg></td></tr>
+          <tr><td><div class="fila"><span class="av">EF</span><span class="forte">Edson Francisco</span></div></td><td class="mono">00••••••LA316</td><td class="mono">0040 •••• 5543</td><td class="suave">Por validar</td><td>29/10 · 09:05</td><td>03/11 · 09:05</td><td><span class="estado pend">Pendente</span></td><td><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg></td></tr>
+          <tr><td><div class="fila"><span class="av">RS</span><span class="forte">Rosa Sebastião</span></div></td><td class="mono">00••••••LA275</td><td class="mono">0040 •••• 9034</td><td class="suave">Por validar</td><td>29/10 · 11:48</td><td>03/11 · 11:48</td><td><span class="estado pend">Pendente</span></td><td><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg></td></tr>
+        </tbody>
+      </table></div>
+      <div class="caixa caixa-info" style="align-self:flex-start"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 8h.01"/></svg><span>A Kixi não pede salário ao cliente: o valor validado pelo banco é a única fonte para calcular a capacidade.</span></div>
+    </div>
+  </div>
+</section></figure>
+
+<figure class="peca"><figcaption>B04 · Validação — decisão do analista</figcaption><section class="ecra desk" data-nome="B04 · Validação — decisão do analista">
+  <div class="lado"><div class="logo"><span class="logo-m">K</span>Kixi <b>Capital</b></div><div class="sub-logo">Portal do Banco · BAI</div><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>Painel</a><a class="ativo"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/></svg>Validações<span class=badge>7</span></a><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2 20c0-3.5 3-5.5 7-5.5s7 2 7 5.5"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.6c2.4.6 4 2.5 4 5.4"/></svg>Candidaturas<span class=badge>4</span></a><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>Ciclos</a><div class="fim"><span class="av" style="background:rgba(255,255,255,.14);color:#fff">CM</span><div class="col"><span class="forte med">Carlos Mendes</span><span class="peq" style="color:#A5B4FC">Analista · BAI</span></div></div></div>
+  <div class="principal">
+    <div class="topo-d"><div class="busca"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>Pesquisar cliente, BI mascarado ou referência</div><div class="cresce"></div><span class="estado ok">Produção · piloto</span><div class="icbtn"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10 21a2 2 0 0 0 4 0"/></svg><span class="ponto"></span></div></div>
+    <div class="area">
+      <div class="fila suave med"><svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>Validações<span>/</span><span class="forte" style="color:#0F172A">Joana Tchikuteni</span></div>
+      <div class="duas" style="grid-template-columns:1fr 460px">
+        <div class="col16">
+          <div class="painel-lat">
+            <div class="fila" style="gap:14px"><span class="av g">JT</span><div class="col"><span style="font-size:20px;font-weight:700">Joana Tchikuteni</span><span class="suave med">Conta Kixi KXC-2026-098341 · registo a 28/10/2026</span></div></div>
+            <dl class="dd"><dt>Bilhete de identidade</dt><dd class="mono">004718263LA041</dd><dt>NIF</dt><dd class="mono">004718263LA041</dd><dt>Data de nascimento</dt><dd>14/03/1991</dd><dt>Telefone</dt><dd>+244 923 555 121</dd><dt>Conta indicada</dt><dd class="mono">0040 0000 1234 5678 901</dd></dl>
+            <div class="caixa caixa-aviso"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg><span>Dados completos visíveis só para o BAI. Este acesso fica registado na auditoria.</span></div>
+          </div>
+          <div class="painel-lat">
+            <span class="titulo-sec">Verificações no core bancário</span>
+            <div class="linha"><div class="fila"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg><span>Titular da conta corresponde ao BI</span></div><span class="estado ok">Confirmado</span></div>
+            <div class="linha"><div class="fila"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg><span>Conta-salário ativa há mais de 6 meses</span></div><span class="estado ok">Confirmado</span></div>
+            <div class="linha"><div class="fila"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg><span>Sem incumprimentos registados</span></div><span class="estado ok">Confirmado</span></div>
+          </div>
+        </div>
+        <div class="painel-lat">
+          <span class="titulo-sec">Decisão</span>
+          <div class="campo"><label>Salário mensal líquido validado</label><div class="entrada foco"><span class="forte">850.000,00</span><span class="cresce"></span><span class="suave">Kz</span></div><span class="ajuda">Média dos últimos 3 meses creditados.</span></div>
+          <div class="col8"><span class="med forte">Capacidade resultante</span>
+            <div class="linha med"><span class="suave">Terciário · 30%</span><span class="forte">255.000,00 Kz</span></div>
+            <div class="linha med"><span class="suave">Secundário · 40%</span><span class="forte">340.000,00 Kz</span></div>
+            <div class="linha med"><span class="suave">Primário · 50%</span><span class="forte">425.000,00 Kz</span></div>
+          </div>
+          <div class="campo"><label>Revalidar em</label><div class="entrada">30/10/2027</div></div>
+          <div class="cresce"></div>
+          <div class="botao verde"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>Aprovar cliente</div>
+          <div class="botao perigo-sec">Rejeitar</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section></figure>
+
+<figure class="peca"><figcaption>B05 · Candidaturas (fila)</figcaption><section class="ecra desk" data-nome="B05 · Candidaturas (fila)">
+  <div class="lado"><div class="logo"><span class="logo-m">K</span>Kixi <b>Capital</b></div><div class="sub-logo">Portal do Banco · BAI</div><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>Painel</a><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/></svg>Validações<span class=badge>7</span></a><a class="ativo"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2 20c0-3.5 3-5.5 7-5.5s7 2 7 5.5"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.6c2.4.6 4 2.5 4 5.4"/></svg>Candidaturas<span class=badge>4</span></a><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>Ciclos</a><div class="fim"><span class="av" style="background:rgba(255,255,255,.14);color:#fff">CM</span><div class="col"><span class="forte med">Carlos Mendes</span><span class="peq" style="color:#A5B4FC">Analista · BAI</span></div></div></div>
+  <div class="principal">
+    <div class="topo-d"><div class="busca"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>Pesquisar cliente, BI mascarado ou referência</div><div class="cresce"></div><span class="estado ok">Produção · piloto</span><div class="icbtn"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10 21a2 2 0 0 0 4 0"/></svg><span class="ponto"></span></div></div>
+    <div class="area">
+      <div class="cab-pag"><div><h1>Candidaturas</h1><p>Clientes do BAI que pediram para entrar numa kixikila.</p></div><div class="filtros"><span class="chip sel">Pendentes · 4</span><span class="chip">Decididas</span></div></div>
+      <div class="tab-wrap"><table class="tab">
+        <thead><tr><th>Cliente</th><th>Kixikila</th><th class="num">Contribuição</th><th>Compromisso global após adesão</th><th>Prazo</th><th>Decisão</th></tr></thead>
+        <tbody>
+          <tr><td><div class="fila"><span class="av">JT</span><div class="col"><span class="forte">Joana Tchikuteni</span><span class="peq suave">Salário 850.000,00</span></div></div></td><td><div class="col"><span class="forte">K-1045 · BPC</span><span class="peq suave">Terciário · 6 meses</span></div></td><td class="num forte">100.000,00</td><td><div class="col8" style="width:240px"><div class="linha peq"><span>250.000,00 de 255.000,00</span><span class="forte">98%</span></div><div class="barra amarela"><i style="width:98%"></i></div></div></td><td>03/11</td><td><div class="fila"><span class="botao verde p">Aprovar</span><span class="botao perigo-sec p">Rejeitar</span></div></td></tr>
+          <tr><td><div class="fila"><span class="av">MD</span><div class="col"><span class="forte">Mário Dala</span><span class="peq suave">Salário 1.200.000,00</span></div></div></td><td><div class="col"><span class="forte">K-1048 · BFA</span><span class="peq suave">Secundário · 5 meses</span></div></td><td class="num forte">180.000,00</td><td><div class="col8" style="width:240px"><div class="linha peq"><span>180.000,00 de 480.000,00</span><span class="forte">38%</span></div><div class="barra"><i style="width:38%"></i></div></div></td><td>03/11</td><td><div class="fila"><span class="botao verde p">Aprovar</span><span class="botao perigo-sec p">Rejeitar</span></div></td></tr>
+          <tr><td><div class="fila"><span class="av">IC</span><div class="col"><span class="forte">Isabel Capita</span><span class="peq suave">Salário 640.000,00</span></div></div></td><td><div class="col"><span class="forte">K-1044 · Atlântico</span><span class="peq suave">Terciário · 4 meses</span></div></td><td class="num forte">80.000,00</td><td><div class="col8" style="width:240px"><div class="linha peq"><span>180.000,00 de 192.000,00</span><span class="forte">94%</span></div><div class="barra amarela"><i style="width:94%"></i></div></div></td><td>03/11</td><td><div class="fila"><span class="botao verde p">Aprovar</span><span class="botao perigo-sec p">Rejeitar</span></div></td></tr>
+          <tr><td><div class="fila"><span class="av">NJ</span><div class="col"><span class="forte">Nelson João</span><span class="peq suave">Salário 2.100.000,00</span></div></div></td><td><div class="col"><span class="forte">K-1052 · BAI</span><span class="peq suave">Primário · 6 meses</span></div></td><td class="num forte">400.000,00</td><td><div class="col8" style="width:240px"><div class="linha peq"><span>650.000,00 de 1.050.000,00</span><span class="forte">62%</span></div><div class="barra"><i style="width:62%"></i></div></div></td><td>03/11</td><td><div class="fila"><span class="botao verde p">Aprovar</span><span class="botao perigo-sec p">Rejeitar</span></div></td></tr>
+        </tbody>
+      </table></div>
+      <div class="caixa caixa-info" style="align-self:flex-start"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 8h.01"/></svg><span>O compromisso global soma as kixikilas do cliente em todos os bancos. A Kixi já recusou automaticamente quem excede o limite.</span></div>
+    </div>
+  </div>
+</section></figure>
+
+<figure class="peca"><figcaption>B06 · Rejeitar candidatura (diálogo)</figcaption><section class="ecra desk" data-nome="B06 · Rejeitar candidatura (diálogo)">
+  <div class="lado"><div class="logo"><span class="logo-m">K</span>Kixi <b>Capital</b></div><div class="sub-logo">Portal do Banco · BAI</div><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>Painel</a><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/></svg>Validações<span class=badge>7</span></a><a class="ativo"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2 20c0-3.5 3-5.5 7-5.5s7 2 7 5.5"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.6c2.4.6 4 2.5 4 5.4"/></svg>Candidaturas<span class=badge>4</span></a><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>Ciclos</a><div class="fim"><span class="av" style="background:rgba(255,255,255,.14);color:#fff">CM</span><div class="col"><span class="forte med">Carlos Mendes</span><span class="peq" style="color:#A5B4FC">Analista · BAI</span></div></div></div>
+  <div class="principal">
+    <div class="topo-d"><div class="busca"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>Pesquisar cliente, BI mascarado ou referência</div><div class="cresce"></div><span class="estado ok">Produção · piloto</span><div class="icbtn"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10 21a2 2 0 0 0 4 0"/></svg><span class="ponto"></span></div></div>
+    <div class="area">
+      <div class="cab-pag"><div><h1>Candidaturas</h1><p>Clientes do BAI que pediram para entrar numa kixikila.</p></div></div>
+      <div class="tab-wrap" style="height:420px"></div>
+    </div>
+
+  </div>
+    <div class="sobrepor"></div>
+    <div class="dialogo" style="width:520px;left:588px;top:170px">
+      <div class="linha"><span style="font-size:20px;font-weight:700">Rejeitar candidatura</span><div class="icbtn"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg></div></div>
+      <div class="cartao bloq linha"><div class="col"><span class="forte">Isabel Capita</span><span class="peq suave">K-1044 · Atlântico · 80.000,00 Kz/mês</span></div><span class="estado pend">Pendente</span></div>
+      <div class="campo"><label>Motivo</label>
+        <div class="col8">
+          <div class="fila"><span class="radio"></span><span class="med">Capacidade insuficiente</span></div>
+          <div class="fila"><span class="radio on"></span><span class="med">Situação de crédito</span></div>
+          <div class="fila"><span class="radio"></span><span class="med">Dados inconsistentes</span></div>
+          <div class="fila"><span class="radio"></span><span class="med">Outro</span></div>
+        </div>
+      </div>
+      <div class="campo"><label>Mensagem para o cliente</label><div class="entrada area-t">Neste momento não é possível aprovar novas responsabilidades mensais. Contacte o seu gestor de conta.</div><span class="ajuda">Visível na app do cliente. Não inclua dados de terceiros.</span></div>
+      <div class="linha"><span class="cresce"></span><span class="botao sec p">Cancelar</span><span class="botao perigo p">Rejeitar candidatura</span></div>
+    </div>
+</section></figure>
+
+<figure class="peca"><figcaption>B07 · Ciclos e obrigações</figcaption><section class="ecra desk" data-nome="B07 · Ciclos e obrigações">
+  <div class="lado"><div class="logo"><span class="logo-m">K</span>Kixi <b>Capital</b></div><div class="sub-logo">Portal do Banco · BAI</div><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>Painel</a><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/></svg>Validações<span class=badge>7</span></a><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2 20c0-3.5 3-5.5 7-5.5s7 2 7 5.5"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.6c2.4.6 4 2.5 4 5.4"/></svg>Candidaturas<span class=badge>4</span></a><a class="ativo"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>Ciclos</a><div class="fim"><span class="av" style="background:rgba(255,255,255,.14);color:#fff">CM</span><div class="col"><span class="forte med">Carlos Mendes</span><span class="peq" style="color:#A5B4FC">Analista · BAI</span></div></div></div>
+  <div class="principal">
+    <div class="topo-d"><div class="busca"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>Pesquisar cliente, BI mascarado ou referência</div><div class="cresce"></div><span class="estado ok">Produção · piloto</span><div class="icbtn"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10 21a2 2 0 0 0 4 0"/></svg><span class="ponto"></span></div></div>
+    <div class="area">
+      <div class="cab-pag"><div><h1>Ciclos</h1><p>Contribuições que o BAI transfere para o FLG em cada ciclo mensal.</p></div><div class="botao sec p"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>Exportar CSV</div></div>
+      <div class="kpis">
+        <div class="kpi"><span class="rot">Próximo D−5</span><span class="valor-m">18/11/2026</span><span class="peq suave">Envio do lote de cobrança</span></div>
+        <div class="kpi"><span class="rot">Próximo D0</span><span class="valor-m">25/11/2026</span><span class="peq suave">Pagamento das cabeças</span></div>
+        <div class="kpi"><span class="rot">Comissão do BAI em outubro</span><span class="valor-m positivo">23.400,00 Kz</span><span class="peq suave">Parte dos bancos: 0,3% da cabeça</span></div>
+        <div class="kpi"><span class="rot">Falhas nos últimos 6 ciclos</span><span class="valor-m">1</span><span class="peq suave">Regularizada em 1 dia útil</span></div>
+      </div>
+      <div class="tab-wrap"><table class="tab">
+        <thead><tr><th>Ciclo</th><th>D−5</th><th>D0</th><th class="num">Débitos</th><th class="num">Total</th><th class="num">Creditadas</th><th>Estado</th></tr></thead>
+        <tbody>
+          <tr class="sel"><td class="forte">Novembro 2026</td><td>18/11</td><td>25/11</td><td class="num">43</td><td class="num forte">6.450.000,00</td><td class="num">—</td><td><span class="estado neutro">Agendado</span></td></tr>
+          <tr><td class="forte">Outubro 2026</td><td>19/10</td><td>26/10 <span class="peq suave">(25 = domingo)</span></td><td class="num">41</td><td class="num forte">6.150.000,00</td><td class="num">41/41</td><td><span class="estado ok">Fechado</span></td></tr>
+          <tr><td class="forte">Setembro 2026</td><td>18/09</td><td>25/09</td><td class="num">36</td><td class="num forte">5.220.000,00</td><td class="num">36/36</td><td><span class="estado ok">Fechado</span></td></tr>
+          <tr><td class="forte">Agosto 2026</td><td>18/08</td><td>25/08</td><td class="num">30</td><td class="num forte">4.380.000,00</td><td class="num">29/30</td><td><span class="estado pend">Fechado com exceção</span></td></tr>
+          <tr><td class="forte">Julho 2026</td><td>17/07</td><td>24/07</td><td class="num">22</td><td class="num forte">3.140.000,00</td><td class="num">22/22</td><td><span class="estado ok">Fechado</span></td></tr>
+          <tr><td class="forte">Junho 2026</td><td>18/06</td><td>25/06</td><td class="num">15</td><td class="num forte">2.050.000,00</td><td class="num">15/15</td><td><span class="estado ok">Fechado</span></td></tr>
+        </tbody>
+      </table></div>
+    </div>
+  </div>
+</section></figure>
+
+<figure class="peca"><figcaption>B08 · Ciclo — contribuições com falha</figcaption><section class="ecra desk" data-nome="B08 · Ciclo — contribuições com falha">
+  <div class="lado"><div class="logo"><span class="logo-m">K</span>Kixi <b>Capital</b></div><div class="sub-logo">Portal do Banco · BAI</div><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>Painel</a><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/></svg>Validações<span class=badge>7</span></a><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2 20c0-3.5 3-5.5 7-5.5s7 2 7 5.5"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.6c2.4.6 4 2.5 4 5.4"/></svg>Candidaturas<span class=badge>4</span></a><a class="ativo"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>Ciclos</a><div class="fim"><span class="av" style="background:rgba(255,255,255,.14);color:#fff">CM</span><div class="col"><span class="forte med">Carlos Mendes</span><span class="peq" style="color:#A5B4FC">Analista · BAI</span></div></div></div>
+  <div class="principal">
+    <div class="topo-d"><div class="busca"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>Pesquisar cliente, BI mascarado ou referência</div><div class="cresce"></div><span class="estado ok">Produção · piloto</span><div class="icbtn"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10 21a2 2 0 0 0 4 0"/></svg><span class="ponto"></span></div></div>
+    <div class="area">
+      <div class="fila suave med"><svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>Ciclos<span>/</span><span class="forte" style="color:#0F172A">Agosto 2026</span></div>
+      <div class="cab-pag"><div><h1>Agosto 2026 · D0 25/08</h1><p>30 débitos · 4.380.000,00 Kz · ficheiro de retorno recebido a 24/08 às 17:41</p></div><span class="estado pend">Fechado com exceção</span></div>
+      <div class="caixa caixa-erro"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg><span><b>1 contribuição não foi creditada no FLG em D0.</b> O pagamento da K-1039 ficou suspenso até ao crédito ser recebido a 26/08 (exceção EX-0007, resolvida).</span></div>
+      <div class="tab-wrap"><table class="tab">
+        <thead><tr><th>Cliente</th><th>Kixikila</th><th>Referência da instrução</th><th class="num">Valor</th><th>Retorno</th><th>Estado</th></tr></thead>
+        <tbody>
+          <tr><td class="forte">Ana Sebastião</td><td>K-1031 · ciclo 2/6</td><td class="mono">contrib:K-1031:2:p3</td><td class="num">120.000,00</td><td>executado</td><td><span class="estado ok">Creditada</span></td></tr>
+          <tr><td class="forte">Bruno Cahala</td><td>K-1031 · ciclo 2/6</td><td class="mono">contrib:K-1031:2:p5</td><td class="num">120.000,00</td><td>executado</td><td><span class="estado ok">Creditada</span></td></tr>
+          <tr class="sel"><td class="forte">Domingos Tati</td><td>K-1039 · ciclo 1/5</td><td class="mono">contrib:K-1039:1:p2</td><td class="num">150.000,00</td><td class="vermelho">recusado · saldo insuficiente</td><td><span class="estado erro">Falha</span></td></tr>
+          <tr><td class="forte">Joana Tchikuteni</td><td>K-1041 · ciclo 1/6</td><td class="mono">contrib:K-1041:1:p4</td><td class="num">150.000,00</td><td>executado</td><td><span class="estado ok">Creditada</span></td></tr>
+          <tr><td class="forte">Lucas Mbala</td><td>K-1039 · ciclo 1/5</td><td class="mono">contrib:K-1039:1:p4</td><td class="num">150.000,00</td><td>executado</td><td><span class="estado ok">Creditada</span></td></tr>
+          <tr><td class="forte">Sara Manuel</td><td>K-1036 · ciclo 3/4</td><td class="mono">contrib:K-1036:3:p1</td><td class="num">90.000,00</td><td>executado</td><td><span class="estado ok">Creditada</span></td></tr>
+        </tbody>
+        <tfoot><tr><td colspan="3">30 instruções · 29 creditadas · 1 falha</td><td class="num">4.380.000,00</td><td colspan="2"></td></tr></tfoot>
+      </table></div>
+    </div>
+  </div>
+</section></figure>
+</div></body></html>

@@ -1,0 +1,38 @@
+# Segredos
+.env
+*.pem
+*.key
+*.asc
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.hypothesis/
+.coverage
+htmlcov/
+*.egg-info/
+dist/
+build/
+
+# Flutter / Dart
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+**/build/
+.packages
+*.iml
+.idea/
+
+# Sistema
+.DS_Store
+Thumbs.db
+
+# Claude Code (configuração pessoal)
+.claude/settings.local.json
+
+# Ferramentas
+.import_linter_cache/

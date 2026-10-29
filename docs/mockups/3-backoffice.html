@@ -1,0 +1,542 @@
+<!doctype html><html lang="pt"><head><meta charset="utf-8"><title>Kixi Capital — Backoffice</title><style>:root {
+  --marinho: #0A1F5C; --marinho-2: #14307F; --verde: #12C48B; --verde-esc: #0A7F59;
+  --verde-claro: #E3F8F0; --fundo: #F4F6FA; --texto: #0F172A; --suave: #64748B;
+  --linha: #E2E8F0; --alerta: #D64545; --alerta-claro: #FDECEC; --aviso: #9A6412;
+  --aviso-claro: #FDF3E1; --info-claro: #E8EEFB;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { font-family: Inter, 'Segoe UI', Arial, sans-serif; background: #D9DFE8; color: var(--texto);
+  padding: 48px; font-size: 14px; line-height: 1.4; }
+.quadro { display: flex; flex-wrap: wrap; gap: 56px; align-items: flex-start; }
+.peca figcaption { font-weight: 600; font-size: 16px; color: #334155; margin-bottom: 12px; }
+.ic { flex: none; }
+
+/* ecrãs */
+.ecra { background: var(--fundo); overflow: hidden; position: relative; display: flex; flex-direction: column; }
+.movel { width: 390px; height: 844px; }
+.desk { width: 1440px; height: 900px; flex-direction: row; }
+.web { width: 1440px; height: 900px; }
+.sb { height: 44px; flex: none; display: flex; justify-content: space-between; align-items: center;
+  padding: 0 26px; font-weight: 600; font-size: 15px; }
+.bat { width: 25px; height: 12px; border: 2px solid currentColor; border-radius: 4px; opacity: .8; }
+.escuro { background: var(--marinho); color: #fff; }
+.topo { display: flex; align-items: center; justify-content: space-between; padding: 6px 20px 14px; flex: none; }
+.topo h1 { font-size: 24px; font-weight: 700; letter-spacing: -.01em; }
+.topo-voltar { display: flex; align-items: center; gap: 12px; padding: 6px 20px 14px; flex: none; }
+.topo-voltar h2 { font-size: 18px; font-weight: 700; }
+.icbtn { width: 40px; height: 40px; border-radius: 12px; background: #fff; border: 1px solid var(--linha);
+  display: flex; align-items: center; justify-content: center; color: var(--texto); position: relative; flex: none; }
+.ponto { position: absolute; top: 8px; right: 9px; width: 8px; height: 8px; border-radius: 50%; background: var(--alerta); }
+.corpo { flex: 1; padding: 0 20px 16px; display: flex; flex-direction: column; gap: 12px; overflow: hidden; }
+.rodape { padding: 12px 20px 34px; display: flex; flex-direction: column; gap: 10px; flex: none; }
+.nav { height: 84px; flex: none; background: #fff; border-top: 1px solid var(--linha); display: flex;
+  justify-content: space-around; padding: 8px 8px 22px; }
+.nav a { display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 12px; color: var(--suave);
+  text-decoration: none; width: 76px; }
+.nav .pil { width: 56px; height: 30px; border-radius: 15px; display: flex; align-items: center; justify-content: center; }
+.nav a.ativo { color: var(--marinho); font-weight: 700; }
+.nav a.ativo .pil { background: var(--info-claro); }
+
+/* tipografia e utilitários */
+.titulo-sec { font-size: 16px; font-weight: 700; }
+.suave { color: var(--suave); }
+.peq { font-size: 12px; }
+.med { font-size: 13px; }
+.forte { font-weight: 700; }
+.valor-g { font-size: 30px; font-weight: 700; letter-spacing: -.02em; }
+.valor-m { font-size: 20px; font-weight: 700; letter-spacing: -.01em; }
+.positivo { color: var(--verde-esc); }
+.vermelho { color: #B42318; }
+.linha { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.fila { display: flex; align-items: center; gap: 8px; }
+.col { display: flex; flex-direction: column; gap: 4px; }
+.col8 { display: flex; flex-direction: column; gap: 8px; }
+.col12 { display: flex; flex-direction: column; gap: 12px; }
+.col16 { display: flex; flex-direction: column; gap: 16px; }
+.grelha2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.grelha3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 16px; }
+.sep { height: 1px; background: var(--linha); flex: none; }
+.centro { text-align: center; align-items: center; }
+.mono { font-family: Consolas, 'Courier New', monospace; font-size: 12.5px; }
+.cresce { flex: 1; }
+
+/* logótipo */
+.logo { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 18px; }
+.logo-m { width: 32px; height: 32px; border-radius: 9px; background: var(--verde); color: var(--marinho);
+  display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 18px; }
+.logo b { color: var(--verde); font-weight: 700; }
+
+/* componentes */
+.cartao { background: #fff; border: 1px solid var(--linha); border-radius: 16px; padding: 16px; }
+.cartao.mar { background: var(--marinho); color: #fff; border-color: var(--marinho); }
+.cartao.bloq { background: #F8FAFC; }
+.botao { height: 52px; border-radius: 14px; background: var(--marinho); color: #fff; font-weight: 600; font-size: 16px;
+  display: flex; align-items: center; justify-content: center; gap: 8px; border: none; width: 100%; flex: none; }
+.botao.verde { background: var(--verde-esc); }
+.botao.sec { background: #fff; color: var(--marinho); border: 1.5px solid var(--marinho); }
+.botao.fantasma { background: transparent; color: var(--marinho); }
+.botao.perigo { background: var(--alerta); }
+.botao.perigo-sec { background: #fff; color: #B42318; border: 1.5px solid #F3B8B8; }
+.botao.inativo { background: #CBD5E1; color: #fff; }
+.botao.p { height: 40px; font-size: 14px; border-radius: 10px; width: auto; padding: 0 16px; }
+.link { color: var(--marinho); font-weight: 600; }
+.campo { display: flex; flex-direction: column; gap: 6px; }
+.campo label { font-size: 13px; font-weight: 600; color: #334155; }
+.entrada { height: 48px; border: 1.5px solid var(--linha); border-radius: 12px; background: #fff; display: flex;
+  align-items: center; padding: 0 14px; gap: 10px; color: var(--texto); font-size: 15px; }
+.entrada.foco { border-color: var(--marinho); box-shadow: 0 0 0 3px rgba(10, 31, 92, .12); }
+.entrada.erro-c { border-color: var(--alerta); }
+.entrada .ph { color: #94A3B8; }
+.entrada.area-t { height: 96px; align-items: flex-start; padding-top: 12px; }
+.ajuda { font-size: 12px; color: var(--suave); }
+.estado { display: inline-flex; align-items: center; height: 26px; padding: 0 10px; border-radius: 999px;
+  font-size: 12px; font-weight: 600; white-space: nowrap; flex: none; }
+.ok { background: var(--verde-claro); color: var(--verde-esc); }
+.pend { background: var(--aviso-claro); color: var(--aviso); }
+.erro { background: var(--alerta-claro); color: #B42318; }
+.neutro { background: #EEF2F7; color: #475569; }
+.azul { background: var(--info-claro); color: var(--marinho); }
+.chip { height: 34px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--linha); background: #fff;
+  display: inline-flex; align-items: center; font-size: 13px; font-weight: 600; color: #334155; gap: 6px; flex: none; }
+.chip.sel { background: var(--marinho); color: #fff; border-color: var(--marinho); }
+.barra { height: 8px; background: #E2E8F0; border-radius: 99px; overflow: hidden; }
+.barra i { display: block; height: 100%; background: var(--verde-esc); border-radius: 99px; }
+.barra.amarela i { background: #E8A317; }
+.barra.marinha i { background: var(--marinho); }
+.barra.vermelha i { background: var(--alerta); }
+.mov { display: flex; align-items: center; gap: 12px; padding: 11px 0; border-bottom: 1px solid var(--linha); }
+.mov:last-child { border-bottom: none; }
+.mov .ico, .qico { width: 38px; height: 38px; border-radius: 11px; display: flex; align-items: center; justify-content: center;
+  background: #EEF2F7; color: #475569; flex: none; }
+.ico.rec, .qico.rec { background: var(--verde-claro); color: var(--verde-esc); }
+.qico.azul { background: var(--info-claro); color: var(--marinho); }
+.qico.aviso { background: var(--aviso-claro); color: var(--aviso); }
+.qico.mau { background: var(--alerta-claro); color: #B42318; }
+.caixa { border-radius: 12px; padding: 12px 14px; display: flex; gap: 10px; font-size: 13px; align-items: flex-start; }
+.caixa-info { background: var(--info-claro); color: #1E3A8A; }
+.caixa-aviso { background: var(--aviso-claro); color: #7A4F0E; }
+.caixa-erro { background: var(--alerta-claro); color: #8F1D14; }
+.caixa-ok { background: var(--verde-claro); color: #075E43; }
+.tog { width: 44px; height: 26px; border-radius: 99px; background: #CBD5E1; position: relative; flex: none; }
+.tog i { position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; }
+.tog.on { background: var(--verde-esc); }
+.tog.on i { left: 21px; }
+.chk { width: 22px; height: 22px; border-radius: 6px; border: 2px solid #CBD5E1; display: flex; align-items: center;
+  justify-content: center; flex: none; background: #fff; color: #fff; }
+.chk.on { background: var(--marinho); border-color: var(--marinho); }
+.radio { width: 20px; height: 20px; border-radius: 50%; border: 2px solid #CBD5E1; flex: none; background: #fff; position: relative; }
+.radio.on { border: 6px solid var(--marinho); }
+.av { width: 36px; height: 36px; border-radius: 50%; background: var(--info-claro); color: var(--marinho); font-weight: 700;
+  display: flex; align-items: center; justify-content: center; font-size: 13px; flex: none; }
+.av.g { width: 64px; height: 64px; font-size: 22px; }
+.sobrepor { position: absolute; top: 0; left: 0; right: 0; bottom: 0; background: rgba(15, 23, 42, .5); }
+.folha { position: absolute; left: 0; right: 0; bottom: 0; background: #fff; border-radius: 24px 24px 0 0;
+  padding: 12px 20px 34px; display: flex; flex-direction: column; gap: 14px; }
+.pega { width: 40px; height: 5px; border-radius: 9px; background: #CBD5E1; align-self: center; }
+.dialogo { position: absolute; background: #fff; border-radius: 20px; padding: 24px; display: flex; flex-direction: column;
+  gap: 16px; box-shadow: 0 24px 60px rgba(15, 23, 42, .25); }
+.otp { display: flex; gap: 10px; justify-content: center; }
+.otp div { width: 48px; height: 56px; border-radius: 12px; border: 1.5px solid var(--linha); background: #fff;
+  display: flex; align-items: center; justify-content: center; font-size: 22px; font-weight: 700; }
+.otp div.foco { border-color: var(--marinho); box-shadow: 0 0 0 3px rgba(10, 31, 92, .12); }
+.passos { display: flex; gap: 6px; }
+.passos i { flex: 1; height: 5px; border-radius: 9px; background: #E2E8F0; }
+.passos i.f { background: var(--marinho); }
+.circ { width: 88px; height: 88px; border-radius: 50%; display: flex; align-items: center; justify-content: center; align-self: center; }
+.circ.v { background: var(--verde-claro); color: var(--verde-esc); }
+.circ.a { background: var(--aviso-claro); color: var(--aviso); }
+.circ.c { background: #EEF2F7; color: #64748B; }
+.tl { display: flex; gap: 12px; }
+.tl .m { display: flex; flex-direction: column; align-items: center; width: 24px; flex: none; }
+.tl .b { width: 24px; height: 24px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+  background: #E2E8F0; color: #fff; flex: none; }
+.tl .b.f { background: var(--verde-esc); }
+.tl .b.at { background: #fff; border: 3px solid #E8A317; }
+.tl .b.eu { background: var(--marinho); }
+.tl .t { width: 2px; flex: 1; background: #E2E8F0; min-height: 18px; }
+.tl .c { padding-bottom: 14px; flex: 1; }
+.seg { display: flex; background: #EEF2F7; border-radius: 12px; padding: 4px; gap: 4px; }
+.seg div { flex: 1; height: 36px; border-radius: 9px; display: flex; align-items: center; justify-content: center;
+  font-size: 13px; font-weight: 600; color: #475569; }
+.seg div.sel { background: #fff; color: var(--marinho); box-shadow: 0 1px 3px rgba(15, 23, 42, .12); }
+
+/* desktop */
+.lado { width: 256px; background: var(--marinho); color: #fff; display: flex; flex-direction: column;
+  padding: 22px 14px; gap: 4px; flex: none; }
+.lado .logo { padding: 0 8px 4px; }
+.lado .sub-logo { font-size: 12px; color: #A5B4FC; padding: 0 8px 18px; }
+.lado a { display: flex; align-items: center; gap: 12px; height: 44px; padding: 0 12px; border-radius: 10px;
+  color: #C7D2FE; font-weight: 500; text-decoration: none; font-size: 14px; }
+.lado a.ativo { background: rgba(255, 255, 255, .12); color: #fff; font-weight: 600; }
+.lado .badge { margin-left: auto; background: var(--verde); color: var(--marinho); font-size: 11px; font-weight: 700;
+  border-radius: 99px; padding: 2px 8px; }
+.lado .fim { margin-top: auto; border-top: 1px solid rgba(255, 255, 255, .14); padding: 14px 8px 0; display: flex; gap: 10px; align-items: center; }
+.principal { flex: 1; display: flex; flex-direction: column; min-width: 0; position: relative; }
+.topo-d { height: 68px; flex: none; background: #fff; border-bottom: 1px solid var(--linha); display: flex;
+  align-items: center; padding: 0 32px; gap: 16px; }
+.busca { width: 440px; height: 40px; border-radius: 10px; background: var(--fundo); display: flex; align-items: center;
+  gap: 8px; padding: 0 12px; color: #94A3B8; font-size: 14px; }
+.area { flex: 1; padding: 28px 32px; display: flex; flex-direction: column; gap: 20px; overflow: hidden; }
+.cab-pag { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; }
+.cab-pag h1 { font-size: 26px; font-weight: 700; letter-spacing: -.01em; }
+.cab-pag p { color: var(--suave); margin-top: 4px; }
+.kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; }
+.kpi { background: #fff; border: 1px solid var(--linha); border-radius: 16px; padding: 18px; display: flex; flex-direction: column; gap: 8px; }
+.rot { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--suave); font-weight: 600; }
+.tab-wrap { border: 1px solid var(--linha); border-radius: 14px; overflow: hidden; background: #fff; }
+table.tab { width: 100%; border-collapse: collapse; }
+.tab th { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--suave); text-align: left;
+  padding: 12px 16px; border-bottom: 1px solid var(--linha); font-weight: 600; background: #F8FAFC; }
+.tab td { padding: 13px 16px; border-bottom: 1px solid var(--linha); font-size: 14px; vertical-align: middle; }
+.tab tr:last-child td { border-bottom: none; }
+.tab tr.sel td { background: #F5F8FF; }
+.tab .num { text-align: right; }
+.tab tfoot td { background: #F8FAFC; font-weight: 700; }
+.filtros { display: flex; gap: 8px; align-items: center; }
+.duas { display: grid; grid-template-columns: 1fr 420px; gap: 20px; flex: 1; min-height: 0; }
+.painel-lat { background: #fff; border: 1px solid var(--linha); border-radius: 16px; padding: 20px; display: flex; flex-direction: column; gap: 16px; }
+.dd { display: grid; grid-template-columns: 150px 1fr; gap: 10px 12px; font-size: 14px; }
+.dd dt { color: var(--suave); }
+.dd dd { font-weight: 600; }
+.nav-web { height: 72px; background: #fff; border-bottom: 1px solid var(--linha); display: flex; align-items: center; padding: 0 48px; gap: 32px; flex: none; }
+.nav-web a { color: var(--suave); font-weight: 600; text-decoration: none; height: 72px; display: flex; align-items: center; }
+.nav-web a.ativo { color: var(--marinho); box-shadow: inset 0 -3px 0 var(--marinho); }
+.grafico { display: flex; align-items: flex-end; gap: 18px; height: 160px; padding-top: 8px; }
+.grafico .bc { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 6px; height: 100%; justify-content: flex-end; }
+.grafico .bc i { display: block; width: 100%; border-radius: 6px 6px 0 0; background: #CBD5E1; }
+.grafico .bc.at i { background: var(--marinho); }
+.amostra { width: 100%; height: 64px; border-radius: 12px; }
+
+/* correções */
+.botao.cresce { width: auto; flex: 1; }
+.tab td.mono, .tab td .mono { white-space: nowrap; }
+</style></head><body><div class="quadro"><!-- titulo: Kixi Capital — Backoffice -->
+
+<figure class="peca"><figcaption>O01 · Painel de operações</figcaption><section class="ecra desk" data-nome="O01 · Painel de operações">
+  <div class="lado"><div class="logo"><span class="logo-m">K</span>Kixi <b>Capital</b></div><div class="sub-logo">Backoffice</div><a class="ativo"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>Painel</a><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2 20c0-3.5 3-5.5 7-5.5s7 2 7 5.5"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.6c2.4.6 4 2.5 4 5.4"/></svg>Kixikilas</a><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg>Lotes<span class=badge>3</span></a><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg>Exceções<span class=badge>2</span></a><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5M8 7h7M8 11h7"/></svg>Razão</a><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>Auditoria</a><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></svg>Parâmetros<span class=badge>1</span></a><div class="fim"><span class="av" style="background:rgba(255,255,255,.14);color:#fff">AN</span><div class="col"><span class="forte med">Ana Neto</span><span class="peq" style="color:#A5B4FC">Financeiro · Kixi</span></div></div></div>
+  <div class="principal">
+    <div class="topo-d"><div class="busca"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>Pesquisar kixikila, lote, participante ou referência</div><div class="cresce"></div><span class="estado ok">Produção · piloto</span><div class="icbtn"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10 21a2 2 0 0 0 4 0"/></svg><span class="ponto"></span></div></div>
+    <div class="area">
+      <div class="cab-pag"><div><h1>Painel de operações</h1><p>Piloto com o BAI · dados de 29/10/2026, 10:20</p></div><div class="filtros"><span class="chip sel">Outubro</span><span class="chip">Trimestre</span></div></div>
+      <div class="kpis">
+        <div class="kpi"><span class="rot">Kixikilas ativas</span><span class="valor-g">24</span><span class="peq suave">3 a encher · 1 suspensa</span></div>
+        <div class="kpi"><span class="rot">Participantes validados</span><span class="valor-g">132</span><span class="peq positivo forte">Meta do piloto: 100</span></div>
+        <div class="kpi"><span class="rot">Cabeças pagas em outubro</span><span class="valor-g" style="font-size:26px">21.600.000,00</span><span class="peq suave">Kz · 100% na data (D0 26/10)</span></div>
+        <div class="kpi"><span class="rot">Balancete de ontem</span><span class="valor-g positivo" style="font-size:26px">Equilibrado</span><span class="peq suave">FLG = extrato do banco de custódia</span></div>
+      </div>
+      <div class="duas" style="grid-template-columns:1.4fr 1fr">
+        <div class="painel-lat">
+          <div class="linha"><span class="titulo-sec">Cabeças pagas por mês</span><span class="peq suave">milhões de Kz</span></div>
+          <div class="grafico">
+            <div class="bc"><span class="peq forte">2,0</span><i style="height:18%"></i><span class="peq suave">Jun</span></div>
+            <div class="bc"><span class="peq forte">3,1</span><i style="height:28%"></i><span class="peq suave">Jul</span></div>
+            <div class="bc"><span class="peq forte">8,6</span><i style="height:55%"></i><span class="peq suave">Ago</span></div>
+            <div class="bc"><span class="peq forte">14,2</span><i style="height:72%"></i><span class="peq suave">Set</span></div>
+            <div class="bc at"><span class="peq forte">21,6</span><i style="height:100%"></i><span class="peq suave">Out</span></div>
+          </div>
+          <div class="sep"></div>
+          <div class="grelha3" style="gap:12px">
+            <div class="col"><span class="peq suave">Receita Kixi (0,7%)</span><span class="forte">151.200,00 Kz</span></div>
+            <div class="col"><span class="peq suave">Parte dos bancos (0,3%)</span><span class="forte">64.800,00 Kz</span></div>
+            <div class="col"><span class="peq suave">Taxas anuais cobradas</span><span class="forte">132.000,00 Kz</span></div>
+          </div>
+        </div>
+        <div class="painel-lat">
+          <div class="linha"><span class="titulo-sec">Requer atenção</span><span class="estado erro">5</span></div>
+          <div class="mov"><span class="qico aviso"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg></span><div class="col cresce"><span class="forte med">3 lotes por aprovar</span><span class="peq suave">Comissões de outubro e pagamentos BFA</span></div><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg></div>
+          <div class="mov"><span class="qico mau"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg></span><div class="col cresce"><span class="forte med">2 exceções abertas</span><span class="peq suave">K-1039 suspensa · retorno BIC atrasado</span></div><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg></div>
+          <div class="mov"><span class="qico azul"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></svg></span><div class="col cresce"><span class="forte med">Proposta de parâmetros v2</span><span class="peq suave">Taxa anual · aguarda 2.º operador</span></div><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg></div>
+          <div class="mov"><span class="qico azul"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2 20c0-3.5 3-5.5 7-5.5s7 2 7 5.5"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.6c2.4.6 4 2.5 4 5.4"/></svg></span><div class="col cresce"><span class="forte med">K-1053 em rascunho</span><span class="peq suave">Criada por Pedro Lopes · publicar</span></div><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section></figure>
+
+<figure class="peca"><figcaption>O02 · Kixikilas (lista)</figcaption><section class="ecra desk" data-nome="O02 · Kixikilas (lista)">
+  <div class="lado"><div class="logo"><span class="logo-m">K</span>Kixi <b>Capital</b></div><div class="sub-logo">Backoffice</div><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>Painel</a><a class="ativo"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2 20c0-3.5 3-5.5 7-5.5s7 2 7 5.5"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.6c2.4.6 4 2.5 4 5.4"/></svg>Kixikilas</a><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg>Lotes<span class=badge>3</span></a><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg>Exceções<span class=badge>2</span></a><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5M8 7h7M8 11h7"/></svg>Razão</a><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>Auditoria</a><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></svg>Parâmetros<span class=badge>1</span></a><div class="fim"><span class="av" style="background:rgba(255,255,255,.14);color:#fff">AN</span><div class="col"><span class="forte med">Ana Neto</span><span class="peq" style="color:#A5B4FC">Financeiro · Kixi</span></div></div></div>
+  <div class="principal">
+    <div class="topo-d"><div class="busca"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>Pesquisar kixikila, lote, participante ou referência</div><div class="cresce"></div><span class="estado ok">Produção · piloto</span><div class="icbtn"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10 21a2 2 0 0 0 4 0"/></svg><span class="ponto"></span></div></div>
+    <div class="area">
+      <div class="cab-pag"><div><h1>Kixikilas</h1><p>31 no total · 24 ativas</p></div><div class="fila"><div class="filtros"><span class="chip sel">Todas</span><span class="chip">A encher</span><span class="chip">Ativas</span><span class="chip">Suspensas</span><span class="chip">Rascunhos</span></div><span class="botao p"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>Nova kixikila</span></div></div>
+      <div class="tab-wrap"><table class="tab">
+        <thead><tr><th>Ref.</th><th>Banco criador</th><th>Nível</th><th class="num">Contribuição</th><th>Participantes</th><th>Início</th><th>Ciclo</th><th>Estado</th></tr></thead>
+        <tbody>
+          <tr><td class="forte">K-1053</td><td>BAI</td><td>Secundário</td><td class="num">200.000,00</td><td>0 / 6</td><td>05/01/2027</td><td>—</td><td><span class="estado neutro">Rascunho · publicar</span></td></tr>
+          <tr><td class="forte">K-1052</td><td>BAI</td><td>Primário</td><td class="num">400.000,00</td><td>3 / 6</td><td>01/12/2026</td><td>—</td><td><span class="estado azul">Publicada</span></td></tr>
+          <tr><td class="forte">K-1048</td><td>BFA</td><td>Secundário</td><td class="num">180.000,00</td><td>4 / 5</td><td>15/12/2026</td><td>—</td><td><span class="estado azul">Publicada</span></td></tr>
+          <tr class="sel"><td class="forte">K-1045</td><td>BPC</td><td>Terciário</td><td class="num">100.000,00</td><td>6 / 6</td><td>01/12/2026</td><td>—</td><td><span class="estado azul">Ordem definida</span></td></tr>
+          <tr><td class="forte">K-1044</td><td>Atlântico</td><td>Terciário</td><td class="num">80.000,00</td><td>1 / 4</td><td>05/01/2027</td><td>—</td><td><span class="estado azul">Publicada</span></td></tr>
+          <tr><td class="forte">K-1041</td><td>BAI</td><td>Terciário</td><td class="num">150.000,00</td><td>6 / 6</td><td>01/08/2026</td><td>3 / 6</td><td><span class="estado ok">Ativa</span></td></tr>
+          <tr><td class="forte">K-1039</td><td>BIC</td><td>Terciário</td><td class="num">150.000,00</td><td>5 / 5</td><td>01/08/2026</td><td>3 / 5</td><td><span class="estado erro">Suspensa</span></td></tr>
+          <tr><td class="forte">K-1036</td><td>BFA</td><td>Terciário</td><td class="num">90.000,00</td><td>4 / 4</td><td>01/06/2026</td><td>4 / 4</td><td><span class="estado neutro">Concluída</span></td></tr>
+          <tr><td class="forte">K-1031</td><td>BAI</td><td>Secundário</td><td class="num">120.000,00</td><td>6 / 6</td><td>01/07/2026</td><td>4 / 6</td><td><span class="estado ok">Ativa</span></td></tr>
+        </tbody>
+      </table></div>
+    </div>
+  </div>
+</section></figure>
+
+<figure class="peca"><figcaption>O03 · Nova kixikila (formulário)</figcaption><section class="ecra desk" data-nome="O03 · Nova kixikila (formulário)">
+  <div class="lado"><div class="logo"><span class="logo-m">K</span>Kixi <b>Capital</b></div><div class="sub-logo">Backoffice</div><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>Painel</a><a class="ativo"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2 20c0-3.5 3-5.5 7-5.5s7 2 7 5.5"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.6c2.4.6 4 2.5 4 5.4"/></svg>Kixikilas</a><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg>Lotes<span class=badge>3</span></a><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg>Exceções<span class=badge>2</span></a><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5M8 7h7M8 11h7"/></svg>Razão</a><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>Auditoria</a><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></svg>Parâmetros<span class=badge>1</span></a><div class="fim"><span class="av" style="background:rgba(255,255,255,.14);color:#fff">AN</span><div class="col"><span class="forte med">Ana Neto</span><span class="peq" style="color:#A5B4FC">Financeiro · Kixi</span></div></div></div>
+  <div class="principal">
+    <div class="topo-d"><div class="busca"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>Pesquisar kixikila, lote, participante ou referência</div><div class="cresce"></div><span class="estado ok">Produção · piloto</span><div class="icbtn"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10 21a2 2 0 0 0 4 0"/></svg><span class="ponto"></span></div></div>
+    <div class="area">
+      <div class="fila suave med"><svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>Kixikilas<span>/</span><span class="forte" style="color:#0F172A">Nova kixikila</span></div>
+      <div class="duas" style="grid-template-columns:1fr 440px">
+        <div class="painel-lat" style="gap:18px">
+          <span class="titulo-sec">Definição</span>
+          <div class="grelha2" style="gap:16px">
+            <div class="campo"><label>Banco criador</label><div class="entrada"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10 12 4l9 6"/><path d="M5 10v8M9.5 10v8M14.5 10v8M19 10v8M3 21h18"/></svg>BPC — Banco de Poupança e Crédito<span class="cresce"></span><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg></div></div>
+            <div class="campo"><label>Nível de mercado</label><div class="seg"><div>Primário</div><div>Secundário</div><div class="sel">Terciário</div></div></div>
+            <div class="campo"><label>Contribuição mensal</label><div class="entrada foco"><span class="forte">100.000,00</span><span class="cresce"></span><span class="suave">Kz</span></div><span class="ajuda">Faixa do terciário: até 150.000,00 Kz (a confirmar).</span></div>
+            <div class="campo"><label>Participantes</label><div class="seg"><div>2</div><div>3</div><div>4</div><div>5</div><div class="sel">6</div></div><span class="ajuda">Máximo de 6 por kixikila.</span></div>
+            <div class="campo"><label>Data de início</label><div class="entrada"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>01/12/2026</div></div>
+            <div class="campo"><label>Candidaturas até</label><div class="entrada"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>20/11/2026</div></div>
+            <div class="campo"><label>Dia de liquidação (D0)</label><div class="entrada">25 de cada mês</div><span class="ajuda">Fins de semana e feriados passam para o dia útil seguinte.</span></div>
+            <div class="campo"><label>Versão de parâmetros</label><div class="entrada">v1 · em vigor desde 01/10/2026</div></div>
+          </div>
+        </div>
+        <div class="col16">
+          <div class="painel-lat">
+            <span class="titulo-sec">Pré-visualização do ciclo</span>
+            <div class="linha med"><span class="suave">Cabeça (6 × 100.000,00)</span><span class="forte">600.000,00</span></div>
+            <div class="linha med"><span class="suave">Comissão 1%</span><span class="forte">6.000,00</span></div>
+            <div class="linha med" style="padding-left:14px"><span class="suave">Kixi · 70%</span><span>4.200,00</span></div>
+            <div class="linha med" style="padding-left:14px"><span class="suave">Bancos envolvidos · 30%</span><span>1.800,00</span></div>
+            <div class="sep"></div>
+            <div class="linha"><span class="forte">Beneficiário recebe</span><span class="valor-m positivo">594.000,00 Kz</span></div>
+            <div class="linha med"><span class="suave">Duração</span><span class="forte">6 meses · dez 2026 a mai 2027</span></div>
+          </div>
+          <div class="caixa caixa-aviso"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg><span><b>Quatro olhos:</b> depois de guardada, a kixikila só fica visível no mercado quando outro operador a publicar.</span></div>
+          <div class="cresce"></div>
+          <div class="fila"><span class="botao sec cresce">Guardar rascunho</span><span class="botao cresce">Enviar para publicação</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section></figure>
+
+<figure class="peca"><figcaption>O04 · Kixikila — ordem sorteada</figcaption><section class="ecra desk" data-nome="O04 · Kixikila — ordem sorteada">
+  <div class="lado"><div class="logo"><span class="logo-m">K</span>Kixi <b>Capital</b></div><div class="sub-logo">Backoffice</div><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>Painel</a><a class="ativo"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2 20c0-3.5 3-5.5 7-5.5s7 2 7 5.5"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.6c2.4.6 4 2.5 4 5.4"/></svg>Kixikilas</a><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg>Lotes<span class=badge>3</span></a><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg>Exceções<span class=badge>2</span></a><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5M8 7h7M8 11h7"/></svg>Razão</a><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>Auditoria</a><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></svg>Parâmetros<span class=badge>1</span></a><div class="fim"><span class="av" style="background:rgba(255,255,255,.14);color:#fff">AN</span><div class="col"><span class="forte med">Ana Neto</span><span class="peq" style="color:#A5B4FC">Financeiro · Kixi</span></div></div></div>
+  <div class="principal">
+    <div class="topo-d"><div class="busca"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>Pesquisar kixikila, lote, participante ou referência</div><div class="cresce"></div><span class="estado ok">Produção · piloto</span><div class="icbtn"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10 21a2 2 0 0 0 4 0"/></svg><span class="ponto"></span></div></div>
+    <div class="area">
+      <div class="fila suave med"><svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>Kixikilas<span>/</span><span class="forte" style="color:#0F172A">K-1045</span></div>
+      <div class="cab-pag"><div><h1>K-1045 · BPC · Terciário</h1><p>100.000,00 Kz/mês · 6 participantes · início 01/12/2026</p></div><div class="fila"><span class="estado azul">Ordem definida</span><span class="estado pend">4 de 6 mandatos aceites</span></div></div>
+      <div class="duas" style="grid-template-columns:1fr 400px">
+        <div class="tab-wrap"><table class="tab">
+          <thead><tr><th>Posição</th><th>Recebe em</th><th>Participante</th><th>Banco</th><th>Preferências</th><th>Mandato</th></tr></thead>
+          <tbody>
+            <tr><td class="forte">1</td><td>28/12/2026 <span class="peq suave">(25 = Natal)</span></td><td>Rui Quintas</td><td>BPC</td><td>1</td><td><span class="estado ok">Aceite</span></td></tr>
+            <tr><td class="forte">2</td><td>25/01/2027</td><td>Teresa Neto</td><td>BAI</td><td>1, 2</td><td><span class="estado ok">Aceite</span></td></tr>
+            <tr class="sel"><td class="forte">3</td><td>25/02/2027</td><td>Joana Tchikuteni</td><td>BAI</td><td>1, 3 <span class="peq suave">(2.ª escolha)</span></td><td><span class="estado pend">Por assinar</span></td></tr>
+            <tr><td class="forte">4</td><td>25/03/2027</td><td>Hélder Paulo</td><td>BPC</td><td>4</td><td><span class="estado ok">Aceite</span></td></tr>
+            <tr><td class="forte">5</td><td>26/04/2027 <span class="peq suave">(25 = dom.)</span></td><td>Fátima Lussati</td><td>BFA</td><td>6, 5</td><td><span class="estado ok">Aceite</span></td></tr>
+            <tr><td class="forte">6</td><td>25/05/2027</td><td>Miguel Ndala</td><td>BPC</td><td>2, 6</td><td><span class="estado pend">Por assinar</span></td></tr>
+          </tbody>
+        </table></div>
+        <div class="col16">
+          <div class="painel-lat">
+            <div class="fila"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="M8 8h.01M16 16h.01M12 12h.01M16 8h.01M8 16h.01"/></svg><span class="titulo-sec">Sorteio auditável</span></div>
+            <dl class="dd" style="grid-template-columns:110px 1fr"><dt>Fecho</dt><dd>20/11/2026</dd><dt>Semente</dt><dd class="mono" style="font-weight:500">9f2c7a41…08be41a3</dd><dt>Ordem</dt><dd>Quintas, Neto, Ndala, Tchikuteni, Paulo, Lussati</dd><dt>Satisfeitas</dt><dd>6 de 6 na 1.ª ou 2.ª escolha</dd></dl>
+            <div class="botao sec p"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.4L21 8"/><path d="M21 3v5h-5"/></svg>Reproduzir sorteio</div>
+          </div>
+          <div class="painel-lat">
+            <span class="titulo-sec">Bancos envolvidos</span>
+            <div class="linha med"><span>BPC (criador)</span><span class="forte">3 participantes</span></div>
+            <div class="linha med"><span>BAI</span><span class="forte">2 participantes</span></div>
+            <div class="linha med"><span>BFA</span><span class="forte">1 participante</span></div>
+            <div class="caixa caixa-info"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 8h.01"/></svg><span>Comissão dos bancos por ciclo: 1.800,00 Kz ÷ 3 = 600,00 Kz cada.</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section></figure>
+
+<figure class="peca"><figcaption>O05 · Lotes</figcaption><section class="ecra desk" data-nome="O05 · Lotes">
+  <div class="lado"><div class="logo"><span class="logo-m">K</span>Kixi <b>Capital</b></div><div class="sub-logo">Backoffice</div><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>Painel</a><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2 20c0-3.5 3-5.5 7-5.5s7 2 7 5.5"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.6c2.4.6 4 2.5 4 5.4"/></svg>Kixikilas</a><a class="ativo"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg>Lotes<span class=badge>3</span></a><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg>Exceções<span class=badge>2</span></a><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5M8 7h7M8 11h7"/></svg>Razão</a><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>Auditoria</a><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></svg>Parâmetros<span class=badge>1</span></a><div class="fim"><span class="av" style="background:rgba(255,255,255,.14);color:#fff">AN</span><div class="col"><span class="forte med">Ana Neto</span><span class="peq" style="color:#A5B4FC">Financeiro · Kixi</span></div></div></div>
+  <div class="principal">
+    <div class="topo-d"><div class="busca"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>Pesquisar kixikila, lote, participante ou referência</div><div class="cresce"></div><span class="estado ok">Produção · piloto</span><div class="icbtn"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10 21a2 2 0 0 0 4 0"/></svg><span class="ponto"></span></div></div>
+    <div class="area">
+      <div class="cab-pag"><div><h1>Lotes</h1><p>Instruções enviadas aos bancos pelo gateway (SFTP · PGP).</p></div><div class="filtros"><span class="chip sel">Por aprovar · 3</span><span class="chip">Enviados</span><span class="chip">Reconciliados</span><span class="chip">Rejeitados</span></div></div>
+      <div class="tab-wrap"><table class="tab">
+        <thead><tr><th>Lote</th><th>Banco</th><th>Tipo</th><th class="num">Registos</th><th class="num">Total (Kz)</th><th>Gerado</th><th>Estado</th><th></th></tr></thead>
+        <tbody>
+          <tr class="sel"><td class="mono forte">L-2026-10-0031</td><td>Vários (4)</td><td>Comissões aos bancos</td><td class="num">4</td><td class="num forte">64.800,00</td><td>kixi-worker · 28/10 23:40</td><td><span class="estado pend">Por aprovar</span></td><td><span class="botao p">Rever</span></td></tr>
+          <tr><td class="mono forte">L-2026-10-0032</td><td>BFA</td><td>Pagamentos</td><td class="num">3</td><td class="num forte">2.673.000,00</td><td>kixi-worker · 29/10 08:00</td><td><span class="estado pend">Por aprovar</span></td><td><span class="botao p">Rever</span></td></tr>
+          <tr><td class="mono forte">L-2026-10-0033</td><td>BAI</td><td>Taxas anuais</td><td class="num">12</td><td class="num forte">12.000,00</td><td>kixi-worker · 29/10 05:30</td><td><span class="estado pend">Por aprovar</span></td><td><span class="botao p">Rever</span></td></tr>
+          <tr><td class="mono forte">L-2026-10-0030</td><td>BAI</td><td>Pagamentos</td><td class="num">12</td><td class="num forte">10.692.000,00</td><td>kixi-worker · 26/10 08:00</td><td><span class="estado ok">Reconciliado</span></td><td><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg></td></tr>
+          <tr><td class="mono forte">L-2026-10-0029</td><td>BIC</td><td>Cobrança</td><td class="num">9</td><td class="num forte">1.230.000,00</td><td>kixi-worker · 19/10 06:00</td><td><span class="estado pend">Retorno atrasado</span></td><td><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg></td></tr>
+          <tr><td class="mono forte">L-2026-10-0028</td><td>BAI</td><td>Cobrança</td><td class="num">41</td><td class="num forte">6.150.000,00</td><td>kixi-worker · 19/10 06:00</td><td><span class="estado ok">Reconciliado</span></td><td><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg></td></tr>
+          <tr><td class="mono forte">L-2026-10-0027</td><td>BFA</td><td>Cobrança</td><td class="num">18</td><td class="num forte">2.430.000,00</td><td>kixi-worker · 19/10 06:00</td><td><span class="estado ok">Reconciliado</span></td><td><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg></td></tr>
+        </tbody>
+      </table></div>
+      <div class="caixa caixa-info" style="align-self:flex-start"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/></svg><span>Nenhum lote sai sem aprovação do Financeiro. Reenviar um lote ou reimportar um retorno não duplica movimentos.</span></div>
+    </div>
+  </div>
+</section></figure>
+
+<figure class="peca"><figcaption>O06 · Aprovar lote (diálogo com 2FA)</figcaption><section class="ecra desk" data-nome="O06 · Aprovar lote (diálogo com 2FA)">
+  <div class="lado"><div class="logo"><span class="logo-m">K</span>Kixi <b>Capital</b></div><div class="sub-logo">Backoffice</div><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>Painel</a><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2 20c0-3.5 3-5.5 7-5.5s7 2 7 5.5"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.6c2.4.6 4 2.5 4 5.4"/></svg>Kixikilas</a><a class="ativo"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg>Lotes<span class=badge>3</span></a><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg>Exceções<span class=badge>2</span></a><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5M8 7h7M8 11h7"/></svg>Razão</a><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>Auditoria</a><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></svg>Parâmetros<span class=badge>1</span></a><div class="fim"><span class="av" style="background:rgba(255,255,255,.14);color:#fff">AN</span><div class="col"><span class="forte med">Ana Neto</span><span class="peq" style="color:#A5B4FC">Financeiro · Kixi</span></div></div></div>
+  <div class="principal">
+    <div class="topo-d"><div class="busca"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>Pesquisar kixikila, lote, participante ou referência</div><div class="cresce"></div><span class="estado ok">Produção · piloto</span><div class="icbtn"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10 21a2 2 0 0 0 4 0"/></svg><span class="ponto"></span></div></div>
+    <div class="area"><div class="cab-pag"><div><h1>Lotes</h1><p>Instruções enviadas aos bancos pelo gateway (SFTP · PGP).</p></div></div><div class="tab-wrap" style="height:460px"></div></div>
+
+  </div>
+    <div class="sobrepor"></div>
+    <div class="dialogo" style="width:560px;left:580px;top:120px">
+      <div class="linha"><span style="font-size:20px;font-weight:700">Aprovar lote L-2026-10-0031</span><div class="icbtn"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg></div></div>
+      <span class="suave med">Repartição da comissão de outubro pelos bancos (0,3% das cabeças pagas).</span>
+      <div class="tab-wrap"><table class="tab">
+        <thead><tr><th>Banco</th><th>Referência</th><th class="num">Valor (Kz)</th></tr></thead>
+        <tbody>
+          <tr><td>BAI</td><td class="mono">com:2026-10:BAI</td><td class="num">23.400,00</td></tr>
+          <tr><td>BFA</td><td class="mono">com:2026-10:BFA</td><td class="num">16.200,00</td></tr>
+          <tr><td>BIC</td><td class="mono">com:2026-10:BIC</td><td class="num">14.400,00</td></tr>
+          <tr><td>BPC</td><td class="mono">com:2026-10:BPC</td><td class="num">10.800,00</td></tr>
+        </tbody>
+        <tfoot><tr><td colspan="2">4 registos</td><td class="num">64.800,00</td></tr></tfoot>
+      </table></div>
+      <div class="caixa caixa-ok"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg><span>Bate com o razão: conta “Comissão a pagar aos bancos” = 64.800,00 Kz.</span></div>
+      <div class="campo"><label>Código da aplicação autenticadora</label><div class="entrada foco"><span class="mono" style="font-size:16px;letter-spacing:.3em">508 21</span></div><span class="ajuda">Gerado por kixi-worker. Quem gera ou cria um lote não o pode aprovar.</span></div>
+      <div class="linha"><span class="cresce"></span><span class="botao sec p">Cancelar</span><span class="botao p"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 2 11 13M22 2l-7 20-4-9-9-4z"/></svg>Aprovar e enviar</span></div>
+    </div>
+</section></figure>
+
+<figure class="peca"><figcaption>O07 · Exceções</figcaption><section class="ecra desk" data-nome="O07 · Exceções">
+  <div class="lado"><div class="logo"><span class="logo-m">K</span>Kixi <b>Capital</b></div><div class="sub-logo">Backoffice</div><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>Painel</a><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2 20c0-3.5 3-5.5 7-5.5s7 2 7 5.5"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.6c2.4.6 4 2.5 4 5.4"/></svg>Kixikilas</a><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg>Lotes<span class=badge>3</span></a><a class="ativo"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg>Exceções<span class=badge>2</span></a><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5M8 7h7M8 11h7"/></svg>Razão</a><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>Auditoria</a><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></svg>Parâmetros<span class=badge>1</span></a><div class="fim"><span class="av" style="background:rgba(255,255,255,.14);color:#fff">AN</span><div class="col"><span class="forte med">Ana Neto</span><span class="peq" style="color:#A5B4FC">Financeiro · Kixi</span></div></div></div>
+  <div class="principal">
+    <div class="topo-d"><div class="busca"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>Pesquisar kixikila, lote, participante ou referência</div><div class="cresce"></div><span class="estado ok">Produção · piloto</span><div class="icbtn"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10 21a2 2 0 0 0 4 0"/></svg><span class="ponto"></span></div></div>
+    <div class="area">
+      <div class="cab-pag"><div><h1>Exceções</h1><p>Contribuições em falta, ficheiros rejeitados e retornos atrasados.</p></div><div class="filtros"><span class="chip sel">Abertas · 2</span><span class="chip">Resolvidas</span></div></div>
+      <div class="duas" style="grid-template-columns:1fr 480px">
+        <div class="tab-wrap" style="align-self:flex-start"><table class="tab">
+          <thead><tr><th>ID</th><th>Tipo</th><th>Referência</th><th>Aberta</th><th>Estado</th></tr></thead>
+          <tbody>
+            <tr class="sel"><td class="mono forte">EX-0012</td><td>Contribuição em falta</td><td>K-1039 · ciclo 3/5</td><td>26/10 08:00</td><td><span class="estado erro">Aberta</span></td></tr>
+            <tr><td class="mono forte">EX-0011</td><td>Retorno atrasado</td><td>L-2026-10-0029 · BIC</td><td>25/10 18:00</td><td><span class="estado pend">Com o banco</span></td></tr>
+            <tr><td class="mono forte">EX-0010</td><td>Ficheiro rejeitado</td><td>Retorno BFA · total diferente</td><td>24/10 17:52</td><td><span class="estado ok">Resolvida</span></td></tr>
+            <tr><td class="mono forte">EX-0007</td><td>Contribuição em falta</td><td>K-1039 · ciclo 1/5</td><td>25/08 08:00</td><td><span class="estado ok">Resolvida</span></td></tr>
+          </tbody>
+        </table></div>
+        <div class="painel-lat">
+          <div class="linha"><span class="titulo-sec">EX-0012 · Contribuição em falta</span><span class="estado erro">Aberta</span></div>
+          <dl class="dd" style="grid-template-columns:130px 1fr"><dt>Kixikila</dt><dd>K-1039 · BIC · ciclo 3 de 5</dd><dt>Participante</dt><dd>Domingos Tati · BIC</dd><dt>Valor</dt><dd>150.000,00 Kz</dd><dt>Efeito</dt><dd class="vermelho">Pagamento de 742.500,00 Kz suspenso</dd><dt>Responsável</dt><dd>Ana Neto</dd></dl>
+          <div class="sep"></div>
+          <div class="tl"><div class="m"><span class="b at"></span><span class="t"></span></div><div class="c"><div class="forte med">26/10 08:00 · aberta automaticamente</div><div class="peq suave">Retorno do BIC: recusado · saldo insuficiente</div></div></div>
+          <div class="tl"><div class="m"><span class="b"></span><span class="t"></span></div><div class="c"><div class="forte med">26/10 09:15 · BIC notificado</div><div class="peq suave">E-mail e alerta no portal do banco</div></div></div>
+          <div class="tl"><div class="m"><span class="b"></span></div><div class="c"><div class="forte med">27/10 · participante bloqueado</div><div class="peq suave">Sem novas candidaturas até regularizar</div></div></div>
+          <div class="caixa caixa-aviso"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 8h.01"/></svg><span>Quem cobre um incumprimento definitivo ainda está por decidir (questão em aberto n.º 1).</span></div>
+          <div class="fila"><span class="botao sec cresce">Escalar ao banco</span><span class="botao cresce">Registar crédito recebido</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section></figure>
+
+<figure class="peca"><figcaption>O08 · Razão — balancete</figcaption><section class="ecra desk" data-nome="O08 · Razão — balancete">
+  <div class="lado"><div class="logo"><span class="logo-m">K</span>Kixi <b>Capital</b></div><div class="sub-logo">Backoffice</div><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>Painel</a><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2 20c0-3.5 3-5.5 7-5.5s7 2 7 5.5"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.6c2.4.6 4 2.5 4 5.4"/></svg>Kixikilas</a><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg>Lotes<span class=badge>3</span></a><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg>Exceções<span class=badge>2</span></a><a class="ativo"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5M8 7h7M8 11h7"/></svg>Razão</a><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>Auditoria</a><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></svg>Parâmetros<span class=badge>1</span></a><div class="fim"><span class="av" style="background:rgba(255,255,255,.14);color:#fff">AN</span><div class="col"><span class="forte med">Ana Neto</span><span class="peq" style="color:#A5B4FC">Financeiro · Kixi</span></div></div></div>
+  <div class="principal">
+    <div class="topo-d"><div class="busca"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>Pesquisar kixikila, lote, participante ou referência</div><div class="cresce"></div><span class="estado ok">Produção · piloto</span><div class="icbtn"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10 21a2 2 0 0 0 4 0"/></svg><span class="ponto"></span></div></div>
+    <div class="area">
+      <div class="cab-pag"><div><h1>Balancete</h1><p>Livro-razão de dupla entrada · saldos ao fim do dia</p></div><div class="fila"><div class="entrada" style="width:200px;height:40px"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>28/10/2026</div><span class="botao sec p"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>Exportar</span></div></div>
+      <div class="grelha3">
+        <div class="caixa caixa-ok" style="padding:16px"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg><div class="col"><span class="forte">Razão equilibrado</span><span class="med">Débitos = créditos = 3.482.300,00 Kz</span></div></div>
+        <div class="caixa caixa-ok" style="padding:16px"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10 12 4l9 6"/><path d="M5 10v8M9.5 10v8M14.5 10v8M19 10v8M3 21h18"/></svg><div class="col"><span class="forte">FLG reconciliado</span><span class="med">Razão 2.889.000,00 = extrato do BPC</span></div></div>
+        <div class="caixa caixa-ok" style="padding:16px"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2 20c0-3.5 3-5.5 7-5.5s7 2 7 5.5"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.6c2.4.6 4 2.5 4 5.4"/></svg><div class="col"><span class="forte">Kixikilas em liquidação</span><span class="med">Saldo 0,00 em todas as 24 ativas</span></div></div>
+      </div>
+      <div class="tab-wrap"><table class="tab">
+        <thead><tr><th>Conta</th><th>Natureza</th><th class="num">Saldo devedor (Kz)</th><th class="num">Saldo credor (Kz)</th></tr></thead>
+        <tbody>
+          <tr><td class="forte">FLG — custódia</td><td>Ativo</td><td class="num">2.889.000,00</td><td class="num suave">—</td></tr>
+          <tr><td class="forte">Conta operacional Kixi</td><td>Ativo</td><td class="num">593.300,00</td><td class="num suave">—</td></tr>
+          <tr><td class="forte">Kixikilas em liquidação (24)</td><td>Passivo transitório</td><td class="num suave">0,00</td><td class="num suave">0,00</td></tr>
+          <tr><td class="forte">A pagar a participantes</td><td>Passivo</td><td class="num suave">—</td><td class="num">2.673.000,00</td></tr>
+          <tr><td class="forte">Comissão a pagar · BAI</td><td>Passivo</td><td class="num suave">—</td><td class="num">23.400,00</td></tr>
+          <tr><td class="forte">Comissão a pagar · BFA</td><td>Passivo</td><td class="num suave">—</td><td class="num">16.200,00</td></tr>
+          <tr><td class="forte">Comissão a pagar · BIC</td><td>Passivo</td><td class="num suave">—</td><td class="num">14.400,00</td></tr>
+          <tr><td class="forte">Comissão a pagar · BPC</td><td>Passivo</td><td class="num suave">—</td><td class="num">10.800,00</td></tr>
+          <tr><td class="forte">Receita Kixi — comissões</td><td>Receita</td><td class="num suave">—</td><td class="num">612.500,00</td></tr>
+          <tr><td class="forte">Receita Kixi — taxa anual</td><td>Receita</td><td class="num suave">—</td><td class="num">132.000,00</td></tr>
+        </tbody>
+        <tfoot><tr><td colspan="2">Total</td><td class="num">3.482.300,00</td><td class="num">3.482.300,00</td></tr></tfoot>
+      </table></div>
+    </div>
+  </div>
+</section></figure>
+
+<figure class="peca"><figcaption>O09 · Auditoria</figcaption><section class="ecra desk" data-nome="O09 · Auditoria">
+  <div class="lado"><div class="logo"><span class="logo-m">K</span>Kixi <b>Capital</b></div><div class="sub-logo">Backoffice</div><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>Painel</a><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2 20c0-3.5 3-5.5 7-5.5s7 2 7 5.5"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.6c2.4.6 4 2.5 4 5.4"/></svg>Kixikilas</a><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg>Lotes<span class=badge>3</span></a><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg>Exceções<span class=badge>2</span></a><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5M8 7h7M8 11h7"/></svg>Razão</a><a class="ativo"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>Auditoria</a><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></svg>Parâmetros<span class=badge>1</span></a><div class="fim"><span class="av" style="background:rgba(255,255,255,.14);color:#fff">AN</span><div class="col"><span class="forte med">Ana Neto</span><span class="peq" style="color:#A5B4FC">Financeiro · Kixi</span></div></div></div>
+  <div class="principal">
+    <div class="topo-d"><div class="busca"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>Pesquisar kixikila, lote, participante ou referência</div><div class="cresce"></div><span class="estado ok">Produção · piloto</span><div class="icbtn"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10 21a2 2 0 0 0 4 0"/></svg><span class="ponto"></span></div></div>
+    <div class="area">
+      <div class="cab-pag"><div><h1>Auditoria</h1><p>Registo só de acrescento de todas as ações · retenção de 10 anos</p></div><div class="filtros"><span class="chip"><svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>Últimos 7 dias</span><span class="chip"><svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6 8-6s8 2 8 6"/></svg>Todos os atores</span><span class="chip"><svg class="ic" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h18l-7 8v6l-4-2v-4z"/></svg>Entidade</span></div></div>
+      <div class="duas" style="grid-template-columns:1fr 440px">
+        <div class="tab-wrap" style="align-self:flex-start"><table class="tab">
+          <thead><tr><th>Data e hora</th><th>Ator</th><th>Ação</th><th>Entidade</th></tr></thead>
+          <tbody>
+            <tr><td>29/10 10:14</td><td>Ana Neto · financeiro</td><td>aprovou lote</td><td class="mono">L-2026-10-0030</td></tr>
+            <tr class="sel"><td>29/10 09:52</td><td>Carlos Mendes · BAI</td><td>validou cliente</td><td class="mono">validacao/7f3e…</td></tr>
+            <tr><td>29/10 09:40</td><td>Carlos Mendes · BAI</td><td>consultou dados completos</td><td class="mono">utilizador/2b91…</td></tr>
+            <tr><td>29/10 08:00</td><td>kixi-worker</td><td>gerou lote</td><td class="mono">L-2026-10-0032</td></tr>
+            <tr><td>28/10 23:30</td><td>kixi-worker</td><td>balancete diário</td><td class="mono">razao/2026-10-28</td></tr>
+            <tr><td>28/10 17:05</td><td>Pedro Lopes · operador</td><td>propôs parâmetros</td><td class="mono">parametro/v2</td></tr>
+            <tr><td>28/10 16:20</td><td>Pedro Lopes · operador</td><td>criou kixikila</td><td class="mono">K-1053</td></tr>
+            <tr><td>28/10 11:02</td><td>kixi-worker</td><td>sorteou ordem</td><td class="mono">K-1045</td></tr>
+          </tbody>
+        </table></div>
+        <div class="painel-lat">
+          <span class="titulo-sec">validou cliente</span>
+          <dl class="dd" style="grid-template-columns:120px 1fr"><dt>Ator</dt><dd>Carlos Mendes (BAI)</dd><dt>Quando</dt><dd>29/10/2026 09:52:31</dd><dt>IP</dt><dd class="mono">10.24.8.113</dd><dt>Correlação</dt><dd class="mono">req-5c1d9a</dd></dl>
+          <span class="med forte">Alteração</span>
+          <div class="cartao bloq mono" style="line-height:1.7">
+            <div>estado: <span class="vermelho">"pendente"</span> → <span class="positivo">"aprovado"</span></div>
+            <div>salario_validado: <span class="vermelho">null</span> → <span class="positivo">85000000</span></div>
+            <div>expira_em: <span class="vermelho">null</span> → <span class="positivo">"2027-10-30"</span></div>
+          </div>
+          <div class="caixa caixa-info"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/></svg><span>BI, NIF e n.º de conta nunca aparecem em claro na auditoria.</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section></figure>
+
+<figure class="peca"><figcaption>O10 · Parâmetros versionados</figcaption><section class="ecra desk" data-nome="O10 · Parâmetros versionados">
+  <div class="lado"><div class="logo"><span class="logo-m">K</span>Kixi <b>Capital</b></div><div class="sub-logo">Backoffice</div><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>Painel</a><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2 20c0-3.5 3-5.5 7-5.5s7 2 7 5.5"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14.6c2.4.6 4 2.5 4 5.4"/></svg>Kixikilas</a><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/></svg>Lotes<span class=badge>3</span></a><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg>Exceções<span class=badge>2</span></a><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5M8 7h7M8 11h7"/></svg>Razão</a><a class=""><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>Auditoria</a><a class="ativo"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></svg>Parâmetros<span class=badge>1</span></a><div class="fim"><span class="av" style="background:rgba(255,255,255,.14);color:#fff">AN</span><div class="col"><span class="forte med">Ana Neto</span><span class="peq" style="color:#A5B4FC">Financeiro · Kixi</span></div></div></div>
+  <div class="principal">
+    <div class="topo-d"><div class="busca"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>Pesquisar kixikila, lote, participante ou referência</div><div class="cresce"></div><span class="estado ok">Produção · piloto</span><div class="icbtn"><svg class="ic" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8"/><path d="M10 21a2 2 0 0 0 4 0"/></svg><span class="ponto"></span></div></div>
+    <div class="area">
+      <div class="cab-pag"><div><h1>Parâmetros</h1><p>Cada kixikila usa a versão em vigor na sua ativação.</p></div><span class="botao sec p"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>Propor nova versão</span></div>
+      <div class="duas" style="grid-template-columns:1fr 440px">
+        <div class="tab-wrap" style="align-self:flex-start"><table class="tab">
+          <thead><tr><th>Parâmetro</th><th>v1 · em vigor desde 01/10/2026</th><th>Origem</th></tr></thead>
+          <tbody>
+            <tr><td class="forte">Comissão sobre a cabeça</td><td>1%</td><td><span class="estado ok">Inquérito</span></td></tr>
+            <tr><td class="forte">Parte Kixi / bancos</td><td>70% / 30%</td><td><span class="estado ok">Inquérito</span></td></tr>
+            <tr><td class="forte">Máximo de participantes</td><td>6</td><td><span class="estado ok">Inquérito</span></td></tr>
+            <tr><td class="forte">Limite terciário / secundário / primário</td><td>30% / 40% / 50%</td><td><span class="estado pend">A confirmar</span></td></tr>
+            <tr><td class="forte">Taxa anual por utilizador</td><td>1.000,00 Kz</td><td><span class="estado pend">A confirmar</span></td></tr>
+            <tr><td class="forte">Prazo de resposta do banco</td><td>2 dias úteis</td><td><span class="estado neutro">Proposta técnica</span></td></tr>
+            <tr><td class="forte">Instrução antes de D0</td><td>5 dias úteis</td><td><span class="estado neutro">Proposta técnica</span></td></tr>
+            <tr><td class="forte">Desempate da ordem</td><td>Sorteio auditável</td><td><span class="estado pend">A confirmar</span></td></tr>
+          </tbody>
+        </table></div>
+        <div class="painel-lat">
+          <div class="linha"><span class="titulo-sec">Proposta v2</span><span class="estado pend">Aguarda 2.º operador</span></div>
+          <span class="med suave">Proposta por Pedro Lopes a 28/10/2026 17:05 · entra em vigor a 01/12/2026</span>
+          <div class="cartao bloq col8">
+            <div class="linha med"><span class="forte">Taxa anual por utilizador</span></div>
+            <div class="fila med"><span class="vermelho" style="text-decoration:line-through">1.000,00 Kz</span><svg class="ic" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg><span class="positivo forte">500,00 Kz</span></div>
+          </div>
+          <div class="campo"><label>Justificação</label><div class="entrada area-t">Alinhar com a resposta do inquérito financeiro (simulação 1). Aguarda confirmação da equipa Kixi.</div></div>
+          <div class="caixa caixa-info"><svg class="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 8h.01"/></svg><span>Kixikilas já ativas mantêm a v1 até ao fim.</span></div>
+          <div class="cresce"></div>
+          <div class="fila"><span class="botao perigo-sec cresce">Rejeitar</span><span class="botao cresce">Aprovar v2</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section></figure>
+</div></body></html>
