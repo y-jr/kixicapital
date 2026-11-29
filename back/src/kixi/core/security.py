@@ -11,6 +11,7 @@ from fastapi import Depends, Header, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
 
 from kixi.config import get_settings
+from kixi.core.contexto import definir_ator
 
 _hasher = PasswordHasher()  # Argon2id
 _oauth2 = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login", auto_error=True)
@@ -58,7 +59,10 @@ def decodificar(token: str) -> dict[str, Any]:
 
 
 async def utilizador_atual(token: Annotated[str, Depends(_oauth2)]) -> dict[str, Any]:
-    return decodificar(token)
+    user = decodificar(token)
+    # Auditoria (RF-BKO-06): o ator é "<papel>:<id>", nunca um dado pessoal (RNF-13).
+    definir_ator(f"{user.get('papel', 'desconhecido')}:{user.get('sub', '?')}")
+    return user
 
 
 def exige_papel(*papeis: Papel):  # type: ignore[no-untyped-def]

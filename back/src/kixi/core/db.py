@@ -1,15 +1,17 @@
-import secrets
-import time
 import uuid
 from collections.abc import AsyncIterator
 from datetime import datetime
 from typing import Any, ClassVar
 
-from sqlalchemy import BigInteger, DateTime, MetaData, func
+from sqlalchemy import BigInteger, Connection, DateTime, MetaData, event, func, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy.orm import DeclarativeBase, Mapped, Session, SessionTransaction, mapped_column
 
 from kixi.config import get_settings
+from kixi.core.contexto import contexto_atual
+from kixi.core.ids import uuid7
+
+__all__ = ["Base", "ComDatas", "ComId", "SessaoKixi", "SessionLocal", "get_session", "uuid7"]
 
 
 class Base(DeclarativeBase):
@@ -29,22 +31,6 @@ class Base(DeclarativeBase):
     )
 
 
-def uuid7() -> uuid.UUID:
-    """UUID versão 7 (RFC 9562, secção 10 dos requisitos): 48 bits de milissegundos Unix
-    seguidos de 74 bits aleatórios. Ordenável no tempo, o que mantém os índices B-tree
-    compactos. O Python 3.12 ainda não tem `uuid.uuid7` (chega no 3.14)."""
-    ms = time.time_ns() // 1_000_000
-    aleatorio = int.from_bytes(secrets.token_bytes(10), "big")  # 80 bits, usamos 74
-    valor = (
-        (ms & ((1 << 48) - 1)) << 80
-        | 0x7 << 76  # versão
-        | (aleatorio >> 68) << 64  # rand_a, 12 bits
-        | 0b10 << 62  # variante RFC 9562
-        | aleatorio & ((1 << 62) - 1)  # rand_b, 62 bits
-    )
-    return uuid.UUID(int=valor)
-
-
 class ComId:
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid7)
 
@@ -56,8 +42,36 @@ class ComDatas:
     )
 
 
+class SessaoKixi(Session):
+    """Sessão que, no início de cada transação de BD, passa o contexto do pedido (ator, IP,
+    id de correlação) aos triggers de auditoria (RF-BKO-06), com `set_config(..., true)`:
+    vale só para essa transação, por isso não passa de um pedido para outro no pool."""
+
+
+def passar_contexto_a_bd(connection: Connection) -> None:
+    contexto = contexto_atual()
+    if contexto is None:
+        return  # sem contexto, o trigger regista o papel de BD (bd:<utilizador>)
+    connection.execute(
+        text(
+            "SELECT set_config('kixi.ator', :ator, true), set_config('kixi.ip', :ip, true), "
+            "set_config('kixi.id_correlacao', :correlacao, true)"
+        ),
+        {
+            "ator": contexto.ator,
+            "ip": contexto.ip or "",
+            "correlacao": contexto.id_correlacao,
+        },
+    )
+
+
+@event.listens_for(SessaoKixi, "after_begin")
+def _ao_comecar(session: Session, transaction: SessionTransaction, connection: Connection) -> None:
+    passar_contexto_a_bd(connection)
+
+
 engine = create_async_engine(get_settings().database_url, pool_pre_ping=True)
-SessionLocal = async_sessionmaker(engine, expire_on_commit=False)
+SessionLocal = async_sessionmaker(engine, expire_on_commit=False, sync_session_class=SessaoKixi)
 
 
 async def get_session() -> AsyncIterator[AsyncSession]:

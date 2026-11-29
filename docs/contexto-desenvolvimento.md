@@ -54,7 +54,7 @@ O backend é um monólito modular em FastAPI (`src/kixi/modules/*`), com o gatew
 - a migração inicial cobre só as tabelas do S0 (ver secção 5);
 - as tarefas agendadas, o SFTP/PGP, o 2FA/OTP e a cifragem por campo estão por fazer.
 
-**Verificação a 29/11:** `pytest -q` dá 31 testes a passar, `pytest -q -m integration` dá 37 (Postgres 16 em Testcontainers), e `ruff` e `lint-imports` passam (3 contratos respeitados).
+**Verificação a 29/11:** `pytest -q` dá 37 testes a passar, `pytest -q -m integration` dá 48 (Postgres 16 em Testcontainers), e `ruff` e `lint-imports` passam (3 contratos respeitados).
 
 ### Frontend (`front/`)
 
@@ -120,7 +120,12 @@ O plano tem 7 sprints de 2 semanas (secção 15). Estamos no **S0: infraestrutur
    - triggers: só de acrescento, soma zero diferida, transação fechada, parâmetro aprovado imutável, quatro olhos (ver `back/migrations/versions/README.md`);
    - ids em UUIDv7 e convenção de nomes de constraints em `core/db.py`;
    - testes de integração com Testcontainers em `back/tests/integration/` (`pytest -q -m integration`; o `pytest -q` simples já não precisa de Docker).
-2. **Auditoria transversal (RF-BKO-06):** registar quem, o quê, quando, de onde, e o antes e depois de cada escrita, sem dados pessoais.
+2. ~~**Auditoria transversal (RF-BKO-06)**~~ — **feito a 29/11/2026**:
+   - migração `0002_auditoria_transversal`: trigger `kixi_auditar` em todas as tabelas, que regista ator, ação, entidade, antes e depois (só os campos alterados), IP e id de correlação na mesma transação; dados pessoais e segredos ficam `[omitido]`;
+   - `core/contexto.py`: contexto do pedido (middleware ASGI, `X-Request-ID`) e `em_contexto("job:<nome>")` para os jobs; `core/db.py`: `SessaoKixi` passa o contexto à BD;
+   - `auditoria/service.py`: `com_acao(...)` (nome de negócio) e `registar_evento(...)` (consultas a dados completos e, no passo 3, logins);
+   - a consulta (`GET /admin/auditoria`, ecrã O09) fica para depois;
+   - **a confirmar:** se o IP é dado pessoal (Lei 22/11, secção 16) e o id do TC de RF-BKO-06 (a secção 14 não tem nenhum).
 3. **Conta e autenticação no backend (RF-AUT-01 a 05):**
    - registo e OTP;
    - login com 2FA (TOTP ou SMS);
@@ -162,6 +167,13 @@ Até haver resposta, usa os valores por omissão de `parametros/domain.py`, marc
 **Figma.** O MCP do Figma está limitado pelo plano Starter. Para consultar ecrãs, usa primeiro os HTML locais e guarda as chamadas ao Figma para o que só existe lá.
 
 **Papéis da BD na VPS (antes de produção).** A revisão de segurança do S0 mostrou que os triggers do razão só protegem se a aplicação não for dona das tabelas nem superutilizador. São precisos os papéis `kixi_owner`, `kixi_app` (sem TEMP) e `kixi_leitura`, e as portas do Postgres, Redis e MinIO não podem ser publicadas na VPS. O detalhe está em `back/migrations/versions/README.md`. Fica para o `devops-infra`.
+
+**Pendentes da revisão de segurança da auditoria (S0, passo 2).**
+- `core/errors.py` não trata `IntegrityError`: o traceback pode levar `Key (email)=(...)` para os logs (RNF-13). Resolver no passo 3, junto com o registo.
+- Na VPS, o Uvicorn tem de correr com `--forwarded-allow-ips=<ip do proxy>`, nunca `*`. Sem isso, o IP auditado é o do proxy.
+- Para o histórico ficar à prova de quem controla a aplicação, encadear os registos por hash ou HMAC. É uma recomendação, não está nos requisitos.
+- Volume: particionar `auditoria` por mês e definir a retenção (10 anos, RNF-12) antes de haver operações em massa (lotes).
+- O `X-Request-ID` do cliente é aceite se for válido. Ponderar gerar sempre o id no servidor e guardar o do cliente à parte.
 
 **Hashes de pesquisa.** `bi_hash` e `numero_hash` têm de ser HMAC com chave secreta, porque um SHA-256 simples parte-se por enumeração (RNF-13). Fica para o passo 3 (identidade).
 

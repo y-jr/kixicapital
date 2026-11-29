@@ -3,6 +3,7 @@
 | Revisão | Sprint | Conteúdo |
 | --- | --- | --- |
 | `0001_esquema_inicial` | S0 | `banco`, `utilizador`, `conta_bancaria`, `operador`, `parametro`, `auditoria`, `conta_razao`, `transacao_razao`, `lancamento`; triggers; contas fixas |
+| `0002_auditoria_transversal` | S0 | trigger de auditoria em todas as tabelas (RF-BKO-06, RNF-12, RNF-13) |
 
 ## Regras que a BD garante (0001)
 
@@ -35,6 +36,34 @@ O dono das tabelas ou um superutilizador anula tudo isto (`ALTER TABLE ... DISAB
 - `REVOKE TEMP ON DATABASE kixi FROM PUBLIC`;
 - não publicar as portas do Postgres, Redis e MinIO na VPS (o Docker contorna o UFW): sem `ports:`
   ou só `127.0.0.1:`. O `docker-compose.yml` atual é só para desenvolvimento.
+
+## Auditoria (0002)
+
+Cada tabela de negócio tem dois triggers que escrevem em `auditoria` na mesma transação. Numa
+tabela nova, a migração tem de os criar (o teste `test_todas_as_tabelas_tem_trigger_de_auditoria`
+falha se faltarem):
+
+```python
+op.execute("CREATE TRIGGER trg_<t>_auditoria AFTER INSERT OR UPDATE OR DELETE ON <t> "
+           "FOR EACH ROW EXECUTE FUNCTION kixi_auditar('<campo pessoal extra>', ...)")
+op.execute("CREATE TRIGGER trg_<t>_auditoria_truncate AFTER TRUNCATE ON <t> "
+           "FOR EACH STATEMENT EXECUTE FUNCTION kixi_auditar()")
+```
+
+Depois de os criar: `ALTER TABLE <t> ENABLE ALWAYS TRIGGER trg_<t>_auditoria` (e o `_truncate`),
+para dispararem mesmo com `session_replication_role = replica`; o teste também o verifica.
+
+O filtro de dados pessoais (`kixi_campo_pessoal`) não distingue maiúsculas, desce a qualquer
+profundidade do JSON e apanha os tokens `bi`, `nif`, `iban`, `email`, `telefone`, `telemovel`,
+`morada`, `nascimento`, `nome_completo` (ex.: `nif_cliente`) e os padrões `*_cifrado`, `*_hash`,
+`hash_*`, `*segredo*`, `*palavra_passe*`, `*password*`, `*numero_conta*`, `*token*`. As colunas
+`bytea` omitem-se sempre. Outros campos pessoais (ex.: `nome` em `operador`) vão como argumentos
+do trigger. Uma coluna nova em `utilizador`, `conta_bancaria` ou `operador` faz falhar
+`test_colunas_pessoais_classificadas_e_omitidas` até ser classificada.
+
+Operação (VPS): `EXECUTE` das funções foi retirado a `PUBLIC`; dar `EXECUTE` em
+`kixi_registar_evento` só a `kixi_app`, e tirar-lhe `INSERT` em `auditoria` e `TRUNCATE` nas
+tabelas com dados pessoais. As funções devem pertencer a `kixi_owner`, não a um superutilizador.
 
 ## Como criar a próxima migração
 
