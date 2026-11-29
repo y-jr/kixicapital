@@ -67,7 +67,7 @@ O frontend é um pub workspace com Melos: 3 apps (`kixi_app`, `kixi_banco`, `kix
 
 **Tema `kixi_ui`:** já segue a identidade do PDF, com `KixiCores`, `KixiGradientes` e `KixiTema` em claro e escuro. A Plus Jakarta Sans está empacotada em `kixi_ui/fonts` (licença OFL). Os contrastes WCAG AA (RNF-17) são verificados em `test/tema_test.dart`.
 
-**Ecrãs:** todos são `KixiPaginaPorConstruir`, que mostra os RF que o ecrã cobre. O router ainda não redireciona para `/entrar` sem sessão (`TODO(auth)` em `kixi_app/lib/router.dart`).
+**Ecrãs:** os de autenticação estão feitos (ver o passo 4 da secção 5). Os restantes são `KixiPaginaPorConstruir`, que mostra os RF que o ecrã cobre. O `kixi_backoffice` ainda não tem login (`TODO(auth)` no `router.dart`).
 
 **Verificação a 29/10:** `flutter analyze` sem problemas, `dart format` sem alterações e todos os testes a passar.
 
@@ -147,9 +147,18 @@ O plano tem 7 sprints de 2 semanas (secção 15). Estamos no **S0: infraestrutur
      - Argon2 fora do event loop;
      - a CLI só lê a palavra-passe pela entrada padrão.
    - **A confirmar com a equipa Kixi** (valores em `parametros/domain.py`, `ParametrosAutenticacao`): SMS ou TOTP para participantes; fornecedor de SMS; mínimo da palavra-passe (12, pelo ASVS, ou 8, como no mockup 05); idade mínima (18); formatos do NIF e do n.º de conta; validade, tentativas, reenvio e limite de envios do OTP; duração do bloqueio (15 min, do mockup 03); limites por IP; IDs de TC para RF-AUT-01 a 04 e 06.
-4. **Autenticação no Flutter:**
-   - mockups 01 a 05 no `kixi_app` e B01 no `kixi_banco`;
-   - redirecionar para `/entrar` sem sessão.
+4. ~~**Autenticação no Flutter**~~ — **feito a 29/11/2026**:
+   - `kixi_app`: ecrãs 01 (boas-vindas), 02 (entrar), 03 (código: 2FA, verificação do telefone e recuperação), 04–05 (registo em 2 passos); recuperação e `/verificar-email` sem mockup; "Terminar sessão" no perfil;
+   - `kixi_banco`: B01 com TOTP; só entram papéis de banco;
+   - redirecionamento: sem sessão, boas-vindas (app) ou B01 (portal); com sessão, mercado ou validações;
+   - `kixi_core`: `ServicoAutenticacao`, `utilizadorAtualProvider`, uma só renovação do token de cada vez (o backend trata renovações em paralelo como reutilização);
+   - `kixi_ui`: `KixiLogo` (SVG oficial, com um teste que o compara com `docs/identidade/logos`), `KixiCaixa`, `KixiCampoCodigo`, `KixiPassos`, `KixiFundoMarca`;
+   - backend: `GET /bancos` público (caminho novo, para o ecrã 05);
+   - diferenças face aos mockups:
+     - a palavra-passe pede 12 caracteres, e não 8 (a confirmar);
+     - o aviso de bloqueio do 03 não tem números, porque os valores são parâmetros por confirmar;
+     - depois do registo, a app volta ao 02 (o 06 é do S1), por isso o código SMS é pedido duas vezes (a confirmar);
+     - os Termos (v1.0) e a Política de Privacidade ainda não existem.
 5. **Depois:**
 
    | Sprint | Âmbito |
@@ -196,6 +205,14 @@ Até haver resposta, usa os valores por omissão de `parametros/domain.py`, marc
 - **Registos pendentes:** expiram só quando alguém volta a registar os mesmos dados. Falta um job periódico de limpeza (S5, junto com as tarefas agendadas).
 - **AES-GCM:** o dado associado leva só o nome do campo. Ponderar acrescentar o id da linha, para um cifrado não se poder trocar entre linhas.
 - **Refresh em paralelo:** dois pedidos ao mesmo tempo revogam a sessão. É seguro, mas obriga a novo login. Ponderar uma janela de tolerância curta.
+
+**Pendentes da revisão de segurança do Flutter (S0, passo 4).**
+- **Na web, o refresh token fica no `sessionStorage`** (o token de acesso só em memória), por isso fechar o separador termina a sessão. A solução final é um cookie `HttpOnly; Secure; SameSite=Strict` emitido pelo backend.
+- **Proxy da VPS:** servir uma CSP restritiva e `Referrer-Policy: no-referrer` para as 3 apps web.
+- **iOS:** apagar os tokens no primeiro arranque depois de uma reinstalação, porque o Keychain sobrevive à desinstalação.
+- **Capturas de ecrã:** `FLAG_SECURE` no Android e ecrã oculto no app switcher do iOS, nos ecrãs com dados pessoais e financeiros (S1).
+- **Ao terminar a sessão,** invalidar os providers com dados do utilizador, quando existirem.
+- **Secção 11 dos requisitos:** registar os caminhos novos `GET /bancos` e os do passo 3.
 
 **Ícone da app.** O ícone oficial está em `docs/identidade/logos/kixi-icone-app.svg`, mas ainda não foi aplicado aos `mipmap` do Android nem ao `AppIcon` do iOS.
 

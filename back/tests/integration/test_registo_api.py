@@ -328,3 +328,23 @@ async def test_ligacao_verifica_o_email_uma_so_vez(
     r = await api.post("/api/v1/auth/email/verificar", json={"token": token})
     assert r.status_code == 400
     assert r.json()["code"] == "ligacao_invalida"
+
+
+async def test_lista_publica_de_bancos_so_tem_os_ativos(
+    api: httpx.AsyncClient, engine: AsyncEngine, banco_id: uuid.UUID
+) -> None:
+    inativo = uuid.uuid4()
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO banco (id, codigo, nome, dia_processamento_salarios, custodia_flg,"
+                " ativo) VALUES (:id, :codigo, 'Banco Fechado', 25, false, false)"
+            ),
+            {"id": inativo, "codigo": inativo.hex[-8:]},
+        )
+    r = await api.get("/api/v1/bancos")
+    assert r.status_code == 200
+    ids = {b["id"] for b in r.json()}
+    assert str(banco_id) in ids and str(inativo) not in ids
+    assert set(r.json()[0]) == {"id", "codigo", "nome"}
+    assert r.headers["cache-control"] == "public, max-age=300"

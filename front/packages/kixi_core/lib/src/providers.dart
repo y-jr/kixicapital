@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'api/cliente_api.dart';
+import 'auth/autenticacao.dart';
 import 'auth/sessao.dart';
 import 'config.dart';
 
@@ -10,9 +11,48 @@ final sessaoProvider = Provider<ArmazenamentoSessao>(
   (ref) => ArmazenamentoSessaoSeguro(),
 );
 
-final clienteApiProvider = Provider<ClienteApi>(
-  (ref) => ClienteApi(
+final clienteApiProvider = Provider<ClienteApi>((ref) {
+  final cliente = ClienteApi(
     config: ref.watch(configProvider),
     sessao: ref.watch(sessaoProvider),
+  );
+  // Refresh expirado ou revogado: a app volta ao ecrã de entrada.
+  cliente.aoTerminarSessao = () =>
+      ref.read(utilizadorAtualProvider.notifier).terminada();
+  return cliente;
+});
+
+final autenticacaoProvider = Provider<ServicoAutenticacao>(
+  (ref) => ServicoAutenticacao(
+    ref.watch(clienteApiProvider),
+    ref.watch(sessaoProvider),
   ),
 );
+
+/// Quem tem a sessão aberta neste dispositivo (null = ninguém). Lido do armazenamento
+/// seguro ao arrancar; a navegação das apps redireciona para a entrada quando é null.
+final utilizadorAtualProvider =
+    AsyncNotifierProvider<UtilizadorAtual, Utilizador?>(UtilizadorAtual.new);
+
+class UtilizadorAtual extends AsyncNotifier<Utilizador?> {
+  @override
+  Future<Utilizador?> build() async {
+    final sessao = ref.watch(sessaoProvider);
+    // Com o refresh guardado, a sessão continua: o cliente renova o acesso quando expira.
+    if (await sessao.tokenRefresh() == null) return null;
+    return Utilizador.doToken(await sessao.tokenAcesso());
+  }
+
+  void entrou(Utilizador utilizador) => state = AsyncData(utilizador);
+
+  void terminada() => state = const AsyncData(null);
+
+  Future<void> sair() async {
+    try {
+      await ref.read(autenticacaoProvider).sair();
+    } on Object {
+      // Sem rede: os tokens locais já foram apagados; o servidor expira-os sozinho.
+    }
+    state = const AsyncData(null);
+  }
+}
