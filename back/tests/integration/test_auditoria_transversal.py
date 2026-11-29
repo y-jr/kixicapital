@@ -7,6 +7,7 @@ atribuir um id.
 
 import json
 import uuid
+from datetime import UTC, date, datetime
 from typing import Any
 
 import pytest
@@ -151,6 +152,7 @@ async def test_com_acao_da_nome_de_negocio_as_escritas(
 
 
 def _utilizador() -> Utilizador:
+    agora = datetime.now(UTC)
     sufixo = uuid7().hex[-9:]
     return Utilizador(
         nome_completo="Maria Teresa dos Santos",
@@ -161,7 +163,11 @@ def _utilizador() -> Utilizador:
         email=f"maria.{sufixo}@exemplo.ao",
         hash_palavra_passe="$argon2id$v=19$segredo",
         totp_segredo_cifrado=b"TOTP-SEGREDO",
+        data_nascimento=date(1990, 5, 17),
         termos_versao="1.0",
+        termos_aceites_em=agora,
+        consentimento_partilha_banco_em=agora,
+        consentimento_debito_em=agora,
     )
 
 
@@ -379,6 +385,13 @@ CLASSIFICACAO: dict[str, dict[str, bool]] = {  # coluna -> é pessoal?
         "estado": False,
         "tentativas_falhadas": False,
         "termos_versao": False,
+        "telefone_verificado_em": False,
+        "email_verificado_em": False,
+        "bloqueado_ate": False,
+        "termos_aceites_em": False,
+        "consentimento_partilha_banco_em": False,
+        "consentimento_debito_em": False,
+        "data_nascimento": True,
         "nome_completo": True,
         "bi_cifrado": True,
         "bi_hash": True,
@@ -409,6 +422,8 @@ CLASSIFICACAO: dict[str, dict[str, bool]] = {  # coluna -> é pessoal?
         "email": True,
         "hash_palavra_passe": True,
         "totp_segredo_cifrado": True,
+        "tentativas_falhadas": False,
+        "bloqueado_ate": False,
     },
 }
 

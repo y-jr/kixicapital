@@ -39,3 +39,31 @@ class ParametrosFinanceiros:
 
 
 PARAMETROS_PADRAO = ParametrosFinanceiros()
+
+
+@dataclass(frozen=True, slots=True)
+class ParametrosAutenticacao:
+    """Conta e autenticação (RF-AUT-01 a 05, RNF-06, RNF-08, RNF-09).
+
+    Os requisitos não fixam quase nenhum destes valores: os marcados "a confirmar" são
+    propostas a validar com a equipa Kixi.
+    """
+
+    versao: int = 1
+    idade_minima: int = 18  # a confirmar (maioridade; não está nos requisitos)
+    # RNF-06 / ASVS L2 V2.1.1 pede 12; o mockup 05 diz "Mínimo 8 caracteres". A confirmar.
+    palavra_passe_min: int = 12
+    palavra_passe_max: int = 128
+    otp_digitos: int = 6  # mockup 03
+    otp_validade_segundos: int = 300  # a confirmar
+    otp_max_tentativas: int = 5  # por código; a confirmar
+    otp_reenvio_segundos: int = 60  # mockup 03 mostra contagem decrescente; a confirmar
+    otp_max_envios_por_hora: int = 5  # TC-18: acima disto, 429; a confirmar
+    email_ligacao_validade_segundos: int = 24 * 3600  # a confirmar
+    login_max_tentativas: int = 5  # RF-AUT-05
+    login_bloqueio_segundos: int = 15 * 60  # mockup 03 ("15 minutos"); a confirmar
+    login_max_pedidos_por_minuto_ip: int = 20  # RNF-09; a confirmar
+    registo_max_pedidos_por_hora_ip: int = 10  # RNF-09; a confirmar
+
+
+PARAMETROS_AUTENTICACAO_PADRAO = ParametrosAutenticacao()

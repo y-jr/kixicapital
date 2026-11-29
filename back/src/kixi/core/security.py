@@ -52,8 +52,9 @@ def emitir_token_acesso(sujeito: str, papel: Papel, banco_id: str | None = None)
 
 def decodificar(token: str) -> dict[str, Any]:
     try:
-        return jwt.decode(token, get_settings().jwt_segredo.get_secret_value(),
-                          algorithms=["HS256"])
+        return jwt.decode(
+            token, get_settings().jwt_segredo.get_secret_value(), algorithms=["HS256"]
+        )
     except jwt.PyJWTError as exc:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "token inválido") from exc
 

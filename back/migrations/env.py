@@ -23,6 +23,7 @@ TABELAS_MIGRADAS = frozenset(
         "conta_razao",
         "transacao_razao",
         "lancamento",
+        "sessao",  # S0 passo 3 — refresh tokens (RNF-08)
     }
 )
 

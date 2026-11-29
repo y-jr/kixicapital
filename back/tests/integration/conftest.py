@@ -1,21 +1,35 @@
-"""PostgreSQL real em contentor (Testcontainers), migrado com o Alembic.
+"""PostgreSQL e Redis reais em contentores (Testcontainers); a BD é migrada com o Alembic.
 
-Um contentor por sessão de testes. As tabelas do razão e da auditoria são só de acrescento,
+Um contentor de cada por sessão de testes. As tabelas do razão e da auditoria são só de acrescento,
 por isso os testes não limpam dados: cada um cria os seus registos com ids novos.
 """
 
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 
+import httpx
 import pytest
 from alembic import command
 from alembic.config import Config
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from redis.asyncio import Redis
+from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
 from sqlalchemy.pool import NullPool
 from testcontainers.postgres import PostgresContainer
+from testcontainers.redis import RedisContainer
+
+from kixi.core.db import SessaoKixi, get_session
+from kixi.core.redis_cliente import get_redis
+from kixi.main import create_app
+from kixi.modules.notificacoes.service import MensageiroMemoria, get_mensageiro
 
 RAIZ_BACK = Path(__file__).resolve().parents[2]
-IMAGEM_POSTGRES = "postgres:16-alpine"  # a mesma do docker-compose.yml
+IMAGEM_POSTGRES = "postgres:16-alpine"  # as mesmas do docker-compose.yml
+IMAGEM_REDIS = "redis:7-alpine"
 
 
 def config_alembic(url: str) -> Config:
@@ -44,3 +58,49 @@ async def engine(url_bd: str) -> AsyncIterator[AsyncEngine]:
     eng = create_async_engine(url_bd, poolclass=NullPool)
     yield eng
     await eng.dispose()
+
+
+@pytest.fixture(scope="session")
+def url_redis() -> Iterator[str]:
+    with RedisContainer(IMAGEM_REDIS) as contentor:
+        host = contentor.get_container_host_ip()
+        yield f"redis://{host}:{contentor.get_exposed_port(6379)}/0"
+
+
+@pytest.fixture
+async def redis(url_redis: str) -> AsyncIterator[Redis]:
+    cliente = Redis.from_url(url_redis, decode_responses=True)
+    await cliente.flushdb()  # limites e códigos não passam de um teste para outro
+    yield cliente
+    await cliente.aclose()
+
+
+@pytest.fixture
+def mensageiro() -> MensageiroMemoria:
+    return MensageiroMemoria()
+
+
+@pytest.fixture
+async def api(
+    engine: AsyncEngine, redis: Redis, mensageiro: MensageiroMemoria
+) -> AsyncIterator[httpx.AsyncClient]:
+    """A app real, com a BD, o Redis e o mensageiro dos testes."""
+    app = create_app()
+    sessoes = async_sessionmaker(engine, expire_on_commit=False, sync_session_class=SessaoKixi)
+
+    async def _sessao() -> AsyncIterator[AsyncSession]:
+        async with sessoes() as session:
+            yield session
+
+    async def _redis() -> Redis:
+        return redis
+
+    async def _mensageiro() -> MensageiroMemoria:
+        return mensageiro
+
+    app.dependency_overrides[get_session] = _sessao
+    app.dependency_overrides[get_redis] = _redis
+    app.dependency_overrides[get_mensageiro] = _mensageiro
+    transporte = httpx.ASGITransport(app=app, client=("10.9.8.7", 50000))
+    async with httpx.AsyncClient(transport=transporte, base_url="http://kixi.test") as cliente:
+        yield cliente

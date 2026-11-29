@@ -14,6 +14,7 @@ dependencies = [
     "celery[redis]>=5.4",
     "redis>=5.0",
     "argon2-cffi>=23.1",
+    "cryptography>=43",  # AES-256-GCM da cifragem por campo (RNF-07)
     "pyjwt>=2.9",
     "pyotp>=2.9",
     "httpx>=0.27",
@@ -94,8 +95,10 @@ source_modules = [
     "kixi.modules.liquidacao.domain",
     "kixi.modules.elegibilidade.domain",
     "kixi.modules.candidaturas.ordem",
+    "kixi.modules.identidade.domain",
+    "kixi.modules.parametros.domain",
 ]
-forbidden_modules = ["fastapi", "sqlalchemy", "celery"]
+forbidden_modules = ["fastapi", "sqlalchemy", "celery", "redis"]
 
 [[tool.importlinter.contracts]]
 name = "Módulos só se usam pela camada service"
