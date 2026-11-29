@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:kixi_core/kixi_core.dart';
 import 'package:kixi_ui/kixi_ui.dart';
+import 'package:kixi_ui/kixi_ui.dart' as kixi show FormatoDataDigitada, lerData;
 
 import 'codigo_pagina.dart';
 import 'comum.dart';
@@ -71,17 +71,7 @@ class _RegistoPaginaState extends ConsumerState<RegistoPagina> {
     super.dispose();
   }
 
-  /// "14/03/1991" -> DateTime, ou null.
-  static DateTime? lerData(String texto) {
-    final partes = RegExp(r'^(\d{2})/(\d{2})/(\d{4})$')
-        .firstMatch(texto.trim());
-    if (partes == null) return null;
-    final dia = int.parse(partes[1]!);
-    final mes = int.parse(partes[2]!);
-    final ano = int.parse(partes[3]!);
-    final data = DateTime(ano, mes, dia);
-    return data.day == dia && data.month == mes ? data : null;
-  }
+  static DateTime? lerData(String texto) => kixi.lerData(texto);
 
   bool get _passo2Completo =>
       _banco != null &&
@@ -216,7 +206,7 @@ class _RegistoPaginaState extends ConsumerState<RegistoPagina> {
                 controller: _nascimento,
                 keyboardType: TextInputType.datetime,
                 autofillHints: const [AutofillHints.birthday],
-                inputFormatters: [_FormatoData()],
+                inputFormatters: [kixi.FormatoDataDigitada()],
                 decoration: const InputDecoration(
                   labelText: 'Data de nascimento',
                   hintText: 'dd/mm/aaaa',
@@ -393,25 +383,4 @@ class _Consentimento extends StatelessWidget {
     contentPadding: EdgeInsets.zero,
     title: Text(texto, style: const TextStyle(fontSize: 14)),
   );
-}
-
-/// Insere as barras da data enquanto se escreve: 14031991 -> 14/03/1991.
-class _FormatoData extends TextInputFormatter {
-  @override
-  TextEditingValue formatEditUpdate(
-    TextEditingValue antes,
-    TextEditingValue depois,
-  ) {
-    final digitos = depois.text.replaceAll(RegExp(r'\D'), '');
-    final buffer = StringBuffer();
-    for (var i = 0; i < digitos.length && i < 8; i++) {
-      if (i == 2 || i == 4) buffer.write('/');
-      buffer.write(digitos[i]);
-    }
-    final texto = buffer.toString();
-    return TextEditingValue(
-      text: texto,
-      selection: TextSelection.collapsed(offset: texto.length),
-    );
-  }
 }

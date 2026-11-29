@@ -10,7 +10,7 @@ export 'src/auth/autenticacao.dart';
 export 'src/auth/sessao.dart';
 export 'src/auth/textos_erro.dart';
 export 'src/config.dart';
-export 'src/modelos/kixikila.dart';
+export 'src/mercado/mercado.dart';
 export 'src/modelos/papel.dart';
 export 'src/onboarding/validacao.dart';
 export 'src/providers.dart';

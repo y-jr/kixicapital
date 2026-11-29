@@ -66,6 +66,8 @@ Future<(ServidorFalso, ArmazenamentoSessaoEmMemoria)> abrirApp(
 
   final servidor = ServidorFalso();
   servidor.respostas['/me'] = (_) => json(200, perfilJson());
+  servidor.respostas['/kixikilas'] = (_) => json(200, []);
+  servidor.respostas['/me/capacidade'] = (_) => json(200, capacidadeJson());
   final sessao = ArmazenamentoSessaoEmMemoria();
   if (papelComSessao != null) {
     await sessao.guardar(acesso: tokenDe(papelComSessao), refresh: 'r-0');
@@ -116,4 +118,44 @@ Map<String, dynamic> perfilJson({
     'expira_em': estado == 'aprovada' ? '2027-10-29T10:00:00Z' : null,
     'motivo': motivo,
   },
+};
+
+Map<String, dynamic> capacidadeJson({int compromisso = 15000000}) => {
+  'salario_validado': 85000000,
+  'compromisso_global': compromisso,
+  'capacidade_por_nivel': {
+    'terciario': 25500000,
+    'secundario': 34000000,
+    'primario': 42500000,
+  },
+  'disponivel_por_nivel': {
+    'terciario': 25500000 - compromisso,
+    'secundario': 34000000 - compromisso,
+    'primario': 42500000 - compromisso,
+  },
+};
+
+Map<String, dynamic> kixikilaJson({
+  String id = 'k-1',
+  bool compativel = true,
+  String? motivo,
+  String? minha,
+}) => {
+  'id': id,
+  'referencia': 'K-1045',
+  'banco_criador': 'BPC',
+  'nivel': 'terciario',
+  'contribuicao_mensal': 10000000,
+  'participantes': 6,
+  'vagas': 2,
+  'duracao_meses': 6,
+  'data_inicio': '2026-12-01',
+  'data_fim': '2027-05-01',
+  'candidaturas_ate': '2026-11-20',
+  'recebes': 59400000,
+  'compativel': compativel,
+  'motivo_bloqueio': motivo,
+  'capacidade_disponivel': 10500000,
+  'minha_candidatura': minha,
+  'minha_candidatura_estado': minha == null ? null : 'em_analise',
 };

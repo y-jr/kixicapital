@@ -42,6 +42,22 @@ String textoErro(Object erro) {
       'O salário indicado está acima do limite. Confirme o valor (em Kz).',
     'nao_e_a_mais_recente' =>
       'Há uma validação mais recente para este cliente.',
+    'fora_da_capacidade' => 'Esta kixikila excede a tua capacidade.',
+    'sem_salario_validado' => 'Só te podes candidatar depois de o teu banco validar a conta e o salário.',
+    'ja_candidato' => 'Já tens uma candidatura a esta kixikila.',
+    'sem_vagas' => 'Esta kixikila já não tem vagas.',
+    'candidaturas_fechadas' => 'Esta kixikila já não aceita candidaturas.',
+    'preferencias_invalidas' => 'Escolhe pelo menos um mês.',
+    'desistencia_recusada' =>
+      'Já não é possível desistir: a ordem de recebimento está definida.',
+    'ja_terminada' => 'Esta candidatura já não está ativa.',
+    'quatro_olhos' =>
+      'A publicação tem de ser feita por outro operador (quatro olhos).',
+    'estado_invalido' => erro.detalhe ?? 'Operação não permitida neste estado.',
+    'participantes_invalidos' ||
+    'datas_invalidas' ||
+    'dia_invalido' ||
+    'contribuicao_invalida' => erro.detalhe ?? 'Dados inválidos.',
     'sem_ligacao' => 'Sem ligação à internet. Verifica a rede e tenta de novo.',
     _ => 'Ocorreu um erro. Tenta novamente.',
   };

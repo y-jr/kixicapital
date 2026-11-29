@@ -1,12 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:kixi_core/kixi_core.dart';
 import 'package:kixi_ui/kixi_ui.dart';
 
 import 'features/auditoria/auditoria_pagina.dart';
 import 'features/auth/entrar_pagina.dart';
 import 'features/excecoes/excecoes_pagina.dart';
 import 'features/kixikilas/kixikilas_pagina.dart';
+import 'features/kixikilas/nova_kixikila_pagina.dart';
 import 'features/lotes/lotes_pagina.dart';
 import 'features/parametros/parametros_pagina.dart';
 import 'features/razao/razao_pagina.dart';
@@ -45,10 +47,45 @@ const destinos = [
 ];
 
 // TODO(auth): redirecionar para /entrar quando não houver sessão válida.
+/// Sem sessão de um operador da Kixi, só a entrada; com sessão, a entrada leva às kixikilas.
+String? redirecionar(AsyncValue<Utilizador?> sessao, Uri uri) {
+  final caminho = uri.path;
+  if (sessao.isLoading && !sessao.hasValue) {
+    return caminho == '/a-carregar'
+        ? null
+        : Uri(
+            path: '/a-carregar',
+            queryParameters: {'para': uri.toString()},
+          ).toString();
+  }
+  final entrou = papeisDaKixi.contains(sessao.value?.papel);
+  if (caminho == '/a-carregar') {
+    final destino = uri.queryParameters['para'];
+    if (entrou && destino != null && destino != '/entrar') return destino;
+    return entrou ? '/kixikilas' : '/entrar';
+  }
+  if (!entrou && caminho != '/entrar') return '/entrar';
+  if (entrou && caminho == '/entrar') return '/kixikilas';
+  return null;
+}
+
 final routerProvider = Provider<GoRouter>((ref) {
+  final mudou = ValueNotifier<int>(0);
+  ref
+    ..listen(utilizadorAtualProvider, (_, _) => mudou.value++)
+    ..onDispose(mudou.dispose);
+
   return GoRouter(
     initialLocation: '/kixikilas',
+    refreshListenable: mudou,
+    redirect: (context, state) =>
+        redirecionar(ref.read(utilizadorAtualProvider), state.uri),
     routes: [
+      GoRoute(
+        path: '/a-carregar',
+        builder: (_, _) =>
+            const Scaffold(body: Center(child: KixiLogo(altura: 40))),
+      ),
       GoRoute(path: '/entrar', builder: (_, _) => const EntrarPagina()),
       ShellRoute(
         builder: (context, state, child) => KixiShell(
@@ -56,12 +93,26 @@ final routerProvider = Provider<GoRouter>((ref) {
           destinos: destinos,
           caminhoAtual: state.uri.path,
           aoNavegar: context.go,
+          acoes: [
+            IconButton(
+              tooltip: 'Terminar sessão',
+              icon: const Icon(Icons.logout),
+              onPressed: () =>
+                  ref.read(utilizadorAtualProvider.notifier).sair(),
+            ),
+          ],
           child: child,
         ),
         routes: [
           GoRoute(
             path: '/kixikilas',
             builder: (_, _) => const KixikilasPagina(),
+            routes: [
+              GoRoute(
+                path: 'nova',
+                builder: (_, _) => const NovaKixikilaPagina(),
+              ),
+            ],
           ),
           GoRoute(path: '/lotes', builder: (_, _) => const LotesPagina()),
           GoRoute(path: '/excecoes', builder: (_, _) => const ExcecoesPagina()),

@@ -16,9 +16,11 @@ Atualizar sempre que um requisito é implementado ou alterado. Estado: **feito**
 | RF-ONB-02, 03 (decisão do banco, salário como fonte única) | `onboarding/service.py` (`decidir`, `salario_validado_vigente`); `POST /banco/validacoes/{id}/decisao`; CHECKs e decisão imutável (0004) | `kixi_banco/features/validacoes/validacao_detalhe_pagina.dart` (B04) | `test_validacao_api.py`, `kixi_banco/test/validacoes_test.dart` | feito |
 | RF-ONB-04 (validade de 12 meses, revalidação) | `onboarding/service.py` (`estado_efetivo`, `pedir_revalidacao`); `POST /banco/validacoes/{id}/revalidar` | B04 ("Pedir revalidação") | `test_validacao_api.py` | parcial (falta o pedido automático antes de expirar, um job do S5) |
 | RF-ONB-05 (o participante vê o estado) | `GET /me` (`identidade/api.py`) | `kixi_app/features/onboarding` (06; rejeitada e expirada sem mockup), `perfil_pagina.dart` (16) | `test_validacao_api.py`, `kixi_app/test/app_test.dart` | feito |
-| RF-MKT-01 a 06 | `modules/mercado/api.py` | `kixi_app/features/mercado`, `kixi_backoffice/features/kixikilas` | — | esqueleto |
-| RF-CAN-02 (elegibilidade) | `modules/elegibilidade/domain.py` | — | `tests/unit/test_elegibilidade.py` (TC-03) | parcial (o salário vem de `onboarding.service.salario_validado_vigente`; falta ligar no S2) |
-| RF-CAN-01, 03 a 07 | `modules/candidaturas/api.py` | `kixi_app/features/ordens`, `kixi_banco/features/candidaturas` | — | esqueleto |
+| RF-MKT-01, 02, 06 (criar, publicar com quatro olhos, cancelar) | `mercado/service.py` (`criar`, `publicar`, `cancelar`), `candidaturas/service.py` (`cancelar_kixikila`); `/admin/kixikilas` (+ `simulacao`); CHECKs de quatro olhos e autores (0005) | `kixi_backoffice/features/kixikilas` (O02, O03), login do Backoffice | `tests/integration/test_mercado_api.py`, `kixi_backoffice/test/app_test.dart` (sem TC na secção 14) | feito (o aviso aos candidatos do cancelamento é RF-NOT, S5) |
+| RF-MKT-03 a 05 (mercado, compatíveis, motivo do bloqueio) | `mercado/api.py` (`GET /kixikilas`, `/kixikilas/{id}`), valor a receber por `liquidacao.service` | `kixi_app/features/mercado` (07, 08, 18, 19) | `test_mercado_api.py`, `kixi_app/test/mercado_test.dart` | feito (falta a cache offline do 18, RNF-16) |
+| RF-CAN-02 (elegibilidade, compromisso global) | `elegibilidade/domain.py`, `service.py`; `candidaturas/service.py` (`compromisso_global` de todos os bancos, com o salário de `onboarding.service.validacao_vigente`) | 17 (erro com os valores) | `tests/unit/test_elegibilidade.py` (TC-03), `test_mercado_api.py` (TC-04, TC-05) | feito |
+| RF-CAN-01, 03, 06 (candidatura, reserva, desistência) | `candidaturas/service.py` (`candidatar` com bloqueio da kixikila e advisory lock, reserva de vaga e capacidade, idempotente; `desistir`); migração 0005 | `kixi_app/features/mercado` (09, 10) | `test_mercado_api.py` (TC-05, TC-06, TC-20) | feito |
+| RF-CAN-04, 05, 07 (decisão do banco, expiração, mandato) | `candidaturas/api.py` | `kixi_banco/features/candidaturas`, `kixi_app/features/ordens` | — | esqueleto (S3) |
 | RF-ORD-01 (sorteio) | `modules/candidaturas/ordem.py` | — | `tests/unit/test_ordem.py` (TC-08) | parcial |
 | RF-ORD-02 a 04 | — | — | — | por fazer |
 | RF-LIQ-03 (cálculo) | `modules/liquidacao/domain.py`, `lancamentos.py` | — | `tests/unit/test_liquidacao.py` (TC-01, TC-02) | parcial |
@@ -28,7 +30,8 @@ Atualizar sempre que um requisito é implementado ou alterado. Estado: **feito**
 | RF-RAZ-04, 05 | `modules/razao/api.py`, `workers/tarefas.py` | `kixi_backoffice/features/razao` | — | esqueleto |
 | RF-BAN-01 a 04 | `kixi_bank_gateway/formato.py`, `adaptadores.py` | — | TC-10 | parcial |
 | RF-FAT-01, 02 | `workers/tarefas.py` | — | — | esqueleto |
-| RF-CAR-01 a 04 | `modules/elegibilidade/api.py`, `razao/api.py` | `kixi_app/features/carteira`, `ordens` | — | esqueleto |
+| RF-CAR-01 (capacidade) | `GET /me/capacidade` (`elegibilidade/api.py`) | cartão do mercado (07, 19) | `test_mercado_api.py` | parcial (falta a carteira, ecrã 11) |
+| RF-CAR-02 a 04 | `razao/api.py` | `kixi_app/features/carteira`, `ordens` | — | esqueleto |
 | RF-NOT-01 a 03 | `modules/notificacoes` | `kixi_app/features/perfil` | — | por fazer |
 | RF-BKO-01 (validações) | `onboarding/api.py` (`GET /banco/validacoes` paginado e mascarado, `GET /banco/validacoes/{id}` com dados completos só enquanto o pedido está pendente, auditado e limitado) | `kixi_banco/features/validacoes` (B03, B04) | `test_validacao_api.py` (TC-17), `kixi_banco/test/validacoes_test.dart` | feito (as candidaturas, B05–B06, são do S2/S3) |
 | RF-BKO-02, 04, 05 | vários `api.py` | `kixi_banco`, `kixi_backoffice` | — | esqueleto |
@@ -37,5 +40,5 @@ Atualizar sempre que um requisito é implementado ou alterado. Estado: **feito**
 | RF-BKO-06 (auditoria) | `modules/auditoria/models.py`, `service.py` (`com_acao`, `registar_evento`); `core/contexto.py` (ator, IP, `X-Request-ID`); `core/db.py` (`SessaoKixi`); migração 0001 (só de acrescento) e 0002 (trigger `kixi_auditar` em todas as tabelas, na mesma transação, dados pessoais `[omitido]`) | `kixi_backoffice/features/auditoria` | `tests/integration/test_auditoria_transversal.py`, `test_auditoria_parametros_bd.py`, `tests/unit/test_contexto.py` (sem TC na secção 14) | parcial (falta `GET /admin/auditoria` e ecrã O09) |
 | RNF-12 (100% das escritas auditadas) | migração 0002: trigger de auditoria em todas as tabelas | — | `test_auditoria_transversal.py` (verifica que nenhuma tabela fica sem trigger) | feito |
 | RNF-12 (só de acrescento) | migração 0001: triggers em `conta_razao`, `transacao_razao`, `lancamento`, `auditoria` | — | `tests/integration/` | feito |
-| Esquema e ids (secção 10) | `core/db.py` (UUIDv7, convenção de nomes), `migrations/env.py` (`TABELAS_MIGRADAS`) | — | `tests/unit/test_uuid7.py`, `tests/integration/test_migracoes.py` | parcial (tabelas do S0 e `validacao_bancaria`, do S1) |
+| Esquema e ids (secção 10) | `core/db.py` (UUIDv7, convenção de nomes), `migrations/env.py` (`TABELAS_MIGRADAS`) | — | `tests/unit/test_uuid7.py`, `tests/integration/test_migracoes.py` | parcial (tabelas do S0, `validacao_bancaria` do S1, `kixikila`, `participacao` e `reserva_capacidade` do S2) |
 | Regra 6.2 (dias úteis) | `modules/liquidacao/calendario.py` | — | TC-21 | parcial |

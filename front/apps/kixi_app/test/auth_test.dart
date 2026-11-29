@@ -66,7 +66,10 @@ void main() {
         'codigo': '482713',
       });
       expect(await sessao.tokenRefresh(), 'r-1');
-      expect(find.text('RF-MKT-03'), findsWidgets); // mercado
+      expect(
+        find.text('CAPACIDADE MENSAL DISPONÍVEL'),
+        findsOneWidget,
+      ); // mercado
     });
 
     testWidgets('credenciais erradas mostram uma mensagem genérica', (

@@ -1,6 +1,8 @@
 /// Formatos pt-AO (RNF-17). Valores monetários chegam da API em cêntimos (inteiros).
 library;
 
+import 'package:flutter/services.dart';
+
 /// 150000000 -> "1.500.000,00 Kz"
 String formatarKz(int centimos) {
   final sinal = centimos < 0 ? '-' : '';
@@ -49,4 +51,61 @@ String formatarDiaHora(DateTime instante) {
   final local = instante.toLocal();
   String dois(int n) => n.toString().padLeft(2, '0');
   return '${dois(local.day)}/${dois(local.month)} · ${dois(local.hour)}:${dois(local.minute)}';
+}
+
+const _meses = [
+  'Janeiro',
+  'Fevereiro',
+  'Março',
+  'Abril',
+  'Maio',
+  'Junho',
+  'Julho',
+  'Agosto',
+  'Setembro',
+  'Outubro',
+  'Novembro',
+  'Dezembro',
+];
+
+/// 2026-12 -> "Dezembro 2026"; curto: "Dez 2026" (ecrãs 09 e 10).
+String formatarMesAno(DateTime data, {bool curto = false}) {
+  final nome = _meses[data.month - 1];
+  return '${curto ? nome.substring(0, 3) : nome} ${data.year}';
+}
+
+/// O mês da posição `posicao` (1 = primeiro mês) de uma kixikila que começa em `inicio`.
+DateTime mesDaPosicao(DateTime inicio, int posicao) =>
+    DateTime(inicio.year, inicio.month + posicao - 1);
+
+/// "14/03/1991" -> DateTime, ou null se não for uma data válida.
+DateTime? lerData(String texto) {
+  final partes = RegExp(r'^(\d{2})/(\d{2})/(\d{4})$').firstMatch(texto.trim());
+  if (partes == null) return null;
+  final dia = int.parse(partes[1]!);
+  final mes = int.parse(partes[2]!);
+  final ano = int.parse(partes[3]!);
+  final data = DateTime(ano, mes, dia);
+  return data.day == dia && data.month == mes ? data : null;
+}
+
+/// Insere as barras da data enquanto se escreve: 14031991 -> 14/03/1991.
+class FormatoDataDigitada extends TextInputFormatter {
+  @override
+  TextEditingValue formatEditUpdate(
+    TextEditingValue antes,
+    TextEditingValue depois,
+  ) {
+    final digitos = depois.text.replaceAll(RegExp(r'\D'), '');
+    final buffer = StringBuffer();
+    for (var i = 0; i < digitos.length && i < 8; i++) {
+      if (i == 2 || i == 4) buffer.write('/');
+      buffer.write(digitos[i]);
+    }
+    final texto = buffer.toString();
+    return TextEditingValue(
+      text: texto,
+      selection: TextSelection.collapsed(offset: texto.length),
+    );
+  }
 }
