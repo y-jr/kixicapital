@@ -84,9 +84,10 @@ async def test_login_com_2fa_por_sms_devolve_tokens(
     assert acesso["sub"] == participante["id"]
     assert acesso["papel"] == "participante"
     assert tokens["expira_em_segundos"] == 15 * 60  # RNF-08
-    # O token abre os endpoints do participante (o /me ainda é do S1: 501, não 401).
+    # O token abre os endpoints do participante.
     r = await api.get("/api/v1/me", headers={"Authorization": f"Bearer {tokens['access_token']}"})
-    assert r.status_code == 501
+    assert r.status_code == 200
+    assert r.json()["validacao"]["estado"] == "pendente"
 
 
 async def test_conta_inexistente_e_palavra_passe_errada_dao_a_mesma_resposta(
@@ -502,7 +503,7 @@ async def test_token_de_acesso_deixa_de_valer_depois_de_sair(
     # M2: não espera os 15 minutos de vida do token.
     tokens = await _entrar(api, mensageiro, participante["email"])
     cabecalho = {"Authorization": f"Bearer {tokens['access_token']}"}
-    assert (await api.get("/api/v1/me", headers=cabecalho)).status_code == 501
+    assert (await api.get("/api/v1/me", headers=cabecalho)).status_code == 200
     await api.post("/api/v1/auth/sair", json={"refresh_token": tokens["refresh_token"]})
     assert (await api.get("/api/v1/me", headers=cabecalho)).status_code == 401
 

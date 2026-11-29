@@ -1,5 +1,6 @@
 """Conta e autenticação (RF-AUT-01 a 07)."""
 
+import uuid
 from typing import Annotated, Any
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Request, Response, status
@@ -9,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from kixi.core.cifra import hash_pesquisa
 from kixi.core.contexto import contexto_atual
 from kixi.core.db import get_session
+from kixi.core.excecoes import ErroNegocio
 from kixi.core.redis_cliente import get_redis, limitar
 from kixi.core.security import Papel, exige_papel
 from kixi.modules.identidade import service
@@ -29,8 +31,10 @@ from kixi.modules.identidade.schemas import (
     RegistoPedido,
     RegistoResposta,
     Tokens,
+    ValidacaoDoPerfil,
 )
 from kixi.modules.notificacoes.service import Mensageiro, Mensagem, get_mensageiro
+from kixi.modules.onboarding import service as onboarding
 from kixi.modules.parametros.service import parametros_autenticacao
 
 
@@ -188,5 +192,31 @@ async def concluir_recuperacao(
 @router.get("/me")
 async def perfil(
     user: Annotated[dict[str, Any], Depends(exige_papel(Papel.PARTICIPANTE))],
+    session: Sessao,
 ) -> Perfil:
-    raise NotImplementedError("RF-ONB-05")
+    """RF-ONB-05: o participante vê o estado da validação, e o motivo se for rejeitada."""
+    utilizador_id = uuid.UUID(user["sub"])
+    u = await service.utilizador(session, utilizador_id)
+    if u is None:
+        raise ErroNegocio("sessao_invalida", "Sessão inválida.", status=401)
+    validacao = await onboarding.estado_do_participante(session, utilizador_id)
+    return Perfil(
+        id=u.id,
+        nome_completo=u.nome_completo,
+        email=u.email,
+        email_verificado=u.email_verificado_em is not None,
+        telefone=u.telefone,
+        conta_mascarada=await service.conta_principal_mascarada(session, utilizador_id),
+        validacao=None
+        if validacao is None
+        else ValidacaoDoPerfil(
+            estado=validacao.estado,
+            banco_nome=validacao.banco_nome,
+            pedido_em=validacao.pedido_em,
+            prazo_decisao=validacao.prazo_decisao,
+            decidido_em=validacao.decidido_em,
+            salario_validado=validacao.salario_validado,
+            expira_em=validacao.expira_em,
+            motivo=validacao.motivo,
+        ),
+    )

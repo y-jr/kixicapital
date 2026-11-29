@@ -4,16 +4,97 @@ Pedidos de validação bancária e salário validado (RF-ONB).
 
 Outros módulos importam apenas este ficheiro. Casos de uso recebem uma `AsyncSession`,
 escrevem auditoria e nunca fazem commit parcial de operações financeiras.
+
+Isolamento entre bancos (secção 3, TC-17): tudo o que o portal do banco lê ou decide passa
+o `banco_id` do operador, e uma validação de outro banco dá 404, como se não existisse.
 """
 
 import uuid
+from dataclasses import dataclass
+from datetime import UTC, date, datetime
+from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from kixi.modules.onboarding.models import Banco
+from kixi.config import get_settings
+from kixi.core.excecoes import ErroNegocio
+from kixi.modules.auditoria.service import com_acao
+from kixi.modules.liquidacao.service import somar_dias_uteis
+from kixi.modules.onboarding.models import Banco, ValidacaoBancaria
+from kixi.modules.parametros.service import parametros_validacao
 
-__all__ = ["banco_ativo", "listar_bancos_ativos"]
+__all__ = [
+    "EstadoValidacao",
+    "ResumoValidacao",
+    "apagar_pedidos_de",
+    "banco_ativo",
+    "criar_pedido",
+    "decidir",
+    "estado_do_participante",
+    "listar_bancos_ativos",
+    "listar_validacoes",
+    "nome_do_banco",
+    "obter_validacao",
+    "pedir_revalidacao",
+    "salario_validado_vigente",
+]
+
+EstadoValidacao = str  # pendente | aprovada | rejeitada | expirada
+
+
+def _agora() -> datetime:
+    return datetime.now(UTC)
+
+
+def _hoje() -> date:
+    return datetime.now(ZoneInfo(get_settings().fuso_horario)).date()
+
+
+def _mais_meses(instante: datetime, meses: int) -> datetime:
+    mes = instante.month - 1 + meses
+    ano, mes = instante.year + mes // 12, mes % 12 + 1
+    # 29/02 ou 31 de um mês curto: último dia do mês de destino.
+    for dia in range(instante.day, 27, -1):
+        try:
+            return instante.replace(year=ano, month=mes, day=dia)
+        except ValueError:
+            continue
+    return instante.replace(year=ano, month=mes, day=28)
+
+
+def _nao_encontrada() -> ErroNegocio:
+    return ErroNegocio("nao_encontrado", "Validação não encontrada.", status=404)
+
+
+@dataclass(frozen=True, slots=True)
+class ResumoValidacao:
+    """O que o participante vê (mockups 06 e 16, RF-ONB-05)."""
+
+    id: uuid.UUID
+    estado: EstadoValidacao
+    banco_id: uuid.UUID
+    banco_nome: str
+    pedido_em: datetime
+    prazo_decisao: date
+    decidido_em: datetime | None
+    salario_validado: int | None
+    expira_em: datetime | None
+    motivo: str | None
+
+
+def estado_efetivo(validacao: ValidacaoBancaria, agora: datetime) -> EstadoValidacao:
+    """Uma aprovada cujo prazo passou conta como expirada (RF-ONB-04)."""
+    if (
+        validacao.estado == "aprovada"
+        and validacao.expira_em is not None
+        and validacao.expira_em <= agora
+    ):
+        return "expirada"
+    return validacao.estado
+
+
+# --- Bancos ----------------------------------------------------------------------------------
 
 
 async def banco_ativo(session: AsyncSession, banco_id: uuid.UUID) -> bool:
@@ -31,4 +112,193 @@ async def listar_bancos_ativos(session: AsyncSession) -> list[Banco]:
     )
 
 
-# TODO(RF-ONB-01, S1): criar o pedido de validação bancária quando o participante se regista.
+async def nome_do_banco(session: AsyncSession, banco_id: uuid.UUID) -> str:
+    return (await session.scalar(select(Banco.nome).where(Banco.id == banco_id))) or ""
+
+
+# --- RF-ONB-01: pedido de validação ----------------------------------------------------------
+
+
+async def criar_pedido(
+    session: AsyncSession,
+    *,
+    utilizador_id: uuid.UUID,
+    banco_id: uuid.UUID,
+    conta_bancaria_id: uuid.UUID,
+) -> ValidacaoBancaria:
+    """Cria o pedido na transação do chamador (registo ou revalidação). O prazo conta em
+    dias úteis, com os feriados de Angola (mockups 06 e B03)."""
+    p = parametros_validacao()
+    validacao = ValidacaoBancaria(
+        utilizador_id=utilizador_id,
+        banco_id=banco_id,
+        conta_bancaria_id=conta_bancaria_id,
+        estado="pendente",
+        prazo_decisao=somar_dias_uteis(_hoje(), p.prazo_decisao_dias_uteis),
+    )
+    session.add(validacao)
+    await session.flush()
+    return validacao
+
+
+async def apagar_pedidos_de(session: AsyncSession, utilizador_id: uuid.UUID) -> None:
+    """Só para registos pendentes que expiram (identidade): o pedido nunca foi decidido."""
+    await session.execute(
+        delete(ValidacaoBancaria).where(
+            ValidacaoBancaria.utilizador_id == utilizador_id,
+            ValidacaoBancaria.estado == "pendente",
+        )
+    )
+
+
+# --- RF-BKO-01, RF-ONB-02: fila e decisão do banco ------------------------------------------
+
+
+async def listar_validacoes(
+    session: AsyncSession, banco_id: uuid.UUID, estado: EstadoValidacao | None = None
+) -> list[ValidacaoBancaria]:
+    """Fila do banco (B03). Pendentes primeiro, por prazo; as outras, mais recentes primeiro."""
+    consulta = select(ValidacaoBancaria).where(ValidacaoBancaria.banco_id == banco_id)
+    agora = _agora()
+    if estado == "expirada":
+        consulta = consulta.where(
+            ValidacaoBancaria.estado == "aprovada", ValidacaoBancaria.expira_em <= agora
+        )
+    elif estado == "aprovada":
+        consulta = consulta.where(
+            ValidacaoBancaria.estado == "aprovada", ValidacaoBancaria.expira_em > agora
+        )
+    elif estado is not None:
+        consulta = consulta.where(ValidacaoBancaria.estado == estado)
+    consulta = consulta.order_by(
+        ValidacaoBancaria.prazo_decisao, ValidacaoBancaria.criado_em.desc()
+    ).limit(500)
+    return list((await session.scalars(consulta)).all())
+
+
+async def obter_validacao(
+    session: AsyncSession, banco_id: uuid.UUID, validacao_id: uuid.UUID, *, bloquear: bool = False
+) -> ValidacaoBancaria:
+    consulta = select(ValidacaoBancaria).where(
+        ValidacaoBancaria.id == validacao_id, ValidacaoBancaria.banco_id == banco_id
+    )
+    if bloquear:
+        consulta = consulta.with_for_update()
+    validacao = await session.scalar(consulta)
+    if validacao is None:
+        raise _nao_encontrada()  # também para validações de outro banco (TC-17)
+    return validacao
+
+
+async def decidir(
+    session: AsyncSession,
+    *,
+    banco_id: uuid.UUID,
+    validacao_id: uuid.UUID,
+    operador_id: uuid.UUID,
+    aprovado: bool,
+    salario_mensal_liquido: int | None,
+    titularidade_confirmada: bool,
+    credito_regular: bool,
+    motivo: str | None,
+) -> ValidacaoBancaria:
+    """RF-ONB-02/03: aprovar exige o salário (cêntimos) e as verificações; rejeitar exige o
+    motivo, que o participante vê (RF-ONB-05). Uma só decisão por pedido. Faz commit."""
+    validacao = await obter_validacao(session, banco_id, validacao_id, bloquear=True)
+    if validacao.estado != "pendente":
+        raise ErroNegocio("ja_decidida", "Esta validação já foi decidida.", status=409)
+    motivo = (motivo or "").strip() or None
+    agora = _agora()
+    if aprovado:
+        if not salario_mensal_liquido or salario_mensal_liquido <= 0:
+            raise ErroNegocio("salario_obrigatorio", "Indique o salário mensal líquido.")
+        if not (titularidade_confirmada and credito_regular):
+            raise ErroNegocio(
+                "verificacoes_incompletas",
+                "Para aprovar, confirme a titularidade da conta e a situação de crédito.",
+            )
+    elif motivo is None:
+        raise ErroNegocio("motivo_obrigatorio", "Indique o motivo da rejeição.")
+
+    async with com_acao(session, "aprovar_validacao" if aprovado else "rejeitar_validacao"):
+        validacao.estado = "aprovada" if aprovado else "rejeitada"
+        validacao.titularidade_confirmada = titularidade_confirmada
+        validacao.credito_regular = credito_regular
+        validacao.salario_validado = salario_mensal_liquido if aprovado else None
+        validacao.motivo = motivo
+        validacao.validado_por = operador_id
+        validacao.validado_em = agora
+        validacao.expira_em = (
+            _mais_meses(agora, parametros_validacao().validade_meses) if aprovado else None
+        )
+    await session.commit()
+    return validacao
+
+
+async def pedir_revalidacao(
+    session: AsyncSession, *, banco_id: uuid.UUID, validacao_id: uuid.UUID
+) -> ValidacaoBancaria:
+    """RF-ONB-04: o banco pede uma nova validação (também depois de uma rejeição). A
+    anterior mantém-se até a nova ser decidida. Faz commit."""
+    anterior = await obter_validacao(session, banco_id, validacao_id)
+    if anterior.estado == "pendente":
+        raise ErroNegocio("ja_pendente", "Este cliente já tem uma validação em curso.", 409)
+    async with com_acao(session, "pedir_revalidacao"):
+        nova = await criar_pedido(
+            session,
+            utilizador_id=anterior.utilizador_id,
+            banco_id=banco_id,
+            conta_bancaria_id=anterior.conta_bancaria_id,
+        )
+    await session.commit()
+    return nova
+
+
+# --- RF-ONB-03, 05: o que conta para o participante ------------------------------------------
+
+
+async def _mais_recente(
+    session: AsyncSession, utilizador_id: uuid.UUID
+) -> ValidacaoBancaria | None:
+    return await session.scalar(
+        select(ValidacaoBancaria)
+        .where(ValidacaoBancaria.utilizador_id == utilizador_id)
+        .order_by(ValidacaoBancaria.criado_em.desc(), ValidacaoBancaria.id.desc())
+        .limit(1)
+    )
+
+
+async def estado_do_participante(
+    session: AsyncSession, utilizador_id: uuid.UUID
+) -> ResumoValidacao | None:
+    """O pedido mais recente, com o estado efetivo. Numa revalidação em curso, o que se
+    mostra é a pendente; o salário que conta continua a ser o da aprovada em vigor."""
+    validacao = await _mais_recente(session, utilizador_id)
+    if validacao is None:
+        return None
+    return ResumoValidacao(
+        id=validacao.id,
+        estado=estado_efetivo(validacao, _agora()),
+        banco_id=validacao.banco_id,
+        banco_nome=await nome_do_banco(session, validacao.banco_id),
+        pedido_em=validacao.criado_em,
+        prazo_decisao=validacao.prazo_decisao,
+        decidido_em=validacao.validado_em,
+        salario_validado=validacao.salario_validado,
+        expira_em=validacao.expira_em,
+        motivo=validacao.motivo,
+    )
+
+
+async def salario_validado_vigente(session: AsyncSession, utilizador_id: uuid.UUID) -> int | None:
+    """RF-ONB-03: a única fonte da capacidade. A aprovada mais recente ainda em vigor."""
+    return await session.scalar(
+        select(ValidacaoBancaria.salario_validado)
+        .where(
+            ValidacaoBancaria.utilizador_id == utilizador_id,
+            ValidacaoBancaria.estado == "aprovada",
+            ValidacaoBancaria.expira_em > _agora(),
+        )
+        .order_by(ValidacaoBancaria.validado_em.desc())
+        .limit(1)
+    )

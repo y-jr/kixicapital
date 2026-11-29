@@ -13,6 +13,7 @@ import hashlib
 import logging
 import secrets
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -44,20 +45,27 @@ from kixi.modules.identidade.schemas import (
     Tokens,
 )
 from kixi.modules.notificacoes.service import Mensageiro, Mensagem
-from kixi.modules.onboarding.service import banco_ativo
+from kixi.modules.onboarding.service import apagar_pedidos_de, banco_ativo, criar_pedido
 from kixi.modules.parametros.service import ParametrosAutenticacao, parametros_autenticacao
 
 __all__ = [
+    "DadosParticipante",
+    "ResumoParticipante",
     "concluir_login",
     "concluir_recuperacao",
+    "conta_principal_mascarada",
     "criar_operador",
+    "dados_completos",
     "iniciar_login",
     "login_operador",
     "pedir_recuperacao",
     "reenviar_codigo",
     "registar",
     "renovar_sessao",
+    "resumos_participantes",
+    "telefone_de",
     "terminar_sessao",
+    "utilizador",
     "verificar_email",
     "verificar_telefone",
 ]
@@ -164,6 +172,7 @@ async def registar(
     for existente in existentes:
         if existente.telefone_verificado_em is None and existente.criado_em < limite_pendente:
             async with com_acao(session, "expirar_registo_pendente"):
+                await apagar_pedidos_de(session, existente.id)
                 await session.execute(
                     delete(ContaBancaria).where(ContaBancaria.utilizador_id == existente.id)
                 )
@@ -200,14 +209,21 @@ async def registar(
     async with com_acao(session, "registar_participante"):
         session.add(utilizador)
         await session.flush()
-        session.add(
-            ContaBancaria(
-                utilizador_id=utilizador.id,
-                banco_id=pedido.banco_id,
-                numero_cifrado=cifrar(conta, "conta_bancaria.numero"),
-                numero_hash=hash_pesquisa(conta, "conta"),
-                principal=True,
-            )
+        conta_bancaria = ContaBancaria(
+            utilizador_id=utilizador.id,
+            banco_id=pedido.banco_id,
+            numero_cifrado=cifrar(conta, "conta_bancaria.numero"),
+            numero_hash=hash_pesquisa(conta, "conta"),
+            principal=True,
+        )
+        session.add(conta_bancaria)
+        await session.flush()
+        # RF-ONB-01: o pedido de validação nasce com a conta, na mesma transação.
+        await criar_pedido(
+            session,
+            utilizador_id=utilizador.id,
+            banco_id=pedido.banco_id,
+            conta_bancaria_id=conta_bancaria.id,
         )
     # Só dois registos em simultâneo com os mesmos dados chegam aqui com IntegrityError:
     # 409 genérico (errors.py), sem dizer qual dos campos já existe.
@@ -740,4 +756,105 @@ async def concluir_recuperacao(
             "A palavra-passe da sua conta Kixi Capital foi alterada e as sessões abertas "
             "foram terminadas. Se não foi você, contacte-nos de imediato.",
         ),
+    )
+
+
+# --- Dados do participante para o banco (B03, B04) e para o próprio (16) ---------------------
+
+
+def mascarar_bi(bi: str) -> str:
+    """004718263LA032 -> 00••••••LA032 (mockup B03)."""
+    return f"{bi[:2]}••••••{bi[-5:]}" if len(bi) > 7 else "••••"
+
+
+def mascarar_conta(numero: str) -> str:
+    """0040000012345678901 -> 0040 •••• 8901 (mockups B03 e 16)."""
+    return f"{numero[:4]} •••• {numero[-4:]}" if len(numero) > 8 else "••••"
+
+
+@dataclass(frozen=True, slots=True)
+class ResumoParticipante:
+    nome_completo: str
+    bi_mascarado: str
+    conta_mascarada: str
+
+
+@dataclass(frozen=True, slots=True)
+class DadosParticipante:
+    """Tudo em claro (B04). Quem chama regista a consulta na auditoria."""
+
+    nome_completo: str
+    data_nascimento: date
+    bilhete_identidade: str
+    nif: str
+    telefone: str
+    email: str
+    numero_conta: str
+
+
+async def resumos_participantes(
+    session: AsyncSession, pares: list[tuple[uuid.UUID, uuid.UUID]]
+) -> dict[uuid.UUID, ResumoParticipante]:
+    """Para a fila do banco: (utilizador_id, conta_bancaria_id) -> nome e dados mascarados."""
+    if not pares:
+        return {}
+    utilizadores = {
+        u.id: u
+        for u in await session.scalars(
+            select(Utilizador).where(Utilizador.id.in_({u for u, _ in pares}))
+        )
+    }
+    contas = {
+        c.id: c
+        for c in await session.scalars(
+            select(ContaBancaria).where(ContaBancaria.id.in_({c for _, c in pares}))
+        )
+    }
+    resumos = {}
+    for utilizador_id, conta_id in pares:
+        u, c = utilizadores.get(utilizador_id), contas.get(conta_id)
+        if u is None or c is None:
+            continue
+        resumos[utilizador_id] = ResumoParticipante(
+            nome_completo=u.nome_completo,
+            bi_mascarado=mascarar_bi(decifrar(u.bi_cifrado, "utilizador.bi")),
+            conta_mascarada=mascarar_conta(decifrar(c.numero_cifrado, "conta_bancaria.numero")),
+        )
+    return resumos
+
+
+async def dados_completos(
+    session: AsyncSession, utilizador_id: uuid.UUID, conta_bancaria_id: uuid.UUID
+) -> DadosParticipante:
+    u = await session.get(Utilizador, utilizador_id)
+    c = await session.get(ContaBancaria, conta_bancaria_id)
+    if u is None or c is None or c.utilizador_id != u.id:
+        raise ErroNegocio("nao_encontrado", "Participante não encontrado.", status=404)
+    return DadosParticipante(
+        nome_completo=u.nome_completo,
+        data_nascimento=u.data_nascimento,
+        bilhete_identidade=decifrar(u.bi_cifrado, "utilizador.bi"),
+        nif=decifrar(u.nif_cifrado, "utilizador.nif"),
+        telefone=u.telefone,
+        email=u.email,
+        numero_conta=decifrar(c.numero_cifrado, "conta_bancaria.numero"),
+    )
+
+
+async def telefone_de(session: AsyncSession, utilizador_id: uuid.UUID) -> str | None:
+    return await session.scalar(select(Utilizador.telefone).where(Utilizador.id == utilizador_id))
+
+
+async def utilizador(session: AsyncSession, utilizador_id: uuid.UUID) -> Utilizador | None:
+    return await session.get(Utilizador, utilizador_id)
+
+
+async def conta_principal_mascarada(session: AsyncSession, utilizador_id: uuid.UUID) -> str | None:
+    conta = await session.scalar(
+        select(ContaBancaria).where(
+            ContaBancaria.utilizador_id == utilizador_id, ContaBancaria.principal.is_(True)
+        )
+    )
+    return (
+        mascarar_conta(decifrar(conta.numero_cifrado, "conta_bancaria.numero")) if conta else None
     )
