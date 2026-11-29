@@ -1,3 +1,4 @@
+import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kixi_app/router.dart';
@@ -38,7 +39,7 @@ void main() {
       await tester.tap(find.text('Terminar sessão'));
       await tester.pumpAndSettle();
 
-      expect(servidor.pedidos.last.$1, '/auth/sair');
+      expect(servidor.pedidos.map((p) => p.$1), contains('/auth/sair'));
       expect(await sessao.tokenRefresh(), isNull);
       expect(find.text('Já tenho conta'), findsOneWidget);
     });
@@ -59,8 +60,8 @@ void main() {
       expect(redirecionar(participante, Uri.parse('/carteira')), isNull);
     });
 
-    test('com sessão, a entrada leva ao mercado', () {
-      expect(redirecionar(participante, Uri.parse('/entrar')), '/mercado');
+    test('com sessão, a entrada passa pelo início', () {
+      expect(redirecionar(participante, Uri.parse('/entrar')), '/inicio');
       expect(redirecionar(ninguem, Uri.parse('/registo/codigo')), isNull);
     });
 
@@ -95,5 +96,77 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('E-mail confirmado'), findsOneWidget);
     expect(servidor.pedidos.last.$2['token'], 'abcdefghijklmnopqrstuvwxyz');
+  });
+
+  group('validação bancária (mockup 06, RF-ONB-05)', () {
+    Future<void> entrarCom(
+      WidgetTester tester,
+      Map<String, dynamic> perfil,
+    ) async {
+      final (servidor, _) = await abrirApp(tester);
+      servidor.respostas['/me'] = (_) => json(200, perfil);
+      servidor.respostas['/auth/login'] = (_) =>
+          json(200, {'desafio_id': 'd', 'reenviar_em_segundos': 1});
+      servidor.respostas['/auth/2fa'] = (_) => json(200, {
+        'access_token': tokenDe('participante'),
+        'refresh_token': 'r',
+      });
+      await tester.tap(find.text('Já tenho conta'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.widgetWithText(TextField, 'E-mail ou telefone'),
+        'joana@email.ao',
+      );
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Palavra-passe'),
+        'frase-longa-segura',
+      );
+      await tester.pump();
+      await tester.tap(find.text('Continuar'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), '123456');
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('pendente: espera pelo banco, com o prazo', (tester) async {
+      await entrarCom(tester, perfilJson(estado: 'pendente'));
+      expect(find.text('Estamos à espera do BAI'), findsOneWidget);
+      expect(find.textContaining('Prazo até 30/10/2026'), findsOneWidget);
+      await tester.tap(find.text('Ver o mercado'));
+      await tester.pumpAndSettle();
+      expect(find.text('RF-MKT-03'), findsWidgets);
+    });
+
+    testWidgets('rejeitada: mostra o motivo (sem mockup)', (tester) async {
+      await entrarCom(
+        tester,
+        perfilJson(
+          estado: 'rejeitada',
+          motivo: 'A conta não é uma conta-salário.',
+        ),
+      );
+      expect(find.text('O BAI não validou a conta'), findsOneWidget);
+      expect(
+        find.text('Motivo: A conta não é uma conta-salário.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('aprovada: vai direto ao mercado', (tester) async {
+      await entrarCom(tester, perfilJson());
+      expect(find.text('RF-MKT-03'), findsWidgets);
+    });
+
+    testWidgets('perfil mostra a validação e o salário (mockup 16)', (
+      tester,
+    ) async {
+      await abrirApp(tester, papelComSessao: 'participante');
+      await tester.tap(find.text('Perfil').last);
+      await tester.pumpAndSettle();
+      expect(find.text('Validada pelo BAI'), findsOneWidget);
+      expect(find.text('850.000,00 Kz'), findsOneWidget);
+      expect(find.text('BAI 0040 •••• 8901'), findsOneWidget);
+      expect(find.text('até 29/10/2027'), findsOneWidget);
+    });
   });
 }

@@ -4,6 +4,8 @@
 | --- | --- | --- |
 | `0001_esquema_inicial` | S0 | `banco`, `utilizador`, `conta_bancaria`, `operador`, `parametro`, `auditoria`, `conta_razao`, `transacao_razao`, `lancamento`; triggers; contas fixas |
 | `0002_auditoria_transversal` | S0 | trigger de auditoria em todas as tabelas (RF-BKO-06, RNF-12, RNF-13) |
+| `0003_autenticacao` | S0 | campos de verificação, consentimentos e bloqueio; tabela `sessao` (RNF-08) |
+| `0004_validacao_bancaria` | S1 | `validacao_bancaria`: uma pendente por participante, CHECKs de aprovação/rejeição, decisão imutável (RF-ONB) |
 
 ## Regras que a BD garante (0001)
 

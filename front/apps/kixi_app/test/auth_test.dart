@@ -61,7 +61,7 @@ void main() {
       await tester.enterText(find.byType(TextField), '482713');
       await tester.pumpAndSettle();
 
-      expect(servidor.pedidos.last.$2, {
+      expect(servidor.pedidos.firstWhere((p) => p.$1 == '/auth/2fa').$2, {
         'desafio_id': 'd-1',
         'codigo': '482713',
       });

@@ -31,6 +31,17 @@ String textoErro(Object erro) {
     'banco_invalido' => 'Escolhe um banco da lista.',
     'dados_invalidos' => 'Há campos por corrigir.',
     'conflito' => 'Não foi possível concluir. Tenta novamente.',
+    'nao_encontrado' => 'Não encontrado.',
+    'ja_decidida' => 'Esta validação já foi decidida.',
+    'ja_pendente' => 'Este cliente já tem uma validação em curso.',
+    'salario_obrigatorio' => 'Indique o salário mensal líquido.',
+    'verificacoes_incompletas' =>
+      'Para aprovar, confirme a titularidade da conta e a situação de crédito.',
+    'motivo_obrigatorio' => 'Indique o motivo da rejeição.',
+    'salario_fora_do_limite' =>
+      'O salário indicado está acima do limite. Confirme o valor (em Kz).',
+    'nao_e_a_mais_recente' =>
+      'Há uma validação mais recente para este cliente.',
     'sem_ligacao' => 'Sem ligação à internet. Verifica a rede e tenta de novo.',
     _ => 'Ocorreu um erro. Tenta novamente.',
   };

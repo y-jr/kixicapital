@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../tema.dart';
+
 /// Estado de kixikila, candidatura, lote ou exceção, com cor consistente nas 3 apps.
 class KixiEstadoChip extends StatelessWidget {
   const KixiEstadoChip(this.estado, {super.key});
@@ -7,6 +9,7 @@ class KixiEstadoChip extends StatelessWidget {
   final String estado;
 
   static const _rotulos = {
+    'pendente': 'Pendente',
     'rascunho': 'Rascunho',
     'publicada': 'Publicada',
     'completa': 'Completa',
@@ -34,6 +37,7 @@ class KixiEstadoChip extends StatelessWidget {
       'rejeitada' ||
       'cancelada' ||
       'expirada' => (esquema.errorContainer, esquema.onErrorContainer),
+      'pendente' => (KixiCores.avisoClaro, KixiCores.aviso),
       _ => (esquema.surfaceContainerHighest, esquema.onSurfaceVariant),
     };
     return Chip(

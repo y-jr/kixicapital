@@ -7,6 +7,7 @@ import 'package:kixi_ui/kixi_ui.dart';
 import 'features/auth/entrar_pagina.dart';
 import 'features/candidaturas/candidaturas_pagina.dart';
 import 'features/ciclos/ciclos_pagina.dart';
+import 'features/validacoes/validacao_detalhe_pagina.dart';
 import 'features/validacoes/validacoes_pagina.dart';
 
 const destinos = [
@@ -87,6 +88,13 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: '/validacoes',
             builder: (_, _) => const ValidacoesPagina(),
+            routes: [
+              GoRoute(
+                path: ':id',
+                builder: (_, state) =>
+                    ValidacaoDetalhePagina(id: state.pathParameters['id']!),
+              ),
+            ],
           ),
           GoRoute(
             path: '/candidaturas',
