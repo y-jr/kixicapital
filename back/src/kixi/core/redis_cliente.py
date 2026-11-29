@@ -22,9 +22,12 @@ async def get_redis() -> Redis:
 async def limitar(redis: Redis, chave: str, maximo: int, janela_segundos: int) -> None:
     """Janela fixa: no máximo `maximo` pedidos por `janela_segundos` para `chave`.
     Acima disso, 429 (RNF-09, TC-18). A chave não deve conter dados pessoais em claro."""
-    total = await redis.incr(f"limite:{chave}")
-    if total == 1:
-        await redis.expire(f"limite:{chave}", janela_segundos)
+    # INCR e EXPIRE NX na mesma transação: se o processo cair a meio, a chave não fica
+    # sem prazo (o que bloquearia para sempre).
+    async with redis.pipeline(transaction=True) as pipe:
+        pipe.incr(f"limite:{chave}")
+        pipe.expire(f"limite:{chave}", janela_segundos, nx=True)
+        total, _ = await pipe.execute()
     if total > maximo:
         tempo = await redis.ttl(f"limite:{chave}")
         raise ErroNegocio(

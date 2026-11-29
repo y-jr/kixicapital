@@ -11,7 +11,16 @@ from kixi.config import get_settings
 from kixi.core.contexto import contexto_atual
 from kixi.core.ids import uuid7
 
-__all__ = ["Base", "ComDatas", "ComId", "SessaoKixi", "SessionLocal", "get_session", "uuid7"]
+__all__ = [
+    "Base",
+    "ComDatas",
+    "ComId",
+    "SessaoKixi",
+    "SessionLocal",
+    "get_session",
+    "sincronizar_contexto",
+    "uuid7",
+]
 
 
 class Base(DeclarativeBase):
@@ -63,6 +72,12 @@ def passar_contexto_a_bd(connection: Connection) -> None:
             "correlacao": contexto.id_correlacao,
         },
     )
+
+
+async def sincronizar_contexto(session: AsyncSession) -> None:
+    """Volta a passar o contexto à transação em curso. Usar quando o ator muda a meio
+    (ex.: no fim do login, de "anonimo" para "participante:<id>")."""
+    await session.run_sync(lambda s: passar_contexto_a_bd(s.connection()))
 
 
 @event.listens_for(SessaoKixi, "after_begin")

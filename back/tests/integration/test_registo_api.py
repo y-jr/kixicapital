@@ -11,65 +11,15 @@ from typing import Any
 
 import httpx
 import pytest
+from apoio import codigo_sms, pedido_registo, token_email
 from redis.asyncio import Redis
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from kixi.core.cifra import decifrar, hash_pesquisa
-from kixi.core.db import uuid7
 from kixi.modules.notificacoes.service import MensageiroMemoria
 
 pytestmark = pytest.mark.integration
-
-PALAVRA_PASSE = "kixikila-segura-2026"
-
-
-@pytest.fixture
-async def banco_id(engine: AsyncEngine) -> uuid.UUID:
-    banco = uuid7()
-    async with engine.begin() as conn:
-        await conn.execute(
-            text(
-                "INSERT INTO banco (id, codigo, nome, dia_processamento_salarios, custodia_flg,"
-                " ativo) VALUES (:id, :codigo, 'Banco Teste', 25, false, true)"
-            ),
-            {"id": banco, "codigo": banco.hex[-8:]},
-        )
-    return banco
-
-
-def _pedido(banco: uuid.UUID, /, **alteracoes: Any) -> dict[str, Any]:
-    sufixo = f"{uuid7().int % 10**8:08d}"
-    pedido = {
-        "nome_completo": "Maria Teresa dos Santos",
-        "data_nascimento": "1990-05-17",
-        "bilhete_identidade": f"0{sufixo}la042",
-        "nif": f"54{sufixo}",
-        "telefone": f"9 {sufixo[:2]} {sufixo[2:5]} {sufixo[5:]}",
-        "email": f"Maria.{sufixo}@Exemplo.ao",
-        "banco_id": str(banco),
-        "numero_conta": f"AO06 0040 0000 {sufixo} 1019 7",
-        "palavra_passe": PALAVRA_PASSE,
-        "aceita_termos_versao": "1.0",
-        "aceita_partilha_com_banco": True,
-        "aceita_debito_autorizado": True,
-    }
-    pedido.update(alteracoes)
-    return pedido
-
-
-def _codigo(mensageiro: MensageiroMemoria) -> str:
-    sms = [m for m in mensageiro.enviadas if m.canal == "sms"][-1]
-    correspondencia = re.search(r"\b(\d{6})\b", sms.texto)
-    assert correspondencia
-    return correspondencia.group(1)
-
-
-def _token_email(mensageiro: MensageiroMemoria) -> str:
-    email = [m for m in mensageiro.enviadas if m.canal == "email"][-1]
-    correspondencia = re.search(r"#token=([\w-]+)", email.texto)
-    assert correspondencia
-    return correspondencia.group(1)
 
 
 async def _utilizador(engine: AsyncEngine, utilizador_id: str) -> dict[str, Any]:
@@ -91,7 +41,7 @@ async def test_registo_cifra_os_dados_e_envia_codigo_e_ligacao(
     mensageiro: MensageiroMemoria,
     banco_id: uuid.UUID,
 ) -> None:
-    pedido = _pedido(banco_id)
+    pedido = pedido_registo(banco_id)
     r = await api.post("/api/v1/auth/registo", json=pedido)
     assert r.status_code == 201, r.text
     corpo = r.json()
@@ -131,7 +81,7 @@ async def test_registo_cifra_os_dados_e_envia_codigo_e_ligacao(
 async def test_registo_fica_auditado_sem_dados_pessoais(
     api: httpx.AsyncClient, engine: AsyncEngine, banco_id: uuid.UUID
 ) -> None:
-    pedido = _pedido(banco_id)
+    pedido = pedido_registo(banco_id)
     r = await api.post("/api/v1/auth/registo", json=pedido)
     utilizador_id = r.json()["utilizador_id"]
 
@@ -152,17 +102,85 @@ async def test_registo_fica_auditado_sem_dados_pessoais(
         assert valor.lower() not in registo.depois.lower(), valor
 
 
-async def test_registo_repetido_da_conflito_sem_dizer_que_dado_existe(
-    api: httpx.AsyncClient, banco_id: uuid.UUID
+async def test_registo_repetido_parece_igual_e_avisa_o_titular(
+    api: httpx.AsyncClient,
+    engine: AsyncEngine,
+    redis: Redis,
+    mensageiro: MensageiroMemoria,
+    banco_id: uuid.UUID,
 ) -> None:
-    pedido = _pedido(banco_id)
-    assert (await api.post("/api/v1/auth/registo", json=pedido)).status_code == 201
-    outro = _pedido(banco_id, email=pedido["email"])
+    # M1 da revisão S0 passo 3: a resposta não diz que os dados já têm conta.
+    pedido = pedido_registo(banco_id)
+    primeiro = await api.post("/api/v1/auth/registo", json=pedido)
+    await api.post(
+        "/api/v1/auth/otp/verificar",
+        json={"desafio_id": primeiro.json()["desafio_id"], "codigo": codigo_sms(mensageiro)},
+    )
+    mensageiro.enviadas.clear()
+
+    outro = pedido_registo(banco_id, email=pedido["email"].upper())
     r = await api.post("/api/v1/auth/registo", json=outro)
-    assert r.status_code == 409
-    assert r.json()["code"] == "conflito"
-    assert pedido["email"].lower() not in r.text.lower()
-    assert "email" not in r.text.lower()
+    assert r.status_code == 201
+    assert set(r.json()) == set(primeiro.json())
+
+    # Nenhum SMS; o titular recebe um aviso por e-mail.
+    assert [(m.canal, m.destino) for m in mensageiro.enviadas] == [
+        ("email", pedido["email"].lower())
+    ]
+    # O desafio falso comporta-se como um verdadeiro, mas nenhum código o resolve.
+    desafio = r.json()["desafio_id"]
+    reenvio = await api.post("/api/v1/auth/otp/reenviar", json={"desafio_id": desafio})
+    assert (reenvio.status_code, reenvio.json()["code"]) == (429, "reenvio_cedo")
+    await redis.delete(f"otp_reenvio:{desafio}")
+    assert (
+        await api.post("/api/v1/auth/otp/reenviar", json={"desafio_id": desafio})
+    ).status_code == 202
+    for codigo in ("000000", "123456"):
+        r = await api.post(
+            "/api/v1/auth/otp/verificar", json={"desafio_id": desafio, "codigo": codigo}
+        )
+        assert r.status_code == 400
+    async with engine.connect() as conn:
+        contas = await conn.scalar(
+            text("SELECT count(*) FROM utilizador WHERE email = :e"), {"e": pedido["email"].lower()}
+        )
+    assert contas == 1
+
+
+async def test_registo_pendente_antigo_liberta_os_dados(
+    api: httpx.AsyncClient, engine: AsyncEngine, banco_id: uuid.UUID
+) -> None:
+    # M4: quem regista dados de outra pessoa e nunca verifica o telefone não os ocupa
+    # para sempre (24 h, a confirmar).
+    pedido = pedido_registo(banco_id)
+    antigo = (await api.post("/api/v1/auth/registo", json=pedido)).json()["utilizador_id"]
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE utilizador SET criado_em = now() - interval '25 hours' WHERE id = :id"),
+            {"id": antigo},
+        )
+
+    novo = (await api.post("/api/v1/auth/registo", json=pedido)).json()["utilizador_id"]
+    async with engine.connect() as conn:
+        ids = (
+            (
+                await conn.execute(
+                    text("SELECT id::text FROM utilizador WHERE email = :e"),
+                    {"e": pedido["email"].lower()},
+                )
+            )
+            .scalars()
+            .all()
+        )
+        apagado = await conn.scalar(
+            text(
+                "SELECT acao FROM auditoria WHERE entidade = 'utilizador' AND entidade_id = :id"
+                " AND depois IS NULL"
+            ),
+            {"id": antigo},
+        )
+    assert ids == [novo] and novo != antigo
+    assert apagado == "expirar_registo_pendente"
 
 
 @pytest.mark.parametrize(
@@ -191,7 +209,7 @@ async def test_registo_repetido_da_conflito_sem_dizer_que_dado_existe(
 async def test_registo_recusa_dados_invalidos(
     api: httpx.AsyncClient, banco_id: uuid.UUID, alteracao: dict[str, Any], codigo: str
 ) -> None:
-    r = await api.post("/api/v1/auth/registo", json=_pedido(banco_id, **alteracao))
+    r = await api.post("/api/v1/auth/registo", json=pedido_registo(banco_id, **alteracao))
     assert r.status_code == 422, r.text
     assert r.json()["code"] == codigo
 
@@ -200,7 +218,7 @@ async def test_erro_de_validacao_nao_ecoa_os_dados_enviados(
     api: httpx.AsyncClient, banco_id: uuid.UUID
 ) -> None:
     # RNF-13: a resposta por omissão do FastAPI devolvia o `input` (BI, palavra-passe).
-    pedido = _pedido(banco_id, bilhete_identidade="004718263LA041" * 3, palavra_passe=1234)
+    pedido = pedido_registo(banco_id, bilhete_identidade="004718263LA041" * 3, palavra_passe=1234)
     r = await api.post("/api/v1/auth/registo", json=pedido)
     assert r.status_code == 422
     assert "004718263LA041" not in r.text
@@ -210,8 +228,8 @@ async def test_erro_de_validacao_nao_ecoa_os_dados_enviados(
 async def test_registo_limitado_por_ip(api: httpx.AsyncClient, banco_id: uuid.UUID) -> None:
     # RNF-09: 10 por hora por IP (parâmetro a confirmar); o 11.º é recusado.
     for _ in range(10):
-        await api.post("/api/v1/auth/registo", json=_pedido(banco_id, telefone="812345678"))
-    r = await api.post("/api/v1/auth/registo", json=_pedido(banco_id))
+        await api.post("/api/v1/auth/registo", json=pedido_registo(banco_id, telefone="812345678"))
+    r = await api.post("/api/v1/auth/registo", json=pedido_registo(banco_id))
     assert r.status_code == 429
     assert int(r.headers["retry-after"]) > 0
 
@@ -225,8 +243,8 @@ async def test_codigo_certo_verifica_o_telefone_e_ativa_a_conta(
     mensageiro: MensageiroMemoria,
     banco_id: uuid.UUID,
 ) -> None:
-    corpo = (await api.post("/api/v1/auth/registo", json=_pedido(banco_id))).json()
-    codigo = _codigo(mensageiro)
+    corpo = (await api.post("/api/v1/auth/registo", json=pedido_registo(banco_id))).json()
+    codigo = codigo_sms(mensageiro)
 
     pedido = {"desafio_id": corpo["desafio_id"], "codigo": codigo}
     r = await api.post("/api/v1/auth/otp/verificar", json=pedido)
@@ -242,16 +260,16 @@ async def test_codigo_certo_verifica_o_telefone_e_ativa_a_conta(
 async def test_codigo_nao_fica_em_claro_no_redis(
     api: httpx.AsyncClient, redis: Redis, mensageiro: MensageiroMemoria, banco_id: uuid.UUID
 ) -> None:
-    corpo = (await api.post("/api/v1/auth/registo", json=_pedido(banco_id))).json()
+    corpo = (await api.post("/api/v1/auth/registo", json=pedido_registo(banco_id))).json()
     guardado = await redis.hgetall(f"otp:{corpo['desafio_id']}")
-    assert _codigo(mensageiro) not in str(guardado)
+    assert codigo_sms(mensageiro) not in str(guardado)
 
 
 async def test_tentativas_a_mais_invalidam_o_codigo(
     api: httpx.AsyncClient, mensageiro: MensageiroMemoria, banco_id: uuid.UUID
 ) -> None:
-    corpo = (await api.post("/api/v1/auth/registo", json=_pedido(banco_id))).json()
-    certo = _codigo(mensageiro)
+    corpo = (await api.post("/api/v1/auth/registo", json=pedido_registo(banco_id))).json()
+    certo = codigo_sms(mensageiro)
     errado = f"{(int(certo) + 1) % 10**6:06d}"
     for _ in range(5):
         r = await api.post(
@@ -265,7 +283,7 @@ async def test_tentativas_a_mais_invalidam_o_codigo(
 
 
 async def test_reenviar_cedo_demais_e_recusado(api: httpx.AsyncClient, banco_id: uuid.UUID) -> None:
-    corpo = (await api.post("/api/v1/auth/registo", json=_pedido(banco_id))).json()
+    corpo = (await api.post("/api/v1/auth/registo", json=pedido_registo(banco_id))).json()
     r = await api.post("/api/v1/auth/otp/reenviar", json={"desafio_id": corpo["desafio_id"]})
     assert r.status_code == 429
     assert r.json()["code"] == "reenvio_cedo"
@@ -274,7 +292,7 @@ async def test_reenviar_cedo_demais_e_recusado(api: httpx.AsyncClient, banco_id:
 async def test_tc18_envios_de_otp_acima_do_limite_dao_429(
     api: httpx.AsyncClient, redis: Redis, mensageiro: MensageiroMemoria, banco_id: uuid.UUID
 ) -> None:
-    corpo = (await api.post("/api/v1/auth/registo", json=_pedido(banco_id))).json()
+    corpo = (await api.post("/api/v1/auth/registo", json=pedido_registo(banco_id))).json()
     desafio = corpo["desafio_id"]
     respostas = []
     for _ in range(5):
@@ -287,7 +305,7 @@ async def test_tc18_envios_de_otp_acima_do_limite_dao_429(
 
     # O último código enviado é o que vale.
     r = await api.post(
-        "/api/v1/auth/otp/verificar", json={"desafio_id": desafio, "codigo": _codigo(mensageiro)}
+        "/api/v1/auth/otp/verificar", json={"desafio_id": desafio, "codigo": codigo_sms(mensageiro)}
     )
     assert r.status_code == 204
 
@@ -301,8 +319,8 @@ async def test_ligacao_verifica_o_email_uma_so_vez(
     mensageiro: MensageiroMemoria,
     banco_id: uuid.UUID,
 ) -> None:
-    corpo = (await api.post("/api/v1/auth/registo", json=_pedido(banco_id))).json()
-    token = _token_email(mensageiro)
+    corpo = (await api.post("/api/v1/auth/registo", json=pedido_registo(banco_id))).json()
+    token = token_email(mensageiro)
 
     r = await api.post("/api/v1/auth/email/verificar", json={"token": token})
     assert r.status_code == 204

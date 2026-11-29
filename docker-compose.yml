@@ -43,7 +43,10 @@ services:
       KIXI_DATABASE_URL: postgresql+asyncpg://kixi:kixi@postgres:5432/kixi
       KIXI_REDIS_URL: redis://redis:6379/0
       KIXI_S3_ENDPOINT: http://minio:9000
-    ports: ["8000:8000"]
+    # Só na máquina local: atrás do proxy, a API não deve ser acessível diretamente (senão
+    # o X-Forwarded-For pode ser falsificado). Na VPS, definir FORWARDED_ALLOW_IPS com o
+    # IP do proxy. O mesmo vale para Postgres, Redis e MinIO (este compose é só para dev).
+    ports: ["127.0.0.1:8000:8000"]
     depends_on:
       postgres: {condition: service_healthy}
       redis: {condition: service_started}

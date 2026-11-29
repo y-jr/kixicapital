@@ -11,12 +11,15 @@ Mailpit, onde quem desenvolve o vê sem que fique registado em lado nenhum.
 """
 
 import asyncio
+import logging
 import smtplib
 from dataclasses import dataclass, field
 from email.message import EmailMessage
 from typing import Protocol
 
 from kixi.config import get_settings
+
+_log = logging.getLogger("kixi.notificacoes")
 
 __all__ = ["Mensageiro", "MensageiroMemoria", "MensageiroSmtp", "Mensagem", "get_mensageiro"]
 
@@ -62,7 +65,12 @@ class MensageiroSmtp:
         email["To"] = destino
         email["Subject"] = mensagem.assunto
         email.set_content(mensagem.texto)
-        await asyncio.to_thread(self._enviar, email)
+        try:
+            await asyncio.to_thread(self._enviar, email)
+        except OSError:
+            # Corre depois da resposta: regista-se a falha (sem destino nem conteúdo) e o
+            # participante pede outro código. TODO(RF-NOT): fila com novas tentativas.
+            _log.warning("falha ao enviar mensagem", extra={"canal": mensagem.canal})
 
     @staticmethod
     def _enviar(email: EmailMessage) -> None:

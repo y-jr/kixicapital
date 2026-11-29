@@ -75,3 +75,9 @@ tabelas com dados pessoais. As funções devem pertencer a `kixi_owner`, não a 
 
 As constraints seguem a convenção de nomes de `core/db.py` (`ck_<tabela>_<nome>`, `uq_…`, `fk_…`):
 numa `CheckConstraint`, dar só o sufixo (`name="nao_zero"`).
+
+## Autenticação (0003)
+
+`sessao` guarda só o SHA-256 do refresh token. O prazo (`expira_em`) conta desde o login e
+mantém-se nas rotações. Ao revogar uma família, a app marca `sessao_revogada:<familia>` no
+Redis, para os tokens de acesso dessa sessão deixarem de valer logo.

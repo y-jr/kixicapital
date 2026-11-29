@@ -4,6 +4,7 @@ Um contentor de cada por sessão de testes. As tabelas do razão e da auditoria 
 por isso os testes não limpam dados: cada um cria os seus registos com ids novos.
 """
 
+import uuid
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 
@@ -12,6 +13,7 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from redis.asyncio import Redis
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -22,7 +24,7 @@ from sqlalchemy.pool import NullPool
 from testcontainers.postgres import PostgresContainer
 from testcontainers.redis import RedisContainer
 
-from kixi.core.db import SessaoKixi, get_session
+from kixi.core.db import SessaoKixi, get_session, uuid7
 from kixi.core.redis_cliente import get_redis
 from kixi.main import create_app
 from kixi.modules.notificacoes.service import MensageiroMemoria, get_mensageiro
@@ -104,3 +106,17 @@ async def api(
     transporte = httpx.ASGITransport(app=app, client=("10.9.8.7", 50000))
     async with httpx.AsyncClient(transport=transporte, base_url="http://kixi.test") as cliente:
         yield cliente
+
+
+@pytest.fixture
+async def banco_id(engine: AsyncEngine) -> uuid.UUID:
+    banco = uuid7()
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO banco (id, codigo, nome, dia_processamento_salarios, custodia_flg,"
+                " ativo) VALUES (:id, :codigo, 'Banco Teste', 25, false, true)"
+            ),
+            {"id": banco, "codigo": banco.hex[-8:]},
+        )
+    return banco

@@ -35,3 +35,51 @@ def test_hash_de_pesquisa_e_estavel_e_depende_do_campo() -> None:
     assert hash_pesquisa("004718263LA041", "bi") == hash_pesquisa("004718263LA041", "bi")
     assert hash_pesquisa("004718263LA041", "bi") != hash_pesquisa("004718263LA041", "conta")
     assert len(hash_pesquisa("x", "bi")) == 64
+
+
+# --- C1 da revisão de segurança S0 passo 3: segredos fora de dev ------------------------
+
+
+def _settings(**valores: str) -> object:
+    from kixi.config import Settings
+
+    return Settings(_env_file=None, **valores)  # type: ignore[arg-type]
+
+
+def test_producao_nao_arranca_com_segredos_de_exemplo() -> None:
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError, match="KIXI_JWT_SEGREDO"):
+        _settings(ambiente="producao", sms_driver="nenhum")
+
+
+def test_producao_exige_chaves_diferentes_de_32_bytes() -> None:
+    import base64
+    import os
+
+    from pydantic import ValidationError
+
+    chave = base64.b64encode(os.urandom(32)).decode()
+    with pytest.raises(ValidationError, match="diferentes"):
+        _settings(
+            ambiente="producao",
+            sms_driver="nenhum",
+            jwt_segredo=chave,
+            chave_cifragem_campos=chave,
+            chave_hmac_pesquisa=chave,
+        )
+    _settings(
+        ambiente="producao",
+        sms_driver="nenhum",
+        jwt_segredo=base64.b64encode(os.urandom(32)).decode(),
+        chave_cifragem_campos=base64.b64encode(os.urandom(32)).decode(),
+        chave_hmac_pesquisa=base64.b64encode(os.urandom(32)).decode(),
+    )
+
+
+def test_ambiente_e_obrigatorio(monkeypatch: pytest.MonkeyPatch) -> None:
+    from pydantic import ValidationError
+
+    monkeypatch.delenv("KIXI_AMBIENTE", raising=False)
+    with pytest.raises(ValidationError, match="ambiente"):
+        _settings()

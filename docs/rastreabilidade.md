@@ -5,7 +5,13 @@ Atualizar sempre que um requisito é implementado ou alterado. Estado: **feito**
 
 | Requisito | Backend | Frontend | Testes | Estado |
 | --- | --- | --- | --- | --- |
-| RF-AUT-01 a 07 | `modules/identidade/api.py` | `kixi_app/features/auth` | — | esqueleto |
+| RF-AUT-01, 02, 06 (registo, verificação, consentimentos) | `modules/identidade/service.py` (`registar`, `verificar_telefone`, `verificar_email`), `domain.py`, `otp.py`; `POST /auth/registo`, `/auth/otp/verificar`, `/auth/otp/reenviar`, `/auth/email/verificar`; migração 0003 | `kixi_app/features/auth` | `tests/integration/test_registo_api.py`, `tests/unit/test_identidade_domain.py` (sem TC na secção 14) | parcial (backend feito; falta o Flutter, passo 4, e o pedido de validação RF-ONB-01, S1) |
+| RF-AUT-03, 05 (login 2FA por SMS, bloqueio) | `service.py` (`iniciar_login`, `concluir_login`); `POST /auth/login`, `/auth/2fa` | `kixi_app/features/auth` | `tests/integration/test_login_api.py` (TC-18) | parcial (backend feito; falta o Flutter) |
+| RF-AUT-04 (recuperação) | `service.py` (`pedir_recuperacao`, `concluir_recuperacao`); `POST /auth/recuperar`, `/auth/recuperar/concluir` | `kixi_app/features/auth` | `test_login_api.py` (sem TC) | parcial (backend feito; falta o Flutter) |
+| RF-AUT-07 (biometria) | — | `kixi_app` | — | por fazer |
+| RNF-07 (cifra por campo) | `core/cifra.py` (AES-256-GCM com AAD, HMAC-SHA256 para pesquisa) | — | `tests/unit/test_cifra.py`, `test_registo_api.py` | feito |
+| RNF-08 (sessão) | `core/security.py` (JWT 15 min), `service.py` (refresh opaco com rotação e deteção de reutilização), tabela `sessao`; `POST /auth/refresh`, `/auth/sair` | — | `test_login_api.py` | feito |
+| RNF-09 (limites) | `core/redis_cliente.py` (`limitar`, atómico), limite por IP em todos os POST de `/auth`, limites de registo, login e recuperação, quotas de OTP por finalidade, falhas de OTP por pessoa em 24 h | — | `test_registo_api.py`, `test_login_api.py` (TC-18) | feito |
 | RF-ONB-01 a 05 | `modules/onboarding/api.py` | `kixi_banco/features/validacoes` | — | esqueleto |
 | RF-MKT-01 a 06 | `modules/mercado/api.py` | `kixi_app/features/mercado`, `kixi_backoffice/features/kixikilas` | — | esqueleto |
 | RF-CAN-02 (elegibilidade) | `modules/elegibilidade/domain.py` | — | `tests/unit/test_elegibilidade.py` (TC-03) | parcial |
@@ -21,7 +27,8 @@ Atualizar sempre que um requisito é implementado ou alterado. Estado: **feito**
 | RF-FAT-01, 02 | `workers/tarefas.py` | — | — | esqueleto |
 | RF-CAR-01 a 04 | `modules/elegibilidade/api.py`, `razao/api.py` | `kixi_app/features/carteira`, `ordens` | — | esqueleto |
 | RF-NOT-01 a 03 | `modules/notificacoes` | `kixi_app/features/perfil` | — | por fazer |
-| RF-BKO-01, 02, 04, 05, 07 | vários `api.py` | `kixi_banco`, `kixi_backoffice` | — | esqueleto |
+| RF-BKO-01, 02, 04, 05 | vários `api.py` | `kixi_banco`, `kixi_backoffice` | — | esqueleto |
+| RF-BKO-07 (2FA dos operadores) | `service.py` (`login_operador`, `criar_operador`), `kixi/cli.py`; `POST /auth/operador/login` | `kixi_banco/features/auth` (B01) | `test_login_api.py` (TC-19) | parcial (backend feito; falta o ecrã B01 e a gestão de operadores no backoffice) |
 | RF-BKO-03 (parâmetros versionados) | `modules/parametros/models.py`, migração 0001 (nasce por aprovar, só a aprovação a altera, depois imutável; `ck_parametro_quatro_olhos`) | `kixi_backoffice/features/parametros` | `tests/integration/test_auditoria_parametros_bd.py` | parcial (falta API e fluxo de aprovação) |
 | RF-BKO-06 (auditoria) | `modules/auditoria/models.py`, `service.py` (`com_acao`, `registar_evento`); `core/contexto.py` (ator, IP, `X-Request-ID`); `core/db.py` (`SessaoKixi`); migração 0001 (só de acrescento) e 0002 (trigger `kixi_auditar` em todas as tabelas, na mesma transação, dados pessoais `[omitido]`) | `kixi_backoffice/features/auditoria` | `tests/integration/test_auditoria_transversal.py`, `test_auditoria_parametros_bd.py`, `tests/unit/test_contexto.py` (sem TC na secção 14) | parcial (falta `GET /admin/auditoria` e ecrã O09) |
 | RNF-12 (100% das escritas auditadas) | migração 0002: trigger de auditoria em todas as tabelas | — | `test_auditoria_transversal.py` (verifica que nenhuma tabela fica sem trigger) | feito |

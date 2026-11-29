@@ -126,13 +126,27 @@ O plano tem 7 sprints de 2 semanas (secção 15). Estamos no **S0: infraestrutur
    - `auditoria/service.py`: `com_acao(...)` (nome de negócio) e `registar_evento(...)` (consultas a dados completos e, no passo 3, logins);
    - a consulta (`GET /admin/auditoria`, ecrã O09) fica para depois;
    - **a confirmar:** se o IP é dado pessoal (Lei 22/11, secção 16) e o id do TC de RF-BKO-06 (a secção 14 não tem nenhum).
-3. **Conta e autenticação no backend (RF-AUT-01 a 05):**
-   - registo e OTP;
-   - login com 2FA (TOTP ou SMS);
-   - bloqueio ao fim de 5 tentativas;
-   - recuperação de palavra-passe;
-   - JWT e Argon2 (já em `core/security.py`);
-   - BI, NIF e n.º de conta cifrados por campo.
+3. ~~**Conta e autenticação no backend (RF-AUT-01 a 06, RF-BKO-07)**~~ — **feito a 29/11/2026**:
+   - registo com BI, NIF e n.º de conta cifrados (AES-256-GCM) e pesquisáveis por HMAC; consentimentos com data e versão;
+   - telefone verificado por OTP SMS (Redis, só o HMAC do código) e e-mail verificado por ligação;
+   - login com palavra-passe e 2FA por SMS; bloqueio de 15 min ao fim de 5 falhas (palavra-passe ou código);
+   - JWT de acesso de 15 min e refresh opaco com rotação, deteção de reutilização e logout (`/auth/sair`);
+   - operadores com TOTP obrigatório (`/auth/operador/login`), criados por `python -m kixi.cli criar-operador`;
+   - recuperação da palavra-passe por OTP SMS, que termina todas as sessões;
+   - limites por IP e por conta (RNF-09); erros sem dados pessoais;
+   - caminhos novos, fora da secção 11: `/auth/otp/reenviar`, `/auth/email/verificar`, `/auth/operador/login`, `/auth/sair`, `/auth/recuperar/concluir`.
+   - revisão de segurança aplicada:
+     - `KIXI_AMBIENTE` passou a ser obrigatório e, fora de dev, a app não arranca com chaves de exemplo;
+     - quotas de SMS separadas por finalidade;
+     - falhas de OTP contadas por pessoa em 24 h, e a recuperação conta para o bloqueio;
+     - registo e recuperação não revelam que contas existem (desafios falsos, aviso ao titular, envios em segundo plano);
+     - os tokens de acesso são revogados no logout;
+     - a sessão tem prazo absoluto (7 dias, ou 12 h para operadores);
+     - registos pendentes expiram ao fim de 24 h;
+     - TOTP verificado por janela de tempo;
+     - Argon2 fora do event loop;
+     - a CLI só lê a palavra-passe pela entrada padrão.
+   - **A confirmar com a equipa Kixi** (valores em `parametros/domain.py`, `ParametrosAutenticacao`): SMS ou TOTP para participantes; fornecedor de SMS; mínimo da palavra-passe (12, pelo ASVS, ou 8, como no mockup 05); idade mínima (18); formatos do NIF e do n.º de conta; validade, tentativas, reenvio e limite de envios do OTP; duração do bloqueio (15 min, do mockup 03); limites por IP; IDs de TC para RF-AUT-01 a 04 e 06.
 4. **Autenticação no Flutter:**
    - mockups 01 a 05 no `kixi_app` e B01 no `kixi_banco`;
    - redirecionar para `/entrar` sem sessão.
@@ -175,7 +189,13 @@ Até haver resposta, usa os valores por omissão de `parametros/domain.py`, marc
 - Volume: particionar `auditoria` por mês e definir a retenção (10 anos, RNF-12) antes de haver operações em massa (lotes).
 - O `X-Request-ID` do cliente é aceite se for válido. Ponderar gerar sempre o id no servidor e guardar o do cliente à parte.
 
-**Hashes de pesquisa.** `bi_hash` e `numero_hash` têm de ser HMAC com chave secreta, porque um SHA-256 simples parte-se por enumeração (RNF-13). Fica para o passo 3 (identidade).
+**Pendentes da revisão de segurança da autenticação (S0, passo 3).**
+- **VPS:** `FORWARDED_ALLOW_IPS` com o IP do proxy, nunca `*`, e a API sem porta pública. O `Dockerfile` e o `docker-compose.yml` já estão preparados.
+- **Bloqueio de contas alheias:** 5 palavras-passe erradas bloqueiam qualquer conta durante 15 min, e os e-mails dos operadores adivinham-se. Proposta: contar as falhas por (conta, IP) e acrescentar um atraso progressivo.
+- **ASVS V3.3.2:** pede reautenticação a cada 12 h, mas os participantes têm 7 dias (RNF-08). A confirmar.
+- **Registos pendentes:** expiram só quando alguém volta a registar os mesmos dados. Falta um job periódico de limpeza (S5, junto com as tarefas agendadas).
+- **AES-GCM:** o dado associado leva só o nome do campo. Ponderar acrescentar o id da linha, para um cifrado não se poder trocar entre linhas.
+- **Refresh em paralelo:** dois pedidos ao mesmo tempo revogam a sessão. É seguro, mas obriga a novo login. Ponderar uma janela de tolerância curta.
 
 **Ícone da app.** O ícone oficial está em `docs/identidade/logos/kixi-icone-app.svg`, mas ainda não foi aplicado aos `mipmap` do Android nem ao `AppIcon` do iOS.
 

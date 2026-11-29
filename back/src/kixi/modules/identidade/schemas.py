@@ -89,6 +89,11 @@ class RecuperarPedido(BaseModel):
     identificador: str = Field(min_length=3, max_length=254)
 
 
+class RecuperarResposta(BaseModel):
+    desafio_id: UUID
+    reenviar_em_segundos: int
+
+
 class RecuperarConcluir(BaseModel):
     desafio_id: UUID
     codigo: str = Field(pattern=r"^\d{6}$")
