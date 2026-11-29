@@ -8,24 +8,54 @@ from kixi.modelos import metadata
 
 target_metadata = metadata
 
+# Tabelas já migradas. Os modelos dos outros módulos existem em `kixi.modelos`, mas só
+# entram no esquema na migração do sprint que os implementa (secção 15 dos requisitos).
+# Quando um módulo novo for migrado, acrescentar aqui as suas tabelas antes do autogenerate.
+TABELAS_MIGRADAS = frozenset(
+    {
+        # S0 — persistência base
+        "banco",  # dependência de FK de conta_bancaria e operador
+        "utilizador",
+        "conta_bancaria",
+        "operador",
+        "parametro",
+        "auditoria",
+        "conta_razao",
+        "transacao_razao",
+        "lancamento",
+    }
+)
+
+
+def _incluir(objeto, nome, tipo, refletido, comparar_com) -> bool:  # type: ignore[no-untyped-def]
+    if tipo == "table":
+        return nome in TABELAS_MIGRADAS
+    tabela = getattr(objeto, "table", None)
+    return tabela is None or tabela.name in TABELAS_MIGRADAS
+
+
+def _url() -> str:
+    # Os testes de integração injetam o URL do contentor por `sqlalchemy.url`.
+    return context.config.get_main_option("sqlalchemy.url") or get_settings().database_url
+
 
 def _correr(connection) -> None:  # type: ignore[no-untyped-def]
     context.configure(connection=connection, target_metadata=target_metadata,
-                      compare_type=True)
+                      compare_type=True, include_object=_incluir)
     with context.begin_transaction():
         context.run_migrations()
 
 
 async def _online() -> None:
-    engine = create_async_engine(get_settings().database_url)
+    engine = create_async_engine(_url())
     async with engine.connect() as conn:
         await conn.run_sync(_correr)
     await engine.dispose()
 
 
 if context.is_offline_mode():
-    context.configure(url=get_settings().database_url, target_metadata=target_metadata,
-                      literal_binds=True)
+    context.configure(url=_url(), target_metadata=target_metadata,
+                      literal_binds=True, include_object=_incluir)
     with context.begin_transaction():
         context.run_migrations()
 else:

@@ -51,10 +51,10 @@ O backend é um monólito modular em FastAPI (`src/kixi/modules/*`), com o gatew
 **Esqueleto:**
 - os endpoints de todos os módulos existem com o contrato da secção 11 e devolvem 501;
 - os `service.py` não têm casos de uso;
-- não há migração inicial;
+- a migração inicial cobre só as tabelas do S0 (ver secção 5);
 - as tarefas agendadas, o SFTP/PGP, o 2FA/OTP e a cifragem por campo estão por fazer.
 
-**Verificação a 29/10:** `pytest -q` dá 27 testes a passar, e `ruff` e `lint-imports` passam (3 contratos respeitados).
+**Verificação a 29/11:** `pytest -q` dá 31 testes a passar, `pytest -q -m integration` dá 37 (Postgres 16 em Testcontainers), e `ruff` e `lint-imports` passam (3 contratos respeitados).
 
 ### Frontend (`front/`)
 
@@ -115,10 +115,11 @@ Os mockups estão em `docs/mockups/src/`. Cada ecrã novo deve seguir o mockup c
 
 O plano tem 7 sprints de 2 semanas (secção 15). Estamos no **S0: infraestrutura, CI/CD e login**.
 
-1. **Persistência base:**
-   - migração Alembic inicial com `identidade`, `parametros`, `auditoria` e `razao`;
-   - os triggers de imutabilidade do razão (ver `back/migrations/versions/README.md`);
-   - os testes de integração com Testcontainers.
+1. ~~**Persistência base**~~ — **feito a 29/11/2026**:
+   - migração `0001_esquema_inicial` com `identidade`, `parametros`, `auditoria`, `razao` e `banco` (dependência de FK);
+   - triggers: só de acrescento, soma zero diferida, transação fechada, parâmetro aprovado imutável, quatro olhos (ver `back/migrations/versions/README.md`);
+   - ids em UUIDv7 e convenção de nomes de constraints em `core/db.py`;
+   - testes de integração com Testcontainers em `back/tests/integration/` (`pytest -q -m integration`; o `pytest -q` simples já não precisa de Docker).
 2. **Auditoria transversal (RF-BKO-06):** registar quem, o quê, quando, de onde, e o antes e depois de cada escrita, sem dados pessoais.
 3. **Conta e autenticação no backend (RF-AUT-01 a 05):**
    - registo e OTP;
@@ -159,6 +160,10 @@ O plano tem 7 sprints de 2 semanas (secção 15). Estamos no **S0: infraestrutur
 Até haver resposta, usa os valores por omissão de `parametros/domain.py`, marca `# a confirmar` e avisa.
 
 **Figma.** O MCP do Figma está limitado pelo plano Starter. Para consultar ecrãs, usa primeiro os HTML locais e guarda as chamadas ao Figma para o que só existe lá.
+
+**Papéis da BD na VPS (antes de produção).** A revisão de segurança do S0 mostrou que os triggers do razão só protegem se a aplicação não for dona das tabelas nem superutilizador. São precisos os papéis `kixi_owner`, `kixi_app` (sem TEMP) e `kixi_leitura`, e as portas do Postgres, Redis e MinIO não podem ser publicadas na VPS. O detalhe está em `back/migrations/versions/README.md`. Fica para o `devops-infra`.
+
+**Hashes de pesquisa.** `bi_hash` e `numero_hash` têm de ser HMAC com chave secreta, porque um SHA-256 simples parte-se por enumeração (RNF-13). Fica para o passo 3 (identidade).
 
 **Ícone da app.** O ícone oficial está em `docs/identidade/logos/kixi-icone-app.svg`, mas ainda não foi aplicado aos `mipmap` do Android nem ao `AppIcon` do iOS.
 

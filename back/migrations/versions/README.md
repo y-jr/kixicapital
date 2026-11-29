@@ -1,9 +1,48 @@
 # Migrações
 
-A primeira migração (`alembic revision --autogenerate -m "esquema inicial"`) deve acrescentar à mão,
-com `op.execute`:
+| Revisão | Sprint | Conteúdo |
+| --- | --- | --- |
+| `0001_esquema_inicial` | S0 | `banco`, `utilizador`, `conta_bancaria`, `operador`, `parametro`, `auditoria`, `conta_razao`, `transacao_razao`, `lancamento`; triggers; contas fixas |
 
-1. Trigger que recusa `UPDATE` e `DELETE` em `transacao_razao`, `lancamento` e `auditoria` (RF-RAZ-02, TC-13).
-2. Constraint trigger `DEFERRABLE INITIALLY DEFERRED` que verifica, no commit, que os lançamentos de cada
-   transação somam zero (RF-RAZ-01).
-3. Contas fixas do razão: `flg_custodia`, `receita_comissoes`, `receita_taxa_anual`, `operacional_kixi`.
+## Regras que a BD garante (0001)
+
+1. **Só de acrescento** (RF-RAZ-02, TC-13, RNF-12): `conta_razao`, `transacao_razao`, `lancamento` e
+   `auditoria` recusam `UPDATE`, `DELETE` e `TRUNCATE` (`kixi_recusar_alteracao`).
+2. **Razão equilibrado** (RF-RAZ-01): constraint trigger `DEFERRABLE INITIALLY DEFERRED` em
+   `transacao_razao` e `lancamento`; no `COMMIT`, cada transação tem 2 ou mais lançamentos e soma zero.
+3. **Transação fechada**: `transacao_razao.criada_xid` guarda o id da transação de BD de topo
+   (`pg_current_xact_id()`, 64 bits, igual dentro de savepoints). Um lançamento só entra se
+   `criada_xid` for o da transação de BD atual. Impede acrescentar um par equilibrado a uma transação
+   antiga. `criada_em` é sempre `now()`.
+4. **Parâmetros** (RF-BKO-03, regras 6 e 8): uma versão nasce por aprovar; a única alteração possível é a
+   aprovação (só muda `aprovado_por`); depois é imutável. Uma proposta pendente pode ser retirada
+   (`DELETE`). `ck_parametro_quatro_olhos` impede que quem propõe aprove.
+5. **Contas fixas** do razão (secção 10.2), com ids fixos: `flg_custodia`, `receita_comissoes`,
+   `receita_taxa_anual`, `operacional_kixi`.
+6. Todas as funções têm `SET search_path = pg_catalog, public, pg_temp`: uma tabela temporária com o
+   mesmo nome não as engana (testado em `test_razao_bd.py`).
+7. O `downgrade` só corre com `KIXI_AMBIENTE=dev`, porque apaga o razão e a auditoria.
+
+## Operação (VPS): estas regras só valem se a app não for dona da BD
+
+O dono das tabelas ou um superutilizador anula tudo isto (`ALTER TABLE ... DISABLE TRIGGER`,
+`SET session_replication_role = replica`, `DROP`). Antes de produção (tarefa do `devops-infra`):
+
+- `kixi_owner` (NOLOGIN): dono do esquema, usado só pelo job de migração;
+- `kixi_app`: sem `CREATE` no esquema e sem `TEMP`; `SELECT`/`INSERT` nas tabelas de acrescento,
+  `UPDATE`/`DELETE` só onde o domínio precisa (ex.: `parametro`);
+- `kixi_leitura`: relatórios;
+- `REVOKE TEMP ON DATABASE kixi FROM PUBLIC`;
+- não publicar as portas do Postgres, Redis e MinIO na VPS (o Docker contorna o UFW): sem `ports:`
+  ou só `127.0.0.1:`. O `docker-compose.yml` atual é só para desenvolvimento.
+
+## Como criar a próxima migração
+
+1. Acrescentar as tabelas novas a `TABELAS_MIGRADAS` em `migrations/env.py` (os modelos de todos os
+   módulos já existem, mas só entram no esquema no sprint que os implementa).
+2. Com o Postgres do `docker compose` a correr: `alembic revision --autogenerate --rev-id 0002 -m "..."`.
+3. Rever à mão. Triggers e dados vão com `op.execute`/`op.bulk_insert`; o autogenerate não os vê.
+4. `pytest -q -m integration`: `test_migracoes.py` falha se modelos e migrações divergirem.
+
+As constraints seguem a convenção de nomes de `core/db.py` (`ck_<tabela>_<nome>`, `uq_…`, `fk_…`):
+numa `CheckConstraint`, dar só o sufixo (`name="nao_zero"`).

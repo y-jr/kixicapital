@@ -51,6 +51,8 @@ testpaths = ["tests"]
 pythonpath = ["src"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
+# `pytest -q` corre só os testes rápidos; os de integração (Docker) correm com `-m integration`.
+addopts = ["-m", "not integration"]
 markers = [
     "integration: precisa de PostgreSQL/Redis (Testcontainers)",
     "ciclo: ciclo completo simulado com relógio controlado",
@@ -71,6 +73,7 @@ ignore = [
 
 [tool.ruff.lint.per-file-ignores]
 "src/kixi/modules/*/schemas.py" = ["S105"]  # token_type = "bearer" não é segredo
+"migrations/versions/*.py" = ["S608"]  # DDL montada só com constantes do próprio módulo
 
 [tool.mypy]
 python_version = "3.12"
