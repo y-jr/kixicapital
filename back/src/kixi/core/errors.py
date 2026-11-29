@@ -10,7 +10,7 @@ import logging
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DataError, IntegrityError
 
 from kixi.core.excecoes import ErroNegocio
 
@@ -80,6 +80,18 @@ def registar_handlers(app: FastAPI) -> None:
             "dados_invalidos",
             request.url.path,
             campos=campos,
+        )
+
+    @app.exception_handler(DataError)
+    async def _dados(request: Request, exc: DataError) -> JSONResponse:
+        # Ex.: um número acima do BIGINT. Sem a mensagem do PostgreSQL (traz os valores).
+        _log.warning("valor fora do intervalo da base de dados")
+        return _problema(
+            422,
+            "Dados inválidos",
+            "Há valores fora do intervalo permitido.",
+            "dados_invalidos",
+            request.url.path,
         )
 
     @app.exception_handler(IntegrityError)

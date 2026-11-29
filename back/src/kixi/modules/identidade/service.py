@@ -45,7 +45,12 @@ from kixi.modules.identidade.schemas import (
     Tokens,
 )
 from kixi.modules.notificacoes.service import Mensageiro, Mensagem
-from kixi.modules.onboarding.service import apagar_pedidos_de, banco_ativo, criar_pedido
+from kixi.modules.onboarding.service import (
+    apagar_pedidos_de,
+    banco_ativo,
+    criar_pedido,
+    estado_do_participante,
+)
 from kixi.modules.parametros.service import ParametrosAutenticacao, parametros_autenticacao
 
 __all__ = [
@@ -217,14 +222,8 @@ async def registar(
             principal=True,
         )
         session.add(conta_bancaria)
-        await session.flush()
-        # RF-ONB-01: o pedido de validação nasce com a conta, na mesma transação.
-        await criar_pedido(
-            session,
-            utilizador_id=utilizador.id,
-            banco_id=pedido.banco_id,
-            conta_bancaria_id=conta_bancaria.id,
-        )
+        # O pedido de validação (RF-ONB-01) só nasce quando o telefone for verificado:
+        # assim ninguém põe dados de terceiros na fila do banco (revisão de segurança S1).
     # Só dois registos em simultâneo com os mesmos dados chegam aqui com IntegrityError:
     # 409 genérico (errors.py), sem dizer qual dos campos já existe.
     await session.commit()
@@ -252,6 +251,7 @@ async def verificar_telefone(
         utilizador.telefone_verificado_em = _agora()
         if utilizador.estado == "pendente":
             utilizador.estado = "ativo"
+        await _garantir_pedido_validacao(session, utilizador.id)
     await session.commit()
 
 
@@ -271,6 +271,25 @@ async def reenviar_codigo(
     if utilizador is not None:
         await _enviar_sem_falhar(mensageiro, _sms_codigo(utilizador.telefone, emitido.codigo, p))
     return p.otp_reenvio_segundos
+
+
+async def _garantir_pedido_validacao(session: AsyncSession, utilizador_id: uuid.UUID) -> None:
+    """RF-ONB-01: com o telefone verificado, o pedido segue para o banco da conta
+    principal. Só uma vez: as seguintes são revalidações pedidas pelo banco."""
+    if await estado_do_participante(session, utilizador_id) is not None:
+        return
+    conta = await session.scalar(
+        select(ContaBancaria).where(
+            ContaBancaria.utilizador_id == utilizador_id, ContaBancaria.principal.is_(True)
+        )
+    )
+    if conta is not None:
+        await criar_pedido(
+            session,
+            utilizador_id=utilizador_id,
+            banco_id=conta.banco_id,
+            conta_bancaria_id=conta.id,
+        )
 
 
 # --- RF-AUT-02: e-mail verificado por ligação --------------------------------------------
@@ -437,6 +456,7 @@ async def concluir_login(
             utilizador.telefone_verificado_em = _agora()
         if utilizador.estado == "pendente":
             utilizador.estado = "ativo"
+        await _garantir_pedido_validacao(session, utilizador.id)
         tokens = await _abrir_sessao(session, Papel.PARTICIPANTE, utilizador_id=utilizador.id)
     await session.commit()
     return tokens
@@ -781,14 +801,13 @@ class ResumoParticipante:
 
 @dataclass(frozen=True, slots=True)
 class DadosParticipante:
-    """Tudo em claro (B04). Quem chama regista a consulta na auditoria."""
+    """O mínimo para o banco confirmar a titularidade (B04, Lei 22/11): sem e-mail nem
+    telefone. Quem chama regista a consulta na auditoria."""
 
     nome_completo: str
     data_nascimento: date
     bilhete_identidade: str
     nif: str
-    telefone: str
-    email: str
     numero_conta: str
 
 
@@ -824,19 +843,21 @@ async def resumos_participantes(
 
 
 async def dados_completos(
-    session: AsyncSession, utilizador_id: uuid.UUID, conta_bancaria_id: uuid.UUID
+    session: AsyncSession,
+    utilizador_id: uuid.UUID,
+    conta_bancaria_id: uuid.UUID,
+    banco_id: uuid.UUID,
 ) -> DadosParticipante:
     u = await session.get(Utilizador, utilizador_id)
     c = await session.get(ContaBancaria, conta_bancaria_id)
-    if u is None or c is None or c.utilizador_id != u.id:
+    # A conta tem de ser do banco que pede (defesa em profundidade, TC-17).
+    if u is None or c is None or c.utilizador_id != u.id or c.banco_id != banco_id:
         raise ErroNegocio("nao_encontrado", "Participante não encontrado.", status=404)
     return DadosParticipante(
         nome_completo=u.nome_completo,
         data_nascimento=u.data_nascimento,
         bilhete_identidade=decifrar(u.bi_cifrado, "utilizador.bi"),
         nif=decifrar(u.nif_cifrado, "utilizador.nif"),
-        telefone=u.telefone,
-        email=u.email,
         numero_conta=decifrar(c.numero_cifrado, "conta_bancaria.numero"),
     )
 

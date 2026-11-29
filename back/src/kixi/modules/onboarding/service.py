@@ -9,12 +9,13 @@ Isolamento entre bancos (secção 3, TC-17): tudo o que o portal do banco lê ou
 o `banco_id` do operador, e uma validação de outro banco dá 404, como se não existisse.
 """
 
+import re
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import delete, select
+from sqlalchemy import case, delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from kixi.config import get_settings
@@ -61,6 +62,9 @@ def _mais_meses(instante: datetime, meses: int) -> datetime:
         except ValueError:
             continue
     return instante.replace(year=ano, month=mes, day=28)
+
+
+_CONTROLO = re.compile("[\x00-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2066-\u2069]")
 
 
 def _nao_encontrada() -> ErroNegocio:
@@ -154,10 +158,17 @@ async def apagar_pedidos_de(session: AsyncSession, utilizador_id: uuid.UUID) -> 
 # --- RF-BKO-01, RF-ONB-02: fila e decisão do banco ------------------------------------------
 
 
+TAMANHO_PAGINA = 100
+
+
 async def listar_validacoes(
-    session: AsyncSession, banco_id: uuid.UUID, estado: EstadoValidacao | None = None
+    session: AsyncSession,
+    banco_id: uuid.UUID,
+    estado: EstadoValidacao | None = None,
+    pagina: int = 0,
 ) -> list[ValidacaoBancaria]:
-    """Fila do banco (B03). Pendentes primeiro, por prazo; as outras, mais recentes primeiro."""
+    """Fila do banco (B03). Pendentes primeiro, por prazo; as outras, mais recentes primeiro.
+    Paginada: as decididas nunca escondem as pendentes."""
     consulta = select(ValidacaoBancaria).where(ValidacaoBancaria.banco_id == banco_id)
     agora = _agora()
     if estado == "expirada":
@@ -170,9 +181,17 @@ async def listar_validacoes(
         )
     elif estado is not None:
         consulta = consulta.where(ValidacaoBancaria.estado == estado)
-    consulta = consulta.order_by(
-        ValidacaoBancaria.prazo_decisao, ValidacaoBancaria.criado_em.desc()
-    ).limit(500)
+    pendente_primeiro = case((ValidacaoBancaria.estado == "pendente", 0), else_=1)
+    consulta = (
+        consulta.order_by(
+            pendente_primeiro,
+            case((ValidacaoBancaria.estado == "pendente", ValidacaoBancaria.prazo_decisao)),
+            ValidacaoBancaria.criado_em.desc(),
+            ValidacaoBancaria.id,
+        )
+        .offset(max(pagina, 0) * TAMANHO_PAGINA)
+        .limit(TAMANHO_PAGINA)
+    )
     return list((await session.scalars(consulta)).all())
 
 
@@ -207,11 +226,17 @@ async def decidir(
     validacao = await obter_validacao(session, banco_id, validacao_id, bloquear=True)
     if validacao.estado != "pendente":
         raise ErroNegocio("ja_decidida", "Esta validação já foi decidida.", status=409)
-    motivo = (motivo or "").strip() or None
+    # Sem caracteres de controlo nem de direção (bidi): o motivo é mostrado ao cliente.
+    motivo = _CONTROLO.sub("", motivo or "").strip() or None
     agora = _agora()
     if aprovado:
         if not salario_mensal_liquido or salario_mensal_liquido <= 0:
             raise ErroNegocio("salario_obrigatorio", "Indique o salário mensal líquido.")
+        if salario_mensal_liquido > parametros_validacao().salario_maximo_centimos:
+            raise ErroNegocio(
+                "salario_fora_do_limite",
+                "O salário indicado está acima do limite. Confirme o valor (em Kz).",
+            )
         if not (titularidade_confirmada and credito_regular):
             raise ErroNegocio(
                 "verificacoes_incompletas",
@@ -243,6 +268,13 @@ async def pedir_revalidacao(
     anterior = await obter_validacao(session, banco_id, validacao_id)
     if anterior.estado == "pendente":
         raise ErroNegocio("ja_pendente", "Este cliente já tem uma validação em curso.", 409)
+    # Só sobre o pedido mais recente do cliente: um banco antigo não pode abrir pedidos
+    # que bloqueiem a validação pelo banco atual (índice de uma só pendente).
+    mais_recente = await _mais_recente(session, anterior.utilizador_id)
+    if mais_recente is None or mais_recente.id != anterior.id:
+        raise ErroNegocio(
+            "nao_e_a_mais_recente", "Há uma validação mais recente para este cliente.", 409
+        )
     async with com_acao(session, "pedir_revalidacao"):
         nova = await criar_pedido(
             session,
@@ -291,14 +323,18 @@ async def estado_do_participante(
 
 
 async def salario_validado_vigente(session: AsyncSession, utilizador_id: uuid.UUID) -> int | None:
-    """RF-ONB-03: a única fonte da capacidade. A aprovada mais recente ainda em vigor."""
-    return await session.scalar(
-        select(ValidacaoBancaria.salario_validado)
+    """RF-ONB-03: a única fonte da capacidade. Manda a decisão mais recente: uma
+    revalidação rejeitada anula a aprovação anterior, mesmo que esta ainda não tenha
+    expirado (revisão de segurança S1). Uma revalidação pendente não muda nada."""
+    decisao = await session.scalar(
+        select(ValidacaoBancaria)
         .where(
             ValidacaoBancaria.utilizador_id == utilizador_id,
-            ValidacaoBancaria.estado == "aprovada",
-            ValidacaoBancaria.expira_em > _agora(),
+            ValidacaoBancaria.estado.in_(("aprovada", "rejeitada")),
         )
-        .order_by(ValidacaoBancaria.validado_em.desc())
+        .order_by(ValidacaoBancaria.validado_em.desc(), ValidacaoBancaria.id.desc())
         .limit(1)
     )
+    if decisao is None or estado_efetivo(decisao, _agora()) != "aprovada":
+        return None
+    return decisao.salario_validado

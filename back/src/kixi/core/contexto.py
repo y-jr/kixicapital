@@ -93,6 +93,10 @@ class MiddlewareContexto:
             if mensagem["type"] == "http.response.start":
                 cabecalhos = list(mensagem.get("headers", []))
                 cabecalhos.append((CABECALHO_CORRELACAO.encode(), id_correlacao.encode()))
+                # ASVS 8.2.1: respostas da API não ficam na cache do browser (BI, NIF, conta
+                # no portal web), salvo as que o dizem explicitamente (ex.: /bancos).
+                if not any(nome.lower() == b"cache-control" for nome, _ in cabecalhos):
+                    cabecalhos.append((b"cache-control", b"no-store"))
                 mensagem["headers"] = cabecalhos
             await send(mensagem)
 

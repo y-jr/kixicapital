@@ -105,6 +105,10 @@ class ParametrosValidacao:
     # o que acontece quando o prazo passa (hoje só fica assinalado na fila do banco).
     prazo_decisao_dias_uteis: int = 2
     validade_meses: int = 12  # RF-ONB-04
+    # Teto do salário mensal líquido validado: protege contra enganos (ex.: Kz em vez de
+    # cêntimos) e valores absurdos. 100.000.000 Kz; a confirmar.
+    salario_maximo_centimos: int = 100_000_000 * 100
+    consultas_dados_completos_por_hora: int = 60  # B04, por operador; a confirmar
 
 
 PARAMETROS_VALIDACAO_PADRAO = ParametrosValidacao()

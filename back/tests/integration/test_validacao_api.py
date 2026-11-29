@@ -208,6 +208,10 @@ async def test_detalhe_mostra_dados_completos_e_fica_auditado(
     detalhe = r.json()
     assert detalhe["cliente"]["bilhete_identidade"] == participante["bilhete_identidade"].upper()
     assert detalhe["cliente"]["nif"] == participante["nif"]
+    assert detalhe["cliente"]["completos"] is True
+    # Minimização (Lei 22/11): o banco não precisa do e-mail nem do telefone.
+    assert "email" not in detalhe["cliente"] and "telefone" not in detalhe["cliente"]
+    assert r.headers["cache-control"] == "no-store"
     assert detalhe["limites_por_nivel"] == {
         "terciario": "0.30",
         "secundario": "0.40",
@@ -390,3 +394,121 @@ async def test_bd_recusa_aprovar_sem_salario_e_dois_pedidos_pendentes(
                 ),
                 {"n": uuid7(), "v": validacao},
             )
+
+
+# --- Revisão de segurança S1 ------------------------------------------------------------------
+
+
+async def test_revalidacao_rejeitada_anula_o_salario_anterior(
+    api: httpx.AsyncClient,
+    engine: AsyncEngine,
+    analista: dict[str, str],
+    participante: dict[str, Any],
+) -> None:
+    from kixi.modules.onboarding.service import salario_validado_vigente
+
+    async def salario() -> int | None:
+        async with async_sessionmaker(engine, sync_session_class=SessaoKixi)() as s:
+            return await salario_validado_vigente(s, uuid.UUID(participante["id"]))
+
+    validacao = await _validacao_de(api, analista, participante["nome_completo"])
+    await _decidir(api, analista, validacao, **_aprovar())
+    assert await salario() == SALARIO
+    nova = (
+        await api.post(f"/api/v1/banco/validacoes/{validacao}/revalidar", headers=_cab(analista))
+    ).json()["id"]
+    assert await salario() == SALARIO  # a pendente não muda nada
+    await _decidir(api, analista, nova, aprovado=False, motivo="Salário deixou de ser creditado.")
+    assert await salario() is None
+
+
+async def test_so_se_revalida_o_pedido_mais_recente(
+    api: httpx.AsyncClient, analista: dict[str, str], participante: dict[str, Any]
+) -> None:
+    validacao = await _validacao_de(api, analista, participante["nome_completo"])
+    await _decidir(api, analista, validacao, **_aprovar())
+    nova = (
+        await api.post(f"/api/v1/banco/validacoes/{validacao}/revalidar", headers=_cab(analista))
+    ).json()["id"]
+    await _decidir(api, analista, nova, **_aprovar())
+    r = await api.post(f"/api/v1/banco/validacoes/{validacao}/revalidar", headers=_cab(analista))
+    assert (r.status_code, r.json()["code"]) == (409, "nao_e_a_mais_recente")
+
+
+async def test_depois_da_decisao_o_detalhe_fica_mascarado(
+    api: httpx.AsyncClient, analista: dict[str, str], participante: dict[str, Any]
+) -> None:
+    validacao = await _validacao_de(api, analista, participante["nome_completo"])
+    await _decidir(api, analista, validacao, **_aprovar())
+    cliente = (
+        await api.get(f"/api/v1/banco/validacoes/{validacao}", headers=_cab(analista))
+    ).json()["cliente"]
+    assert cliente["completos"] is False
+    assert cliente["nif"] is None and cliente["data_nascimento"] is None
+    assert "•" in cliente["bilhete_identidade"] and "•" in cliente["numero_conta"]
+
+
+async def test_consultas_de_dados_completos_limitadas(
+    api: httpx.AsyncClient, analista: dict[str, str], participante: dict[str, Any]
+) -> None:
+    validacao = await _validacao_de(api, analista, participante["nome_completo"])
+    respostas = [
+        (await api.get(f"/api/v1/banco/validacoes/{validacao}", headers=_cab(analista))).status_code
+        for _ in range(61)
+    ]
+    assert respostas[:60] == [200] * 60 and respostas[60] == 429
+
+
+async def test_sem_telefone_verificado_nao_ha_pedido_na_fila(
+    api: httpx.AsyncClient,
+    engine: AsyncEngine,
+    mensageiro: MensageiroMemoria,
+    banco_id: uuid.UUID,
+) -> None:
+    # Ninguém põe dados de terceiros na fila do banco sem provar que tem o telefone.
+    corpo = (await api.post("/api/v1/auth/registo", json=pedido_registo(banco_id))).json()
+
+    async def pedidos() -> int:
+        async with engine.connect() as conn:
+            return int(
+                await conn.scalar(
+                    text("SELECT count(*) FROM validacao_bancaria WHERE utilizador_id = :u"),
+                    {"u": corpo["utilizador_id"]},
+                )
+            )
+
+    assert await pedidos() == 0
+    await api.post(
+        "/api/v1/auth/otp/verificar",
+        json={"desafio_id": corpo["desafio_id"], "codigo": codigo_sms(mensageiro)},
+    )
+    assert await pedidos() == 1
+
+
+async def test_salario_acima_do_teto_e_recusado(
+    api: httpx.AsyncClient, analista: dict[str, str], participante: dict[str, Any]
+) -> None:
+    validacao = await _validacao_de(api, analista, participante["nome_completo"])
+    r = await _decidir(api, analista, validacao, **{**_aprovar(), "salario_mensal_liquido": 2**62})
+    assert (r.status_code, r.json()["code"]) == (422, "salario_fora_do_limite")
+
+
+async def test_pendentes_aparecem_primeiro_na_fila(
+    api: httpx.AsyncClient,
+    analista: dict[str, str],
+    participante: dict[str, Any],
+) -> None:
+    validacao = await _validacao_de(api, analista, participante["nome_completo"])
+    await _decidir(api, analista, validacao, **_aprovar())
+    estados = [v["estado"] for v in await _fila(api, analista)]
+    assert estados == sorted(estados, key=lambda e: e != "pendente")
+
+
+async def test_motivo_sem_caracteres_de_controlo(
+    api: httpx.AsyncClient,
+    analista: dict[str, str],
+    participante: dict[str, Any],
+) -> None:
+    validacao = await _validacao_de(api, analista, participante["nome_completo"])
+    await _decidir(api, analista, validacao, aprovado=False, motivo="Conta‮ inválida.")
+    assert (await _me(api, participante))["validacao"]["motivo"] == "Conta inválida."

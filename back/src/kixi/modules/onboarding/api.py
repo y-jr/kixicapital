@@ -6,7 +6,7 @@ from datetime import UTC, date, datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Query, Response, status
 from pydantic import BaseModel, Field
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -22,7 +22,11 @@ from kixi.modules.identidade import service as identidade
 from kixi.modules.notificacoes.service import Mensageiro, Mensagem, get_mensageiro
 from kixi.modules.onboarding import service
 from kixi.modules.onboarding.models import ValidacaoBancaria
-from kixi.modules.parametros.service import NivelMercado, parametros_financeiros
+from kixi.modules.parametros.service import (
+    NivelMercado,
+    parametros_financeiros,
+    parametros_validacao,
+)
 
 router = APIRouter(tags=["onboarding"])
 _banco = exige_papel(Papel.BANCO_ANALISTA, Papel.BANCO_SUPERVISOR)
@@ -81,11 +85,14 @@ EstadoFiltro = Literal["pendente", "aprovada", "rejeitada", "expirada"]
 
 @router.get("/banco/validacoes")
 async def fila_validacoes(
-    user: Operador, session: Sessao, estado: EstadoFiltro | None = None
+    user: Operador,
+    session: Sessao,
+    estado: EstadoFiltro | None = None,
+    pagina: Annotated[int, Query(ge=0, le=1000)] = 0,
 ) -> list[ValidacaoNaFila]:
     """RF-BKO-01, mockup B03. Só clientes do banco do operador (TC-17); BI e conta
-    mascarados."""
-    validacoes = await service.listar_validacoes(session, _banco_do(user), estado)
+    mascarados; pendentes primeiro, 100 por página."""
+    validacoes = await service.listar_validacoes(session, _banco_do(user), estado, pagina)
     resumos = await identidade.resumos_participantes(
         session, [(v.utilizador_id, v.conta_bancaria_id) for v in validacoes]
     )
@@ -110,13 +117,14 @@ async def fila_validacoes(
 
 
 class DadosCliente(BaseModel):
+    """Em claro só enquanto o pedido está pendente; depois, mascarados."""
+
     nome_completo: str
-    data_nascimento: date
+    data_nascimento: date | None
     bilhete_identidade: str
-    nif: str
-    telefone: str
-    email: str
+    nif: str | None
     numero_conta: str
+    completos: bool
 
 
 class ValidacaoDetalhe(BaseModel):
@@ -134,16 +142,17 @@ class ValidacaoDetalhe(BaseModel):
     # Para o B04 mostrar a capacidade resultante sem escrever as percentagens na app
     # (regra 8): capacidade = limite × salário (regra 6.3).
     limites_por_nivel: dict[NivelMercado, str]
+    validade_meses: int  # "Revalidar em" (RF-ONB-04)
 
 
-def _detalhe(v: ValidacaoBancaria, cliente: identidade.DadosParticipante) -> ValidacaoDetalhe:
+def _detalhe(v: ValidacaoBancaria, cliente: DadosCliente) -> ValidacaoDetalhe:
     agora = datetime.now(UTC)
     return ValidacaoDetalhe(
         id=v.id,
         estado=service.estado_efetivo(v, agora),
         pedido_em=v.criado_em,
         prazo_decisao=v.prazo_decisao,
-        cliente=DadosCliente(**asdict(cliente)),
+        cliente=cliente,
         salario_validado=v.salario_validado,
         titularidade_confirmada=v.titularidade_confirmada,
         credito_regular=v.credito_regular,
@@ -154,18 +163,47 @@ def _detalhe(v: ValidacaoBancaria, cliente: identidade.DadosParticipante) -> Val
             nivel: str(limite)
             for nivel, limite in parametros_financeiros().limite_por_nivel.items()
         },
+        validade_meses=parametros_validacao().validade_meses,
     )
 
 
 @router.get("/banco/validacoes/{validacao_id}")
 async def detalhe_validacao(
-    validacao_id: UUID, user: Operador, session: Sessao
+    validacao_id: UUID,
+    user: Operador,
+    session: Sessao,
+    redis: Annotated[Redis, Depends(get_redis)],
 ) -> ValidacaoDetalhe:
-    """Mockup B04: dados completos do cliente. "Este acesso fica registado na auditoria"
-    (RF-BKO-06). Caminho novo (não está na secção 11)."""
-    validacao = await service.obter_validacao(session, _banco_do(user), validacao_id)
-    cliente = await identidade.dados_completos(
-        session, validacao.utilizador_id, validacao.conta_bancaria_id
+    """Mockup B04. Os dados completos só aparecem enquanto o pedido está pendente, limitados
+    por operador e por hora, e cada consulta fica na auditoria (RF-BKO-06, Lei 22/11).
+    Depois da decisão, o detalhe mostra os dados mascarados. Caminho novo."""
+    banco = _banco_do(user)
+    validacao = await service.obter_validacao(session, banco, validacao_id)
+    if validacao.estado != "pendente":
+        [resumo] = (
+            await identidade.resumos_participantes(
+                session, [(validacao.utilizador_id, validacao.conta_bancaria_id)]
+            )
+        ).values()
+        return _detalhe(
+            validacao,
+            DadosCliente(
+                nome_completo=resumo.nome_completo,
+                data_nascimento=None,
+                bilhete_identidade=resumo.bi_mascarado,
+                nif=None,
+                numero_conta=resumo.conta_mascarada,
+                completos=False,
+            ),
+        )
+    await limitar(
+        redis,
+        f"dados_completos:{user['sub']}",
+        parametros_validacao().consultas_dados_completos_por_hora,
+        3600,
+    )
+    dados = await identidade.dados_completos(
+        session, validacao.utilizador_id, validacao.conta_bancaria_id, banco
     )
     await registar_evento(
         session,
@@ -175,7 +213,7 @@ async def detalhe_validacao(
         {"validacao_id": str(validacao.id)},
     )
     await session.commit()
-    return _detalhe(validacao, cliente)
+    return _detalhe(validacao, DadosCliente(**asdict(dados), completos=True))
 
 
 class DecisaoValidacao(BaseModel):
