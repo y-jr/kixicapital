@@ -449,3 +449,142 @@ async def test_cancelar_liberta_as_candidaturas(
     assert [m["estado"] for m in minhas if m["id"] == c["id"]] == ["cancelada"]
     r = await api.get(f"/api/v1/kixikilas/{k['id']}", headers=cab(validado))
     assert r.status_code == 404
+
+
+async def test_simulacao_do_ciclo_no_backoffice(
+    api: httpx.AsyncClient, criador: dict[str, str]
+) -> None:
+    # O03: 6 × 100.000 = 600.000; comissão 6.000 (Kixi 4.200, bancos 1.800); recebe 594.000.
+    r = await api.get(
+        "/api/v1/admin/kixikilas/simulacao",
+        headers=cab(criador),
+        params={"contribuicao_mensal": 100_000 * KZ, "participantes": 6},
+    )
+    assert r.json() == {
+        "cabeca": 600_000 * KZ,
+        "comissao": 6_000 * KZ,
+        "parte_kixi": 4_200 * KZ,
+        "parte_bancos": 1_800 * KZ,
+        "liquido_beneficiario": 594_000 * KZ,
+    }
+
+
+# --- Revisão de segurança S2 ------------------------------------------------------------------
+
+
+async def test_mesma_chave_em_paralelo_da_a_mesma_candidatura(
+    api: httpx.AsyncClient,
+    criador: dict[str, str],
+    publicador: dict[str, str],
+    validado: dict[str, Any],
+    banco_id: uuid.UUID,
+) -> None:
+    k = await _publicada(api, criador, publicador, banco_id)
+    chave = "x" * 128  # o máximo do cabeçalho: guarda-se o SHA-256, cabe sempre
+    respostas = await asyncio.gather(
+        *(_candidatar(api, validado, k["id"], chave) for _ in range(3))
+    )
+    assert {r.status_code for r in respostas} == {201}
+    assert len({r.json()["id"] for r in respostas}) == 1
+    assert (await _capacidade(api, validado))["compromisso_global"] == 100_000 * KZ
+
+
+async def test_candidaturas_e_desistencias_limitadas_por_hora(
+    api: httpx.AsyncClient,
+    criador: dict[str, str],
+    publicador: dict[str, str],
+    validado: dict[str, Any],
+    banco_id: uuid.UUID,
+) -> None:
+    k = await _publicada(api, criador, publicador, banco_id)
+    codigos = []
+    for _ in range(11):  # 11 × (candidatar + desistir) = 22 > 20 por hora (a confirmar)
+        r = await _candidatar(api, validado, k["id"])
+        codigos.append(r.status_code)
+        if r.status_code == 201:
+            d = await api.delete(f"/api/v1/candidaturas/{r.json()['id']}", headers=cab(validado))
+            codigos.append(d.status_code)
+    assert codigos[:20] == [201, 204] * 10
+    assert codigos[20] == 429
+
+
+async def test_desistir_duas_vezes_diz_que_ja_terminou(
+    api: httpx.AsyncClient,
+    criador: dict[str, str],
+    publicador: dict[str, str],
+    validado: dict[str, Any],
+    banco_id: uuid.UUID,
+) -> None:
+    k = await _publicada(api, criador, publicador, banco_id)
+    c = (await _candidatar(api, validado, k["id"])).json()
+    await api.delete(f"/api/v1/candidaturas/{c['id']}", headers=cab(validado))
+    r = await api.delete(f"/api/v1/candidaturas/{c['id']}", headers=cab(validado))
+    assert (r.status_code, r.json()["code"]) == (409, "ja_terminada")
+
+
+async def test_cancelar_e_candidatar_em_simultaneo_fica_coerente(
+    api: httpx.AsyncClient,
+    criador: dict[str, str],
+    publicador: dict[str, str],
+    validado: dict[str, Any],
+    banco_id: uuid.UUID,
+) -> None:
+    k = await _publicada(api, criador, publicador, banco_id)
+    cancelar = api.post(
+        f"/api/v1/admin/kixikilas/{k['id']}/cancelar",
+        headers=cab(criador),
+        json={"motivo": "Teste de concorrência."},
+    )
+    candidatura, cancelamento = await asyncio.gather(_candidatar(api, validado, k["id"]), cancelar)
+    assert cancelamento.status_code == 200
+    # Seja qual for a ordem, nada fica reservado numa kixikila cancelada.
+    assert candidatura.status_code in (201, 409)
+    assert (await _capacidade(api, validado))["compromisso_global"] == 0
+
+
+async def test_bd_garante_autor_da_publicacao_e_dono_da_reserva(
+    api: httpx.AsyncClient,
+    engine: AsyncEngine,
+    mensageiro: MensageiroMemoria,
+    criador: dict[str, str],
+    publicador: dict[str, str],
+    validado: dict[str, Any],
+    banco_id: uuid.UUID,
+) -> None:
+    rascunho = (
+        await api.post("/api/v1/admin/kixikilas", headers=cab(criador), json=_nova(banco_id))
+    ).json()
+    with pytest.raises(IntegrityError, match="ck_kixikila_publicada_com_autor"):
+        async with engine.begin() as conn:
+            await conn.execute(
+                text("UPDATE kixikila SET estado = 'publicada' WHERE id = :k"),
+                {"k": rascunho["id"]},
+            )
+    k = await _publicada(api, criador, publicador, banco_id)
+    c = (await _candidatar(api, validado, k["id"])).json()
+    outro = await participante_com_sessao(api, mensageiro, banco_id)
+    with pytest.raises(IntegrityError, match="fk_reserva_capacidade_participacao_dono"):
+        async with engine.begin() as conn:
+            await conn.execute(
+                text("UPDATE reserva_capacidade SET utilizador_id = :u WHERE participacao_id = :p"),
+                {"u": outro["id"], "p": c["id"]},
+            )
+
+
+async def test_compromisso_conta_a_participacao_viva_mesmo_com_a_reserva_libertada(
+    api: httpx.AsyncClient,
+    engine: AsyncEngine,
+    criador: dict[str, str],
+    publicador: dict[str, str],
+    validado: dict[str, Any],
+    banco_id: uuid.UUID,
+) -> None:
+    # Um caminho (S3) que liberte só a reserva não pode baixar G (regra 6.3).
+    k = await _publicada(api, criador, publicador, banco_id)
+    c = (await _candidatar(api, validado, k["id"])).json()
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE reserva_capacidade SET estado = 'libertada' WHERE participacao_id = :p"),
+            {"p": c["id"]},
+        )
+    assert (await _capacidade(api, validado))["compromisso_global"] == 100_000 * KZ

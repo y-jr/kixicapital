@@ -6,11 +6,12 @@ Outros módulos importam apenas este ficheiro. Casos de uso recebem uma `AsyncSe
 escrevem auditoria e nunca fazem commit parcial de operações financeiras.
 """
 
+import hashlib
 import uuid
 from datetime import UTC, datetime, time
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, select, text, update
+from sqlalchemy import func, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from kixi.config import get_settings
@@ -21,12 +22,13 @@ from kixi.modules.candidaturas.models import ESTADOS_VIVOS, Participacao, Reserv
 from kixi.modules.elegibilidade.service import MotivoRecusa, verificar_candidatura
 from kixi.modules.liquidacao.service import somar_dias_uteis
 from kixi.modules.mercado import service as mercado
-from kixi.modules.onboarding.service import banco_que_validou, salario_validado_vigente
+from kixi.modules.onboarding.service import validacao_vigente
 from kixi.modules.parametros.service import NivelMercado, parametros_financeiros
 
 __all__ = [
     "ESTADOS_VIVOS",
     "Participacao",
+    "cancelar_kixikila",
     "candidatar",
     "compromisso_global",
     "desistir",
@@ -56,11 +58,17 @@ async def _bloquear_capacidade(session: AsyncSession, utilizador_id: uuid.UUID) 
 
 
 async def compromisso_global(session: AsyncSession, utilizador_id: uuid.UUID) -> int:
-    """G da regra 6.3: participações ativas ou reservadas, em todos os bancos (TC-04)."""
+    """G da regra 6.3: participações vivas com reserva por libertar, em todos os bancos
+    (TC-04). Conta pelo estado das duas: um caminho que liberte só uma delas não baixa G."""
     total = await session.scalar(
-        select(func.coalesce(func.sum(ReservaCapacidade.valor), 0)).where(
-            ReservaCapacidade.utilizador_id == utilizador_id,
-            ReservaCapacidade.estado.in_(_RESERVAS_QUE_CONTAM),
+        select(func.coalesce(func.sum(ReservaCapacidade.valor), 0))
+        .join(Participacao, Participacao.id == ReservaCapacidade.participacao_id)
+        .where(
+            Participacao.utilizador_id == utilizador_id,
+            or_(
+                Participacao.estado.in_(ESTADOS_VIVOS),
+                ReservaCapacidade.estado.in_(_RESERVAS_QUE_CONTAM),
+            ),
         )
     )
     return int(total or 0)
@@ -129,6 +137,18 @@ def _erro_capacidade(
     )
 
 
+async def _repetida(
+    session: AsyncSession, chave: str, kixikila_id: uuid.UUID
+) -> Participacao | None:
+    """RNF-11: o mesmo pedido outra vez devolve o mesmo resultado."""
+    repetida = await session.scalar(
+        select(Participacao).where(Participacao.chave_idempotencia == chave)
+    )
+    if repetida is not None and repetida.kixikila_id != kixikila_id:
+        raise ErroNegocio("chave_reutilizada", "Chave de idempotência já usada.", 409)
+    return repetida
+
+
 # --- RF-CAN-01 a 03 ---------------------------------------------------------------------------
 
 
@@ -143,18 +163,23 @@ async def candidatar(
     """Uma só transação, com bloqueios por ordem fixa (kixikila, depois o participante):
     verifica a vaga (TC-06) e a capacidade global (TC-05, TC-04), reserva as duas e marca
     o prazo de análise do banco (RF-CAN-05). Faz commit."""
-    chave = f"{utilizador_id}:{chave_idempotencia}"
-    repetida = await session.scalar(
-        select(Participacao).where(Participacao.chave_idempotencia == chave)
-    )
-    if repetida is not None:
-        if repetida.kixikila_id != kixikila_id:
-            raise ErroNegocio("chave_reutilizada", "Chave de idempotência já usada.", 409)
-        return repetida  # RNF-11: o mesmo pedido outra vez devolve o mesmo resultado
+    chave = hashlib.sha256(f"{utilizador_id}:{chave_idempotencia}".encode()).hexdigest()
+    if (repetida := await _repetida(session, chave, kixikila_id)) is not None:
+        return repetida
+
+    # Sem validação, nem chega a bloquear a kixikila (um não validado não a serializa).
+    vigente = await validacao_vigente(session, utilizador_id)
+    if vigente is None:
+        raise _erro_capacidade(MotivoRecusa.SEM_SALARIO_VALIDADO, 0, 0, 0)
+    salario, banco = vigente
 
     kixikila = await mercado.obter_para_candidatura(session, kixikila_id)
     preferencias = _validar_preferencias(preferencias, kixikila.participantes)
     await _bloquear_capacidade(session, utilizador_id)
+    # Outra vez, já com os bloqueios: dois pedidos simultâneos com a mesma chave recebem a
+    # mesma candidatura (o segundo espera pelo primeiro no advisory lock).
+    if (repetida := await _repetida(session, chave, kixikila_id)) is not None:
+        return repetida
 
     if await participacoes_vivas_de(session, utilizador_id, [kixikila_id]):
         raise ErroNegocio("ja_candidato", "Já tens uma candidatura a esta kixikila.", 409)
@@ -162,8 +187,6 @@ async def candidatar(
     if ocupadas >= kixikila.participantes:
         raise ErroNegocio("sem_vagas", "Esta kixikila já não tem vagas.", status=409)
 
-    salario = await salario_validado_vigente(session, utilizador_id)
-    banco = await banco_que_validou(session, utilizador_id)
     compromisso = await compromisso_global(session, utilizador_id)
     nivel = NivelMercado(kixikila.nivel)
     resultado = verificar_candidatura(
@@ -172,9 +195,9 @@ async def candidatar(
         contribuicao=kixikila.contribuicao_mensal,
         nivel=nivel,
     )
-    if not resultado.elegivel or banco is None:
+    if not resultado.elegivel:
         raise _erro_capacidade(
-            resultado.motivo if banco else MotivoRecusa.SEM_SALARIO_VALIDADO,
+            resultado.motivo,
             compromisso,
             kixikila.contribuicao_mensal,
             resultado.capacidade_total,
@@ -228,13 +251,23 @@ async def desistir(
 ) -> None:
     """Liberta a vaga e a capacidade (regra 6.3). Depois da ordem definida, recusada (TC-20).
     Uma participação de outra pessoa dá 404. Faz commit."""
+    alvo = await session.scalar(
+        select(Participacao.kixikila_id).where(
+            Participacao.id == participacao_id, Participacao.utilizador_id == utilizador_id
+        )
+    )
+    if alvo is None:
+        raise ErroNegocio("nao_encontrado", "Candidatura não encontrada.", status=404)
+    # Ordem dos bloqueios igual à da candidatura e do cancelamento: kixikila, depois a
+    # participação (sem ciclos; protege o TC-20 contra a atribuição da ordem no S3).
+    await mercado.bloquear(session, alvo)
     participacao = await session.scalar(
-        select(Participacao)
-        .where(Participacao.id == participacao_id, Participacao.utilizador_id == utilizador_id)
-        .with_for_update()
+        select(Participacao).where(Participacao.id == participacao_id).with_for_update()
     )
     if participacao is None:
         raise ErroNegocio("nao_encontrado", "Candidatura não encontrada.", status=404)
+    if participacao.estado in ("desistencia", "cancelada", "rejeitada", "expirada"):
+        raise ErroNegocio("ja_terminada", "Esta candidatura já não está ativa.", status=409)
     if participacao.estado not in _ESTADOS_DESISTIVEIS or participacao.posicao is not None:
         raise ErroNegocio(
             "desistencia_recusada",
@@ -247,9 +280,20 @@ async def desistir(
     await session.commit()
 
 
+async def cancelar_kixikila(
+    session: AsyncSession, kixikila_id: uuid.UUID, operador_id: uuid.UUID, motivo: str
+) -> mercado.Kixikila:
+    """RF-MKT-06: cancela a kixikila e liberta as candidaturas e as reservas numa só
+    transação (um job futuro não o pode fazer só a meio). Faz commit."""
+    kixikila = await mercado.cancelar(session, kixikila_id, operador_id, motivo)
+    await libertar_por_cancelamento(session, kixikila_id)
+    await session.commit()
+    return kixikila
+
+
 async def libertar_por_cancelamento(session: AsyncSession, kixikila_id: uuid.UUID) -> int:
-    """RF-MKT-06: a kixikila foi cancelada; as candidaturas vivas passam a canceladas e as
-    reservas são libertadas. **Sem commit** (na transação do cancelamento). Devolve quantas."""
+    """As candidaturas vivas passam a canceladas e as reservas são libertadas. **Sem
+    commit** (na transação do cancelamento). Devolve quantas."""
     vivas = list(
         (
             await session.scalars(

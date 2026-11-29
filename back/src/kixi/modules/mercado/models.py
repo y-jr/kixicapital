@@ -21,6 +21,14 @@ class Kixikila(ComId, ComDatas, Base):
         CheckConstraint(
             "publicada_por IS NULL OR publicada_por <> criada_por", name="quatro_olhos"
         ),
+        # Publicada (ou depois) sempre com quem publicou; cancelada sempre com quem cancelou.
+        CheckConstraint(
+            "estado IN ('rascunho', 'cancelada') OR publicada_por IS NOT NULL",
+            name="publicada_com_autor",
+        ),
+        CheckConstraint(
+            "(estado = 'cancelada') = (cancelada_por IS NOT NULL)", name="cancelada_com_autor"
+        ),
         CheckConstraint(
             "estado IN ('rascunho', 'publicada', 'completa', 'ordem_definida', 'ativa',"
             " 'suspensa', 'concluida', 'cancelada')",

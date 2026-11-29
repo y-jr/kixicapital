@@ -30,7 +30,6 @@ __all__ = [
     "ResumoValidacao",
     "apagar_pedidos_de",
     "banco_ativo",
-    "banco_que_validou",
     "criar_pedido",
     "decidir",
     "estado_do_participante",
@@ -41,6 +40,7 @@ __all__ = [
     "obter_validacao",
     "pedir_revalidacao",
     "salario_validado_vigente",
+    "validacao_vigente",
 ]
 
 EstadoValidacao = str  # pendente | aprovada | rejeitada | expirada
@@ -359,7 +359,12 @@ async def salario_validado_vigente(session: AsyncSession, utilizador_id: uuid.UU
     return decisao.salario_validado if decisao else None
 
 
-async def banco_que_validou(session: AsyncSession, utilizador_id: uuid.UUID) -> uuid.UUID | None:
-    """O banco da validação em vigor: é ele que analisa as candidaturas (RF-CAN-04)."""
+async def validacao_vigente(
+    session: AsyncSession, utilizador_id: uuid.UUID
+) -> tuple[int, uuid.UUID] | None:
+    """(salário validado, banco que validou) da mesma decisão, numa só leitura. O banco é
+    o que analisa as candidaturas (RF-CAN-04)."""
     decisao = await _decisao_vigente(session, utilizador_id)
-    return decisao.banco_id if decisao else None
+    if decisao is None or decisao.salario_validado is None:
+        return None
+    return decisao.salario_validado, decisao.banco_id

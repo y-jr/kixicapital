@@ -28,6 +28,7 @@ __all__ = [
     "DadosKixikila",
     "ErroNegocio",
     "Kixikila",
+    "bloquear",
     "cancelar",
     "criar",
     "data_fim",
@@ -198,6 +199,17 @@ async def listar_no_mercado(
         consulta = consulta.where(Kixikila.banco_criador_id == banco_id)
     consulta = consulta.order_by(Kixikila.data_inicio, Kixikila.referencia).limit(200)
     return list((await session.scalars(consulta)).all())
+
+
+async def bloquear(session: AsyncSession, kixikila_id: uuid.UUID) -> Kixikila:
+    """SELECT ... FOR UPDATE da kixikila: o primeiro bloqueio de qualquer escrita sobre as
+    suas candidaturas (ordem fixa: kixikila, depois participante ou participação)."""
+    kixikila = await session.scalar(
+        select(Kixikila).where(Kixikila.id == kixikila_id).with_for_update()
+    )
+    if kixikila is None:
+        raise _nao_encontrada()
+    return kixikila
 
 
 async def obter_para_candidatura(session: AsyncSession, kixikila_id: uuid.UUID) -> Kixikila:

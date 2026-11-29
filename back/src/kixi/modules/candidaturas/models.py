@@ -6,6 +6,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     SmallInteger,
     String,
@@ -30,6 +31,8 @@ class Participacao(ComId, ComDatas, Base):
     __tablename__ = "participacao"
     __table_args__ = (
         UniqueConstraint("kixikila_id", "posicao"),
+        # Alvo da FK composta da reserva: a reserva é sempre do dono da participação.
+        UniqueConstraint("id", "utilizador_id", name="uq_participacao_id_utilizador_id"),
         # Uma só participação viva por pessoa e kixikila; depois de rejeitada ou desistida
         # pode candidatar-se outra vez.
         Index(
@@ -60,8 +63,9 @@ class Participacao(ComId, ComDatas, Base):
     decidido_por: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("operador.id"))
     motivo: Mapped[str | None] = mapped_column(String(500))
     mandato_aceite_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    # RNF-11: repetir o pedido com a mesma chave devolve a mesma candidatura.
-    chave_idempotencia: Mapped[str] = mapped_column(String(128), unique=True)
+    # RNF-11: repetir o pedido com a mesma chave devolve a mesma candidatura. Guarda-se o
+    # SHA-256 de "<utilizador>:<chave>" (tamanho fixo; a chave do cliente não fica em claro).
+    chave_idempotencia: Mapped[str] = mapped_column(String(64), unique=True)
 
 
 class ReservaCapacidade(ComId, ComDatas, Base):
@@ -69,11 +73,16 @@ class ReservaCapacidade(ComId, ComDatas, Base):
 
     __tablename__ = "reserva_capacidade"
     __table_args__ = (
+        ForeignKeyConstraint(
+            ["participacao_id", "utilizador_id"],
+            ["participacao.id", "participacao.utilizador_id"],
+            name="fk_reserva_capacidade_participacao_dono",
+        ),
         CheckConstraint("valor > 0", name="valor"),
         CheckConstraint("estado IN ('reservada', 'ativa', 'libertada')", name="estado_valido"),
     )
 
-    participacao_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("participacao.id"), unique=True)
+    participacao_id: Mapped[uuid.UUID] = mapped_column(unique=True)
     utilizador_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("utilizador.id"), index=True)
     valor: Mapped[int]  # cêntimos por mês
     estado: Mapped[str] = mapped_column(String(12), default="reservada")

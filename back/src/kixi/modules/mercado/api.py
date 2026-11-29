@@ -1,6 +1,7 @@
 """Mercado e kixikilas (RF-MKT-01 a 06)."""
 
 import uuid
+from dataclasses import asdict
 from datetime import date, datetime
 from typing import Annotated, Any
 from uuid import UUID
@@ -13,7 +14,7 @@ from kixi.core.db import get_session
 from kixi.core.security import Papel, exige_papel
 from kixi.modules.candidaturas import service as candidaturas
 from kixi.modules.elegibilidade.service import verificar_candidatura
-from kixi.modules.liquidacao.service import liquido_do_beneficiario
+from kixi.modules.liquidacao.service import liquido_do_beneficiario, simular_ciclo
 from kixi.modules.mercado import service
 from kixi.modules.onboarding.service import nomes_dos_bancos, salario_validado_vigente
 from kixi.modules.parametros.service import NivelMercado
@@ -182,6 +183,25 @@ async def listar_admin(
     return await _admin(session, await service.listar_admin(session, estado))
 
 
+class Simulacao(BaseModel):
+    cabeca: int
+    comissao: int
+    parte_kixi: int
+    parte_bancos: int
+    liquido_beneficiario: int
+
+
+@router.get("/admin/kixikilas/simulacao")
+async def simular(
+    user: OperadorKixi,
+    contribuicao_mensal: Annotated[int, Query(gt=0, le=10**12)],
+    participantes: Annotated[int, Query(ge=2, le=12)],
+) -> Simulacao:
+    """O03 · pré-visualização do ciclo (regra 6.1), com as percentagens dos parâmetros
+    (regra 8: não ficam escritas na app). Caminho novo."""
+    return Simulacao(**asdict(simular_ciclo(contribuicao_mensal, participantes)))
+
+
 @router.post("/admin/kixikilas", status_code=status.HTTP_201_CREATED)
 async def criar(nova: NovaKixikila, user: OperadorKixi, session: Sessao) -> KixikilaAdmin:
     """RF-MKT-01, O03: cria em rascunho. Sem dinheiro envolvido: sem Idempotency-Key."""
@@ -220,8 +240,8 @@ async def cancelar(
 ) -> KixikilaAdmin:
     """RF-MKT-06: liberta as candidaturas e as reservas na mesma transação. O aviso aos
     candidatos é do RF-NOT (S5)."""
-    kixikila = await service.cancelar(session, kixikila_id, uuid.UUID(user["sub"]), pedido.motivo)
-    await candidaturas.libertar_por_cancelamento(session, kixikila_id)
-    await session.commit()
+    kixikila = await candidaturas.cancelar_kixikila(
+        session, kixikila_id, uuid.UUID(user["sub"]), pedido.motivo
+    )
     [admin] = await _admin(session, [kixikila])
     return admin

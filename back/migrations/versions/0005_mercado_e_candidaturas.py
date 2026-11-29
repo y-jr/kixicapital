@@ -8,7 +8,8 @@ Create Date: 2026-11-29
   prazo de candidaturas antes do início; dia de liquidação 1–28.
 - `participacao`: uma só participação viva por pessoa e kixikila (índice parcial), para
   se poder voltar a candidatar depois de rejeitado ou de desistir; chave de idempotência.
-- `reserva_capacidade`: a capacidade reservada ao submeter (regra 6.3).
+- `reserva_capacidade`: a capacidade reservada ao submeter (regra 6.3), sempre do dono da
+  participação (FK composta).
 - Auditoria nas três tabelas (ver 0002).
 """
 
@@ -59,6 +60,14 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.CheckConstraint(
+            "(estado = 'cancelada') = (cancelada_por IS NOT NULL)",
+            name=op.f("ck_kixikila_cancelada_com_autor"),
+        ),
+        sa.CheckConstraint(
+            "estado IN ('rascunho', 'cancelada') OR publicada_por IS NOT NULL",
+            name=op.f("ck_kixikila_publicada_com_autor"),
+        ),
+        sa.CheckConstraint(
             "estado IN ('rascunho', 'publicada', 'completa', 'ordem_definida', 'ativa',"
             " 'suspensa', 'concluida', 'cancelada')",
             name=op.f("ck_kixikila_estado_valido"),
@@ -103,7 +112,7 @@ def upgrade() -> None:
         sa.Column("decidido_por", sa.Uuid(), nullable=True),
         sa.Column("motivo", sa.String(length=500), nullable=True),
         sa.Column("mandato_aceite_em", sa.DateTime(timezone=True), nullable=True),
-        sa.Column("chave_idempotencia", sa.String(length=128), nullable=False),
+        sa.Column("chave_idempotencia", sa.String(length=64), nullable=False),
         sa.Column("id", sa.Uuid(), nullable=False),
         sa.Column(
             "criado_em", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False
@@ -138,6 +147,7 @@ def upgrade() -> None:
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_participacao")),
         sa.UniqueConstraint("chave_idempotencia", name=op.f("uq_participacao_chave_idempotencia")),
+        sa.UniqueConstraint("id", "utilizador_id", name="uq_participacao_id_utilizador_id"),
         sa.UniqueConstraint(
             "kixikila_id", "posicao", name=op.f("uq_participacao_kixikila_id_posicao")
         ),
@@ -178,9 +188,9 @@ def upgrade() -> None:
         ),
         sa.CheckConstraint("valor > 0", name=op.f("ck_reserva_capacidade_valor")),
         sa.ForeignKeyConstraint(
-            ["participacao_id"],
-            ["participacao.id"],
-            name=op.f("fk_reserva_capacidade_participacao_id_participacao"),
+            ["participacao_id", "utilizador_id"],
+            ["participacao.id", "participacao.utilizador_id"],
+            name="fk_reserva_capacidade_participacao_dono",
         ),
         sa.ForeignKeyConstraint(
             ["utilizador_id"],
