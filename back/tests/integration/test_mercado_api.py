@@ -1,0 +1,451 @@
+"""Mercado e candidaturas (RF-MKT-01 a 06, RF-CAN-01 a 03 e 06; TC-04, TC-05, TC-06, TC-20).
+
+RF-MKT-01 a 06 e RF-CAN-01 não têm TC na secção 14; os testes têm o nome do RF.
+"""
+
+import asyncio
+import uuid
+from datetime import date, timedelta
+from typing import Any
+
+import httpx
+import pytest
+from apoio import cab, operador, participante_com_sessao, validar
+from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from kixi.core.db import uuid7
+from kixi.core.security import Papel
+from kixi.modules.notificacoes.service import MensageiroMemoria
+
+pytestmark = pytest.mark.integration
+
+KZ = 100  # cêntimos
+
+
+@pytest.fixture
+async def criador(engine: AsyncEngine) -> dict[str, str]:
+    return await operador(engine, Papel.KIXI_OPERADOR)
+
+
+@pytest.fixture
+async def publicador(engine: AsyncEngine) -> dict[str, str]:
+    return await operador(engine, Papel.KIXI_OPERADOR)
+
+
+@pytest.fixture
+async def analista(engine: AsyncEngine, banco_id: uuid.UUID) -> dict[str, str]:
+    return await operador(engine, Papel.BANCO_ANALISTA, banco_id)
+
+
+@pytest.fixture
+async def validado(
+    api: httpx.AsyncClient,
+    mensageiro: MensageiroMemoria,
+    banco_id: uuid.UUID,
+    analista: dict[str, str],
+) -> dict[str, Any]:
+    """Participante com salário validado de 850.000 Kz: capacidade terciária 255.000 Kz."""
+    p = await participante_com_sessao(api, mensageiro, banco_id)
+    await validar(api, analista, p)
+    return p
+
+
+def _nova(banco_id: uuid.UUID, **alteracoes: Any) -> dict[str, Any]:
+    hoje = date.today()
+    dados = {
+        "banco_criador_id": str(banco_id),
+        "nivel": "terciario",
+        "contribuicao_mensal": 100_000 * KZ,
+        "participantes": 4,
+        "data_inicio": (hoje + timedelta(days=40)).isoformat(),
+        "candidaturas_ate": (hoje + timedelta(days=20)).isoformat(),
+        "dia_liquidacao": 25,
+    }
+    dados.update(alteracoes)
+    return dados
+
+
+async def _publicada(
+    api: httpx.AsyncClient,
+    criador: dict[str, str],
+    publicador: dict[str, str],
+    banco_id: uuid.UUID,
+    **alteracoes: Any,
+) -> dict[str, Any]:
+    r = await api.post(
+        "/api/v1/admin/kixikilas", headers=cab(criador), json=_nova(banco_id, **alteracoes)
+    )
+    assert r.status_code == 201, r.text
+    k = r.json()
+    r = await api.post(f"/api/v1/admin/kixikilas/{k['id']}/publicar", headers=cab(publicador))
+    assert r.status_code == 200, r.text
+    published: dict[str, Any] = r.json()
+    return published
+
+
+async def _candidatar(
+    api: httpx.AsyncClient,
+    quem: dict[str, Any],
+    kixikila: str,
+    chave: str | None = None,
+    preferencias: list[int] | None = None,
+) -> httpx.Response:
+    return await api.post(
+        f"/api/v1/kixikilas/{kixikila}/candidaturas",
+        headers={**cab(quem), "Idempotency-Key": chave or uuid.uuid4().hex},
+        json={"preferencias": preferencias or [1, 2]},
+    )
+
+
+async def _capacidade(api: httpx.AsyncClient, quem: dict[str, Any]) -> dict[str, Any]:
+    r = await api.get("/api/v1/me/capacidade", headers=cab(quem))
+    assert r.status_code == 200, r.text
+    corpo: dict[str, Any] = r.json()
+    return corpo
+
+
+# --- RF-MKT-01, 02: criação e publicação com quatro olhos -------------------------------------
+
+
+async def test_quem_cria_nao_publica(
+    api: httpx.AsyncClient,
+    engine: AsyncEngine,
+    criador: dict[str, str],
+    publicador: dict[str, str],
+    banco_id: uuid.UUID,
+) -> None:
+    r = await api.post("/api/v1/admin/kixikilas", headers=cab(criador), json=_nova(banco_id))
+    assert r.status_code == 201
+    k = r.json()
+    assert k["estado"] == "rascunho" and k["referencia"].startswith("K-")
+
+    r = await api.post(f"/api/v1/admin/kixikilas/{k['id']}/publicar", headers=cab(criador))
+    assert (r.status_code, r.json()["code"]) == (403, "quatro_olhos")
+    r = await api.post(f"/api/v1/admin/kixikilas/{k['id']}/publicar", headers=cab(publicador))
+    assert r.json()["estado"] == "publicada"
+
+    # Também na BD (regra 6).
+    with pytest.raises(IntegrityError, match="ck_kixikila_quatro_olhos"):
+        async with engine.begin() as conn:
+            await conn.execute(
+                text("UPDATE kixikila SET publicada_por = criada_por WHERE id = :k"),
+                {"k": k["id"]},
+            )
+
+
+@pytest.mark.parametrize(
+    ("alteracao", "codigo"),
+    [
+        ({"participantes": 7}, "participantes_invalidos"),
+        ({"candidaturas_ate": "2001-01-01"}, "datas_invalidas"),
+        ({"banco_criador_id": str(uuid.UUID(int=7))}, "banco_invalido"),
+    ],
+    ids=["7-participantes", "prazo-passado", "banco"],
+)
+async def test_criacao_valida_os_dados(
+    api: httpx.AsyncClient,
+    criador: dict[str, str],
+    banco_id: uuid.UUID,
+    alteracao: dict[str, Any],
+    codigo: str,
+) -> None:
+    r = await api.post(
+        "/api/v1/admin/kixikilas", headers=cab(criador), json=_nova(banco_id, **alteracao)
+    )
+    assert (r.status_code, r.json()["code"]) == (422, codigo)
+
+
+async def test_participante_nao_entra_no_backoffice(
+    api: httpx.AsyncClient, validado: dict[str, Any], banco_id: uuid.UUID
+) -> None:
+    r = await api.post("/api/v1/admin/kixikilas", headers=cab(validado), json=_nova(banco_id))
+    assert r.status_code == 403
+
+
+# --- RF-MKT-03 a 05: mercado ------------------------------------------------------------------
+
+
+async def test_mercado_mostra_vagas_valor_a_receber_e_compatibilidade(
+    api: httpx.AsyncClient,
+    criador: dict[str, str],
+    publicador: dict[str, str],
+    validado: dict[str, Any],
+    banco_id: uuid.UUID,
+) -> None:
+    k = await _publicada(api, criador, publicador, banco_id)
+    lista = (await api.get("/api/v1/kixikilas", headers=cab(validado))).json()
+    [item] = [i for i in lista if i["id"] == k["id"]]
+    assert item["vagas"] == 4
+    assert item["duracao_meses"] == 4
+    assert item["recebes"] == 4 * 100_000 * KZ * 99 // 100  # cabeça − 1%
+    assert item["compativel"] is True
+    assert item["capacidade_disponivel"] == 255_000 * KZ  # 30% × 850.000
+    assert item["banco_criador"] == "Banco Teste"
+
+
+async def test_sem_validacao_tudo_aparece_bloqueado(
+    api: httpx.AsyncClient,
+    mensageiro: MensageiroMemoria,
+    criador: dict[str, str],
+    publicador: dict[str, str],
+    banco_id: uuid.UUID,
+) -> None:
+    k = await _publicada(api, criador, publicador, banco_id)
+    p = await participante_com_sessao(api, mensageiro, banco_id)  # sem validação
+    [item] = [
+        i for i in (await api.get("/api/v1/kixikilas", headers=cab(p))).json() if i["id"] == k["id"]
+    ]
+    assert (item["compativel"], item["motivo_bloqueio"]) == (False, "sem_salario_validado")
+    r = await _candidatar(api, p, k["id"])
+    assert (r.status_code, r.json()["code"]) == (403, "sem_salario_validado")
+
+
+async def test_filtro_de_compativeis_esconde_as_que_excedem(
+    api: httpx.AsyncClient,
+    criador: dict[str, str],
+    publicador: dict[str, str],
+    validado: dict[str, Any],
+    banco_id: uuid.UUID,
+) -> None:
+    grande = await _publicada(api, criador, publicador, banco_id, contribuicao_mensal=300_000 * KZ)
+    todas = (await api.get("/api/v1/kixikilas", headers=cab(validado))).json()
+    [item] = [i for i in todas if i["id"] == grande["id"]]
+    assert (item["compativel"], item["motivo_bloqueio"]) == (False, "excede_limite")
+    compativeis = (
+        await api.get("/api/v1/kixikilas", headers=cab(validado), params={"compativeis": True})
+    ).json()
+    assert grande["id"] not in {i["id"] for i in compativeis}
+
+
+# --- RF-CAN-01 a 03: candidatura --------------------------------------------------------------
+
+
+async def test_candidatura_reserva_vaga_e_capacidade(
+    api: httpx.AsyncClient,
+    criador: dict[str, str],
+    publicador: dict[str, str],
+    validado: dict[str, Any],
+    banco_id: uuid.UUID,
+) -> None:
+    k = await _publicada(api, criador, publicador, banco_id)
+    r = await _candidatar(api, validado, k["id"], preferencias=[3, 1])
+    assert r.status_code == 201, r.text
+    c = r.json()
+    assert (c["estado"], c["preferencias"], c["banco"]) == ("em_analise", [3, 1], "Banco Teste")
+
+    capacidade = await _capacidade(api, validado)
+    assert capacidade["compromisso_global"] == 100_000 * KZ
+    assert capacidade["disponivel_por_nivel"]["terciario"] == 155_000 * KZ
+    [item] = [
+        i
+        for i in (await api.get("/api/v1/kixikilas", headers=cab(validado))).json()
+        if i["id"] == k["id"]
+    ]
+    assert item["vagas"] == 3 and item["minha_candidatura"] == c["id"]
+
+    # Uma só candidatura viva por kixikila.
+    r = await _candidatar(api, validado, k["id"])
+    assert (r.status_code, r.json()["code"]) == (409, "ja_candidato")
+
+
+async def test_mesma_chave_de_idempotencia_nao_duplica(
+    api: httpx.AsyncClient,
+    criador: dict[str, str],
+    publicador: dict[str, str],
+    validado: dict[str, Any],
+    banco_id: uuid.UUID,
+) -> None:
+    k = await _publicada(api, criador, publicador, banco_id)
+    chave = uuid.uuid4().hex
+    primeira = await _candidatar(api, validado, k["id"], chave)
+    segunda = await _candidatar(api, validado, k["id"], chave)
+    assert primeira.json()["id"] == segunda.json()["id"]
+    assert (await _capacidade(api, validado))["compromisso_global"] == 100_000 * KZ
+
+
+async def test_tc05_excede_a_capacidade_mostra_os_valores(
+    api: httpx.AsyncClient,
+    criador: dict[str, str],
+    publicador: dict[str, str],
+    validado: dict[str, Any],
+    banco_id: uuid.UUID,
+) -> None:
+    a = await _publicada(api, criador, publicador, banco_id, contribuicao_mensal=200_000 * KZ)
+    b = await _publicada(api, criador, publicador, banco_id, contribuicao_mensal=100_000 * KZ)
+    assert (await _candidatar(api, validado, a["id"])).status_code == 201
+    r = await _candidatar(api, validado, b["id"])
+    assert r.status_code == 422
+    erro = r.json()
+    assert erro["code"] == "fora_da_capacidade"
+    assert (erro["compromisso_atual"], erro["total"], erro["limite"]) == (
+        200_000 * KZ,
+        300_000 * KZ,
+        255_000 * KZ,
+    )
+
+
+async def test_tc04_compromisso_soma_todos_os_bancos(
+    api: httpx.AsyncClient,
+    engine: AsyncEngine,
+    criador: dict[str, str],
+    publicador: dict[str, str],
+    validado: dict[str, Any],
+    banco_id: uuid.UUID,
+) -> None:
+    outro = uuid7()
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO banco (id, codigo, nome, dia_processamento_salarios, custodia_flg,"
+                " ativo) VALUES (:id, :c, 'Outro Banco', 25, false, true)"
+            ),
+            {"id": outro, "c": outro.hex[-8:]},
+        )
+    a = await _publicada(api, criador, publicador, banco_id, contribuicao_mensal=150_000 * KZ)
+    b = await _publicada(api, criador, publicador, outro, contribuicao_mensal=150_000 * KZ)
+    assert (await _candidatar(api, validado, a["id"])).status_code == 201
+    r = await _candidatar(api, validado, b["id"])
+    assert (r.status_code, r.json()["code"]) == (422, "fora_da_capacidade")
+
+
+async def test_tc05_candidaturas_em_simultaneo_nao_passam_a_capacidade(
+    api: httpx.AsyncClient,
+    criador: dict[str, str],
+    publicador: dict[str, str],
+    validado: dict[str, Any],
+    banco_id: uuid.UUID,
+) -> None:
+    # 150.000 + 150.000 > 255.000: só uma pode passar, mesmo ao mesmo tempo.
+    ks = [
+        await _publicada(api, criador, publicador, banco_id, contribuicao_mensal=150_000 * KZ)
+        for _ in range(3)
+    ]
+    respostas = await asyncio.gather(*(_candidatar(api, validado, k["id"]) for k in ks))
+    assert sorted(r.status_code for r in respostas) == [201, 422, 422]
+    assert (await _capacidade(api, validado))["compromisso_global"] == 150_000 * KZ
+
+
+async def test_tc06_a_ultima_vaga_so_vai_para_um(
+    api: httpx.AsyncClient,
+    mensageiro: MensageiroMemoria,
+    criador: dict[str, str],
+    publicador: dict[str, str],
+    analista: dict[str, str],
+    banco_id: uuid.UUID,
+) -> None:
+    k = await _publicada(
+        api, criador, publicador, banco_id, participantes=2, contribuicao_mensal=10_000 * KZ
+    )
+    pessoas = []
+    for _ in range(4):
+        p = await participante_com_sessao(api, mensageiro, banco_id)
+        await validar(api, analista, p)
+        pessoas.append(p)
+    respostas = await asyncio.gather(
+        *(_candidatar(api, p, k["id"], preferencias=[1]) for p in pessoas)
+    )
+    codigos = sorted(r.status_code for r in respostas)
+    assert codigos == [201, 201, 409, 409]
+    assert {r.json()["code"] for r in respostas if r.status_code == 409} == {"sem_vagas"}
+
+
+async def test_preferencias_invalidas(
+    api: httpx.AsyncClient,
+    criador: dict[str, str],
+    publicador: dict[str, str],
+    validado: dict[str, Any],
+    banco_id: uuid.UUID,
+) -> None:
+    k = await _publicada(api, criador, publicador, banco_id)
+    for preferencias in ([5], [1, 1]):
+        r = await _candidatar(api, validado, k["id"], preferencias=preferencias)
+        assert (r.status_code, r.json()["code"]) == (422, "preferencias_invalidas")
+
+
+async def test_prazo_das_candidaturas_passado(
+    api: httpx.AsyncClient,
+    engine: AsyncEngine,
+    criador: dict[str, str],
+    publicador: dict[str, str],
+    validado: dict[str, Any],
+    banco_id: uuid.UUID,
+) -> None:
+    k = await _publicada(api, criador, publicador, banco_id)
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE kixikila SET candidaturas_ate = current_date - 1 WHERE id = :k"),
+            {"k": k["id"]},
+        )
+    r = await _candidatar(api, validado, k["id"])
+    assert (r.status_code, r.json()["code"]) == (409, "candidaturas_fechadas")
+    assert k["id"] not in {
+        i["id"] for i in (await api.get("/api/v1/kixikilas", headers=cab(validado))).json()
+    }
+
+
+# --- RF-CAN-06: desistência; RF-MKT-06: cancelamento ------------------------------------------
+
+
+async def test_desistir_liberta_e_permite_voltar_a_candidatar(
+    api: httpx.AsyncClient,
+    criador: dict[str, str],
+    publicador: dict[str, str],
+    validado: dict[str, Any],
+    banco_id: uuid.UUID,
+) -> None:
+    k = await _publicada(api, criador, publicador, banco_id)
+    c = (await _candidatar(api, validado, k["id"])).json()
+    r = await api.delete(f"/api/v1/candidaturas/{c['id']}", headers=cab(validado))
+    assert r.status_code == 204
+    assert (await _capacidade(api, validado))["compromisso_global"] == 0
+    assert (await _candidatar(api, validado, k["id"])).status_code == 201
+
+
+async def test_nao_se_desiste_por_outra_pessoa_nem_depois_da_ordem(
+    api: httpx.AsyncClient,
+    engine: AsyncEngine,
+    mensageiro: MensageiroMemoria,
+    criador: dict[str, str],
+    publicador: dict[str, str],
+    analista: dict[str, str],
+    validado: dict[str, Any],
+    banco_id: uuid.UUID,
+) -> None:
+    k = await _publicada(api, criador, publicador, banco_id)
+    c = (await _candidatar(api, validado, k["id"])).json()
+    outro = await participante_com_sessao(api, mensageiro, banco_id)
+    r = await api.delete(f"/api/v1/candidaturas/{c['id']}", headers=cab(outro))
+    assert r.status_code == 404
+
+    # TC-20: com a posição atribuída (ordem definida, S3), já não se desiste.
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE participacao SET estado = 'aprovada', posicao = 1 WHERE id = :c"),
+            {"c": c["id"]},
+        )
+    r = await api.delete(f"/api/v1/candidaturas/{c['id']}", headers=cab(validado))
+    assert (r.status_code, r.json()["code"]) == (409, "desistencia_recusada")
+
+
+async def test_cancelar_liberta_as_candidaturas(
+    api: httpx.AsyncClient,
+    criador: dict[str, str],
+    publicador: dict[str, str],
+    validado: dict[str, Any],
+    banco_id: uuid.UUID,
+) -> None:
+    k = await _publicada(api, criador, publicador, banco_id)
+    c = (await _candidatar(api, validado, k["id"])).json()
+    r = await api.post(
+        f"/api/v1/admin/kixikilas/{k['id']}/cancelar",
+        headers=cab(criador),
+        json={"motivo": "Sem candidatos suficientes."},
+    )
+    assert r.status_code == 200 and r.json()["estado"] == "cancelada"
+    assert (await _capacidade(api, validado))["compromisso_global"] == 0
+    minhas = (await api.get("/api/v1/me/participacoes", headers=cab(validado))).json()
+    assert [m["estado"] for m in minhas if m["id"] == c["id"]] == ["cancelada"]
+    r = await api.get(f"/api/v1/kixikilas/{k['id']}", headers=cab(validado))
+    assert r.status_code == 404

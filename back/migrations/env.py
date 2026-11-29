@@ -26,6 +26,10 @@ TABELAS_MIGRADAS = frozenset(
         "sessao",  # S0 passo 3 — refresh tokens (RNF-08)
         # S1 — validação bancária
         "validacao_bancaria",
+        # S2 — mercado e candidaturas
+        "kixikila",
+        "participacao",
+        "reserva_capacidade",
     }
 )
 

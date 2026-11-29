@@ -54,6 +54,7 @@ def registar_handlers(app: FastAPI) -> None:
             exc.codigo,
             request.url.path,
             exc.cabecalhos,
+            **exc.extra,
         )
 
     @app.exception_handler(NotImplementedError)

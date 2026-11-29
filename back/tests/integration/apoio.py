@@ -42,3 +42,89 @@ def token_email(mensageiro: MensageiroMemoria) -> str:
     correspondencia = re.search(r"#token=([\w-]+)", email.texto)
     assert correspondencia
     return correspondencia.group(1)
+
+
+# --- S1/S2: operadores, participantes validados e kixikilas ------------------------------------
+
+SALARIO_PADRAO = 85_000_000  # 850.000 Kz em cêntimos (mockup B04)
+
+
+async def operador(engine: Any, papel: Any, banco: uuid.UUID | None = None) -> dict[str, str]:
+    """Cria um operador e devolve o cabeçalho com um token de acesso válido."""
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from kixi.core.contexto import em_contexto
+    from kixi.core.db import SessaoKixi
+    from kixi.core.security import emitir_token_acesso
+    from kixi.modules.identidade.service import criar_operador
+
+    sessoes = async_sessionmaker(engine, expire_on_commit=False, sync_session_class=SessaoKixi)
+    with em_contexto("cli:criar-operador"):
+        async with sessoes() as session:
+            operador_id, _ = await criar_operador(
+                session,
+                nome="Operador de teste",
+                email=f"op.{uuid.uuid4().hex[:8]}@exemplo.ao",
+                papel=papel,
+                palavra_passe=PALAVRA_PASSE,
+                banco_id=banco,
+            )
+    token = emitir_token_acesso(
+        str(operador_id), papel, str(banco) if banco else None, sessao_id=str(uuid7())
+    )
+    return {"id": str(operador_id), "Authorization": f"Bearer {token}"}
+
+
+def cab(quem: dict[str, Any]) -> dict[str, str]:
+    return {"Authorization": quem["Authorization"]}
+
+
+async def participante_com_sessao(
+    api: Any, mensageiro: MensageiroMemoria, banco_id: uuid.UUID
+) -> dict[str, Any]:
+    """Registado, telefone verificado e com sessão aberta."""
+    pedido = pedido_registo(banco_id)
+    corpo = (await api.post("/api/v1/auth/registo", json=pedido)).json()
+    await api.post(
+        "/api/v1/auth/otp/verificar",
+        json={"desafio_id": corpo["desafio_id"], "codigo": codigo_sms(mensageiro)},
+    )
+    desafio = (
+        await api.post(
+            "/api/v1/auth/login",
+            json={"identificador": pedido["email"], "palavra_passe": PALAVRA_PASSE},
+        )
+    ).json()["desafio_id"]
+    tokens = (
+        await api.post(
+            "/api/v1/auth/2fa", json={"desafio_id": desafio, "codigo": codigo_sms(mensageiro)}
+        )
+    ).json()
+    return {
+        **pedido,
+        "id": corpo["utilizador_id"],
+        "Authorization": f"Bearer {tokens['access_token']}",
+    }
+
+
+async def validar(
+    api: Any, analista: dict[str, str], participante: dict[str, Any], salario: int = SALARIO_PADRAO
+) -> None:
+    """O banco aprova a validação do participante (S1)."""
+    fila = (
+        await api.get(
+            "/api/v1/banco/validacoes", headers=cab(analista), params={"estado": "pendente"}
+        )
+    ).json()
+    [validacao] = [v for v in fila if v["cliente"] == participante["nome_completo"]][-1:]
+    r = await api.post(
+        f"/api/v1/banco/validacoes/{validacao['id']}/decisao",
+        headers=cab(analista),
+        json={
+            "aprovado": True,
+            "salario_mensal_liquido": salario,
+            "titularidade_confirmada": True,
+            "credito_regular": True,
+        },
+    )
+    assert r.status_code == 204, r.text
