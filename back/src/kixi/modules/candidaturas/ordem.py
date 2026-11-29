@@ -42,7 +42,9 @@ def atribuir_posicoes(
 
     semente = semente_para(referencia_kixikila, data_fecho)
     sorteio = sorted(preferencias)  # ordem base estável, independente da inserção
-    random.Random(semente).shuffle(sorteio)  # noqa: S311 — sorteio auditável, não criptográfico
+    # Sorteio auditável (TC-08): tem de ser reproduzível a partir da semente publicada, por
+    # isso usa um gerador determinístico e não um criptográfico.
+    random.Random(semente).shuffle(sorteio)  # noqa: S311  # nosec B311
 
     livres = set(range(1, n + 1))
     posicoes: dict[str, int] = {}
