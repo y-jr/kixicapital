@@ -42,5 +42,7 @@ jobs:
       - run: flutter pub get
       - run: dart format --output=none --set-exit-if-changed .
       - run: flutter analyze
-      - run: dart run melos test
+      # Os scripts do melos chamam `melos exec`, que tem de estar no PATH (mesma versão do lock).
+      - run: dart pub global activate melos 7.8.2
+      - run: melos test
       - run: cd apps/kixi_app && flutter build web --release
