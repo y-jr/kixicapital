@@ -1,0 +1,187 @@
+# Contexto para continuar o desenvolvimento
+
+Ponto de situação em 29/10/2026, para retomar o trabalho numa sessão nova do Claude Code.
+
+As regras do projeto estão no [CLAUDE.md](../CLAUDE.md) e são carregadas automaticamente. Este documento diz o que existe, o que falta e por onde começar.
+
+## 1. O produto em 5 linhas
+
+- A Kixi Capital digitaliza a kixikila (poupança coletiva rotativa angolana) em conjunto com os bancos.
+- Cada grupo tem de 2 a 6 participantes, que contribuem todos os meses por débito autorizado.
+- Em cada mês, um participante recebe a “cabeça”, ou seja, a soma das contribuições menos 1% de comissão: 0,7% para a Kixi e 0,3% para os bancos.
+- O banco valida o salário de cada participante, e esse salário define a capacidade (o limite depende do nível de mercado).
+- O dinheiro passa pelo FLG (conta de custódia) e é gerido pela CLKC (Central de Liquidação) com um livro-razão de dupla entrada.
+
+**É poupança coletiva, não investimento.** Nunca usar “rendimento” nem “desempenho”.
+
+**Atores:** participante (app web e móvel), analista e supervisor do banco (Portal do Banco), e operador e Financeiro Kixi (Backoffice).
+
+## 2. Fontes de verdade
+
+| O quê | Onde |
+| --- | --- |
+| Requisitos: 61 RF, regras, NFR, arquitetura, API, testes TC-01 a TC-25, plano, questões em aberto | [requisitos-mvp.md](requisitos-mvp.md). A [versão online](https://claude.ai/artifact/CGxcjjJrFdBa37nvbZBan4) foi comparada a 29/10 e tem o mesmo texto |
+| Estado de cada RF | [rastreabilidade.md](rastreabilidade.md) |
+| Identidade visual: logótipo, cor, tipografia, motivos | [identidade/README.md](identidade/README.md) |
+| Ecrãs (40) | [mockups/README.md](mockups/README.md). Os HTML de `mockups/src/` são a especificação visual que se pode ler |
+| Figma | [Kixi Capital — Mockups do MVP](https://www.figma.com/design/n4kIIuXKzxVMOyHxjDzwVD), no plano Starter, com o limite de chamadas MCP esgotado em 29/10 |
+| Questões financeiras enviadas à equipa | [Claude Doc](https://claude.ai/artifact/UnRvAdpw6N8gdECcmxP7Pb) |
+| PDFs de origem: apresentação e inquérito | Fora do repositório, em `C:\Users\yango\Documents\work\SYYT\Cali\` |
+| Decisões de arquitetura | [adr/](adr/) |
+
+## 3. O que já existe
+
+### Backend (`back/`)
+
+O backend é um monólito modular em FastAPI (`src/kixi/modules/*`), com o gateway bancário isolado em `src/kixi_bank_gateway`. O Celery está em `src/kixi/workers`.
+
+**Domínio puro, feito e testado:**
+
+| O quê | Ficheiros | Teste |
+| --- | --- | --- |
+| Cálculo de cabeça e comissão | `liquidacao/domain.py` | TC-01, TC-02 |
+| Lançamentos de um ciclo | `liquidacao/lancamentos.py` | |
+| Razão: transações equilibradas, estorno, saldos | `razao/domain.py` | |
+| Elegibilidade por nível | `elegibilidade/domain.py` | TC-03 |
+| Sorteio auditável da ordem de recebimento | `candidaturas/ordem.py` | TC-08 |
+| Calendário de dias úteis | `liquidacao/calendario.py` | TC-21 |
+| Formato e validação de ficheiros bancários | `kixi_bank_gateway/formato.py` | TC-10 |
+| Dinheiro em cêntimos | `core/money.py` | |
+
+**Esqueleto:**
+- os endpoints de todos os módulos existem com o contrato da secção 11 e devolvem 501;
+- os `service.py` não têm casos de uso;
+- não há migração inicial;
+- as tarefas agendadas, o SFTP/PGP, o 2FA/OTP e a cifragem por campo estão por fazer.
+
+**Verificação a 29/10:** `pytest -q` dá 27 testes a passar, e `ruff` e `lint-imports` passam (3 contratos respeitados).
+
+### Frontend (`front/`)
+
+O frontend é um pub workspace com Melos: 3 apps (`kixi_app`, `kixi_banco`, `kixi_backoffice`) e 2 pacotes (`kixi_core`, `kixi_ui`).
+
+**Pronto:**
+- navegação: `KixiShell` com barra inferior no telemóvel e rail lateral na web, e go_router;
+- `kixi_core`: cliente Dio com `Idempotency-Key` nas escritas financeiras, sessão segura e modelos;
+- `kixi_ui`: `formatarKz`.
+
+**Tema `kixi_ui`:** já segue a identidade do PDF, com `KixiCores`, `KixiGradientes` e `KixiTema` em claro e escuro. A Plus Jakarta Sans está empacotada em `kixi_ui/fonts` (licença OFL). Os contrastes WCAG AA (RNF-17) são verificados em `test/tema_test.dart`.
+
+**Ecrãs:** todos são `KixiPaginaPorConstruir`, que mostra os RF que o ecrã cobre. O router ainda não redireciona para `/entrar` sem sessão (`TODO(auth)` em `kixi_app/lib/router.dart`).
+
+**Verificação a 29/10:** `flutter analyze` sem problemas, `dart format` sem alterações e todos os testes a passar.
+
+## 4. Ecrãs → requisitos → código
+
+Os mockups estão em `docs/mockups/src/`. Cada ecrã novo deve seguir o mockup correspondente e usar só os tokens do `kixi_ui`, sem cores hexadecimais soltas.
+
+### App do participante (`kixi_app`)
+
+| Mockup | RF | Pasta no Flutter |
+| --- | --- | --- |
+| 01 Boas-vindas · 02 Entrar · 03 Código 2FA | AUT-03, AUT-05 | `features/auth` |
+| 04–05 Abrir conta (dados, banco e consentimentos) | AUT-01, AUT-02, AUT-06 | `features/auth` (registo) |
+| 06 Validação bancária pendente | ONB-01, ONB-05 | `features/auth` ou `onboarding` |
+| 07 Mercado · 08 Detalhe · 18 Sem resultados e sem ligação | MKT-03 a MKT-05 | `features/mercado` |
+| 09 Escolher meses · 10 Candidatura enviada · 17 Erro de capacidade | CAN-01 a CAN-03 | `features/mercado` |
+| 11 Carteira | CAR-01, CAR-02, FAT-02 | `features/carteira` |
+| 12 Ordens em curso · 13 Calendário | CAR-03, ORD-02 | `features/ordens` |
+| 14 Mandato de débito | CAN-07 | `features/ordens` |
+| 15 Notificações · 16 Perfil e segurança | NOT-01, NOT-03, AUT-03, AUT-04 | `features/perfil` |
+| 19 Mercado e 20 Carteira na web | as mesmas | layout largo do `KixiShell` |
+
+### Portal do Banco (`kixi_banco`)
+
+| Mockup | RF | Pasta no Flutter |
+| --- | --- | --- |
+| B01 Entrar com 2FA · B02 Painel | BKO-07 | `features/auth` |
+| B03–B04 Validações de clientes | ONB-02, ONB-04, BKO-01 | `features/validacoes` |
+| B05–B06 Candidaturas e rejeição | CAN-04, CAN-05, BKO-01 | `features/candidaturas` |
+| B07–B08 Ciclos e falhas | BKO-02, LIQ-05 | `features/ciclos` |
+
+### Backoffice (`kixi_backoffice`)
+
+| Mockup | RF | Pasta no Flutter |
+| --- | --- | --- |
+| O01 Painel | BKO-04, BKO-05 | painel |
+| O02–O04 Kixikilas: lista, criação, ordem sorteada | MKT-01, MKT-02, MKT-06, ORD-01, ORD-04 | `features/kixikilas` |
+| O05–O06 Lotes e aprovação com 2FA | LIQ-01, LIQ-03, LIQ-04, LIQ-07 | `features/lotes` |
+| O07 Exceções | LIQ-05, regra 6.5 | `features/excecoes` |
+| O08 Razão e balancete | RAZ-04, RAZ-05 | `features/razao` |
+| O09 Auditoria | BKO-06 | `features/auditoria` |
+| O10 Parâmetros versionados | BKO-03 | `features/parametros` |
+
+## 5. Próximos passos
+
+O plano tem 7 sprints de 2 semanas (secção 15). Estamos no **S0: infraestrutura, CI/CD e login**.
+
+1. **Persistência base:**
+   - migração Alembic inicial com `identidade`, `parametros`, `auditoria` e `razao`;
+   - os triggers de imutabilidade do razão (ver `back/migrations/versions/README.md`);
+   - os testes de integração com Testcontainers.
+2. **Auditoria transversal (RF-BKO-06):** registar quem, o quê, quando, de onde, e o antes e depois de cada escrita, sem dados pessoais.
+3. **Conta e autenticação no backend (RF-AUT-01 a 05):**
+   - registo e OTP;
+   - login com 2FA (TOTP ou SMS);
+   - bloqueio ao fim de 5 tentativas;
+   - recuperação de palavra-passe;
+   - JWT e Argon2 (já em `core/security.py`);
+   - BI, NIF e n.º de conta cifrados por campo.
+4. **Autenticação no Flutter:**
+   - mockups 01 a 05 no `kixi_app` e B01 no `kixi_banco`;
+   - redirecionar para `/entrar` sem sessão.
+5. **Depois:**
+
+   | Sprint | Âmbito |
+   | --- | --- |
+   | S1 | Validação bancária (ONB) e ecrãs B03–B04 |
+   | S2 | Mercado, candidaturas e limites |
+   | S3 | Portal do banco e ordem de recebimento |
+   | S4 | Razão, CLKC e gateway |
+   | S5 | Carteira, notificações e taxa anual |
+   | S6 | Desempenho e segurança |
+
+**Em cada RF:**
+1. Usa o agente `produto-requisitos` para confirmar o âmbito.
+2. Implementa com o agente da área.
+3. Escreve o teste TC-xx.
+4. Atualiza a `rastreabilidade.md`.
+5. Pede revisão ao `revisor-seguranca` se o RF tocar em autenticação, dinheiro ou dados pessoais.
+
+## 6. Bloqueios e pendentes fora do código
+
+**Questões em aberto (secção 16 dos requisitos).** Quatro bloqueiam o S4 (liquidação):
+- incumprimento;
+- banco piloto e canal;
+- banco de custódia do FLG;
+- datas.
+
+Até haver resposta, usa os valores por omissão de `parametros/domain.py`, marca `# a confirmar` e avisa.
+
+**Figma.** O MCP do Figma está limitado pelo plano Starter. Para consultar ecrãs, usa primeiro os HTML locais e guarda as chamadas ao Figma para o que só existe lá.
+
+**Ícone da app.** O ícone oficial está em `docs/identidade/logos/kixi-icone-app.svg`, mas ainda não foi aplicado aos `mipmap` do Android nem ao `AppIcon` do iOS.
+
+## 7. Como verificar
+
+```bash
+# backend (a partir de back/)
+.venv/Scripts/python -m pytest -q
+.venv/Scripts/ruff check src tests
+.venv/Scripts/lint-imports
+# frontend (a partir de front/)
+flutter analyze
+dart format --output=none --set-exit-if-changed .
+dart run melos test
+# mockups e logótipos (a partir da raiz)
+python docs/mockups/src/construir.py
+python docs/identidade/src/logos.py
+```
+
+O CI (`.github/workflows/ci.yml`) corre estes passos e mais os seguintes:
+- `bandit`;
+- `pip-audit`;
+- os testes `-m integration`;
+- o build web do `kixi_app`.
+
+O `mypy` ainda não bloqueia o CI.

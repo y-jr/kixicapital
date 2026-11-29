@@ -5,36 +5,36 @@
   <div class="principal">
     {{topo-d:bo}}
     <div class="area">
-      <div class="cab-pag"><div><h1>Painel de operações</h1><p>Piloto com o BAI · dados de 29/10/2026, 10:20</p></div><div class="filtros"><span class="chip sel">Outubro</span><span class="chip">Trimestre</span></div></div>
-      <div class="kpis">
-        <div class="kpi"><span class="rot">Kixikilas ativas</span><span class="valor-g">24</span><span class="peq suave">3 a encher · 1 suspensa</span></div>
-        <div class="kpi"><span class="rot">Participantes validados</span><span class="valor-g">132</span><span class="peq positivo forte">Meta do piloto: 100</span></div>
-        <div class="kpi"><span class="rot">Cabeças pagas em outubro</span><span class="valor-g" style="font-size:26px">21.600.000,00</span><span class="peq suave">Kz · 100% na data (D0 26/10)</span></div>
-        <div class="kpi"><span class="rot">Balancete de ontem</span><span class="valor-g positivo" style="font-size:26px">Equilibrado</span><span class="peq suave">FLG = extrato do banco de custódia</span></div>
+      <div class="cab-pag"><div><h1>Painel de operações</h1><p>Piloto com o BAI · dados de 29/10/2026, 10:20</p></div><div class="seg" style="width:240px"><div class="sel">Outubro</div><div>Trimestre</div></div></div>
+      <div class="grelha4">
+        <div class="kpi"><div class="topo-k"><span class="qico">{{i:grupo:20}}</span><span class="var">{{i:saida-s:12}}+6</span></div><span class="num-g">24</span><span class="rot">Kixikilas ativas</span></div>
+        <div class="kpi"><div class="topo-k"><span class="qico">{{i:pessoa:20}}</span><span class="var">meta 100</span></div><span class="num-g">132</span><span class="rot">Participantes validados</span></div>
+        <div class="cartao destaque col8" style="padding:18px">{{facetas:220:150}}<div class="topo-k fila" style="justify-content:space-between;position:relative"><span class="qico vidro" style="color:#FFFFFF">{{i:carteira:20}}</span><span class="var" style="background:rgba(255,255,255,.18);color:#FFFFFF">{{i:saida-s:12}}+52%</span></div><span class="num-g" style="font-size:26px;position:relative">21.600.000,00</span><span class="rot" style="color:rgba(255,255,255,.85);position:relative">Cabeças pagas em outubro · Kz</span></div>
+        <div class="kpi"><div class="topo-k"><span class="qico verde">{{i:livro:20}}</span><span class="var">{{i:visto:12}}ontem</span></div><span class="num-g positivo" style="font-size:26px">Equilibrado</span><span class="rot">Balancete · FLG = extrato</span></div>
       </div>
       <div class="duas" style="grid-template-columns:1.4fr 1fr">
         <div class="painel-lat">
-          <div class="linha"><span class="titulo-sec">Cabeças pagas por mês</span><span class="peq suave">milhões de Kz</span></div>
+          <div class="linha"><span class="t-sec">Cabeças pagas por mês</span><span class="peq suave">milhões de Kz</span></div>
           <div class="grafico">
             <div class="bc"><span class="peq forte">2,0</span><i style="height:18%"></i><span class="peq suave">Jun</span></div>
             <div class="bc"><span class="peq forte">3,1</span><i style="height:28%"></i><span class="peq suave">Jul</span></div>
             <div class="bc"><span class="peq forte">8,6</span><i style="height:55%"></i><span class="peq suave">Ago</span></div>
             <div class="bc"><span class="peq forte">14,2</span><i style="height:72%"></i><span class="peq suave">Set</span></div>
-            <div class="bc at"><span class="peq forte">21,6</span><i style="height:100%"></i><span class="peq suave">Out</span></div>
+            <div class="bc at"><span class="peq forte positivo">21,6</span><i style="height:100%"></i><span class="peq forte">Out</span></div>
           </div>
           <div class="sep"></div>
           <div class="grelha3" style="gap:12px">
-            <div class="col"><span class="peq suave">Receita Kixi (0,7%)</span><span class="forte">151.200,00 Kz</span></div>
-            <div class="col"><span class="peq suave">Parte dos bancos (0,3%)</span><span class="forte">64.800,00 Kz</span></div>
-            <div class="col"><span class="peq suave">Taxas anuais cobradas</span><span class="forte">132.000,00 Kz</span></div>
+            <div class="col"><span class="rot">Receita Kixi · 0,7%</span><span class="forte">151.200,00 Kz</span></div>
+            <div class="col"><span class="rot">Parte dos bancos · 0,3%</span><span class="forte">64.800,00 Kz</span></div>
+            <div class="col"><span class="rot">Taxas anuais</span><span class="forte">132.000,00 Kz</span></div>
           </div>
         </div>
         <div class="painel-lat">
-          <div class="linha"><span class="titulo-sec">Requer atenção</span><span class="estado erro">5</span></div>
+          <div class="linha"><span class="t-sec">Requer atenção</span><span class="estado erro">5</span></div>
           <div class="mov"><span class="qico aviso">{{i:caixa:18}}</span><div class="col cresce"><span class="forte med">3 lotes por aprovar</span><span class="peq suave">Comissões de outubro e pagamentos BFA</span></div>{{i:seta-d:18}}</div>
           <div class="mov"><span class="qico mau">{{i:alerta:18}}</span><div class="col cresce"><span class="forte med">2 exceções abertas</span><span class="peq suave">K-1039 suspensa · retorno BIC atrasado</span></div>{{i:seta-d:18}}</div>
-          <div class="mov"><span class="qico azul">{{i:ajustes:18}}</span><div class="col cresce"><span class="forte med">Proposta de parâmetros v2</span><span class="peq suave">Taxa anual · aguarda 2.º operador</span></div>{{i:seta-d:18}}</div>
-          <div class="mov"><span class="qico azul">{{i:grupo:18}}</span><div class="col cresce"><span class="forte med">K-1053 em rascunho</span><span class="peq suave">Criada por Pedro Lopes · publicar</span></div>{{i:seta-d:18}}</div>
+          <div class="mov"><span class="qico">{{i:ajustes:18}}</span><div class="col cresce"><span class="forte med">Proposta de parâmetros v2</span><span class="peq suave">Taxa anual · aguarda 2.º operador</span></div>{{i:seta-d:18}}</div>
+          <div class="mov"><span class="qico">{{i:grupo:18}}</span><div class="col cresce"><span class="forte med">K-1053 em rascunho</span><span class="peq suave">Criada por Pedro Lopes · publicar</span></div>{{i:seta-d:18}}</div>
         </div>
       </div>
     </div>
@@ -48,17 +48,17 @@
     <div class="area">
       <div class="cab-pag"><div><h1>Kixikilas</h1><p>31 no total · 24 ativas</p></div><div class="fila"><div class="filtros"><span class="chip sel">Todas</span><span class="chip">A encher</span><span class="chip">Ativas</span><span class="chip">Suspensas</span><span class="chip">Rascunhos</span></div><span class="botao p">{{i:mais:18}}Nova kixikila</span></div></div>
       <div class="tab-wrap"><table class="tab">
-        <thead><tr><th>Ref.</th><th>Banco criador</th><th>Nível</th><th class="num">Contribuição</th><th>Participantes</th><th>Início</th><th>Ciclo</th><th>Estado</th></tr></thead>
+        <thead><tr><th>Ref.</th><th>Banco criador</th><th>Nível</th><th class="num">Contribuição (Kz)</th><th>Participantes</th><th>Início</th><th>Ciclo</th><th>Estado</th></tr></thead>
         <tbody>
-          <tr><td class="forte">K-1053</td><td>BAI</td><td>Secundário</td><td class="num">200.000,00</td><td>0 / 6</td><td>05/01/2027</td><td>—</td><td><span class="estado neutro">Rascunho · publicar</span></td></tr>
-          <tr><td class="forte">K-1052</td><td>BAI</td><td>Primário</td><td class="num">400.000,00</td><td>3 / 6</td><td>01/12/2026</td><td>—</td><td><span class="estado azul">Publicada</span></td></tr>
-          <tr><td class="forte">K-1048</td><td>BFA</td><td>Secundário</td><td class="num">180.000,00</td><td>4 / 5</td><td>15/12/2026</td><td>—</td><td><span class="estado azul">Publicada</span></td></tr>
-          <tr class="sel"><td class="forte">K-1045</td><td>BPC</td><td>Terciário</td><td class="num">100.000,00</td><td>6 / 6</td><td>01/12/2026</td><td>—</td><td><span class="estado azul">Ordem definida</span></td></tr>
-          <tr><td class="forte">K-1044</td><td>Atlântico</td><td>Terciário</td><td class="num">80.000,00</td><td>1 / 4</td><td>05/01/2027</td><td>—</td><td><span class="estado azul">Publicada</span></td></tr>
-          <tr><td class="forte">K-1041</td><td>BAI</td><td>Terciário</td><td class="num">150.000,00</td><td>6 / 6</td><td>01/08/2026</td><td>3 / 6</td><td><span class="estado ok">Ativa</span></td></tr>
-          <tr><td class="forte">K-1039</td><td>BIC</td><td>Terciário</td><td class="num">150.000,00</td><td>5 / 5</td><td>01/08/2026</td><td>3 / 5</td><td><span class="estado erro">Suspensa</span></td></tr>
-          <tr><td class="forte">K-1036</td><td>BFA</td><td>Terciário</td><td class="num">90.000,00</td><td>4 / 4</td><td>01/06/2026</td><td>4 / 4</td><td><span class="estado neutro">Concluída</span></td></tr>
-          <tr><td class="forte">K-1031</td><td>BAI</td><td>Secundário</td><td class="num">120.000,00</td><td>6 / 6</td><td>01/07/2026</td><td>4 / 6</td><td><span class="estado ok">Ativa</span></td></tr>
+          <tr><td class="forte">K-1053</td><td>BAI</td><td><span class="nivel sec">Secundário</span></td><td class="num">200.000,00</td><td>0 / 6</td><td>05/01/2027</td><td>—</td><td><span class="estado neutro">Rascunho · publicar</span></td></tr>
+          <tr><td class="forte">K-1052</td><td>BAI</td><td><span class="nivel prim">Primário</span></td><td class="num">400.000,00</td><td>3 / 6</td><td>01/12/2026</td><td>—</td><td><span class="estado azul">Publicada</span></td></tr>
+          <tr><td class="forte">K-1048</td><td>BFA</td><td><span class="nivel sec">Secundário</span></td><td class="num">180.000,00</td><td>4 / 5</td><td>15/12/2026</td><td>—</td><td><span class="estado azul">Publicada</span></td></tr>
+          <tr class="sel"><td class="forte">K-1045</td><td>BPC</td><td><span class="nivel">Terciário</span></td><td class="num">100.000,00</td><td>6 / 6</td><td>01/12/2026</td><td>—</td><td><span class="estado azul">Ordem definida</span></td></tr>
+          <tr><td class="forte">K-1044</td><td>Atlântico</td><td><span class="nivel">Terciário</span></td><td class="num">80.000,00</td><td>1 / 4</td><td>05/01/2027</td><td>—</td><td><span class="estado azul">Publicada</span></td></tr>
+          <tr><td class="forte">K-1041</td><td>BAI</td><td><span class="nivel">Terciário</span></td><td class="num">150.000,00</td><td>6 / 6</td><td>01/08/2026</td><td>3 / 6</td><td><span class="estado ok">Ativa</span></td></tr>
+          <tr><td class="forte">K-1039</td><td>BIC</td><td><span class="nivel">Terciário</span></td><td class="num">150.000,00</td><td>5 / 5</td><td>01/08/2026</td><td>3 / 5</td><td><span class="estado erro">Suspensa</span></td></tr>
+          <tr><td class="forte">K-1036</td><td>BFA</td><td><span class="nivel">Terciário</span></td><td class="num">90.000,00</td><td>4 / 4</td><td>01/06/2026</td><td>4 / 4</td><td><span class="estado neutro">Concluída</span></td></tr>
+          <tr><td class="forte">K-1031</td><td>BAI</td><td><span class="nivel sec">Secundário</span></td><td class="num">120.000,00</td><td>6 / 6</td><td>01/07/2026</td><td>4 / 6</td><td><span class="estado ok">Ativa</span></td></tr>
         </tbody>
       </table></div>
     </div>
@@ -70,10 +70,10 @@
   <div class="principal">
     {{topo-d:bo}}
     <div class="area">
-      <div class="fila suave med">{{i:voltar:16}}Kixikilas<span>/</span><span class="forte" style="color:#0F172A">Nova kixikila</span></div>
+      <div class="migalha">{{i:voltar:16}}Kixikilas<span>/</span><span class="forte" style="color:#051539">Nova kixikila</span></div>
       <div class="duas" style="grid-template-columns:1fr 440px">
         <div class="painel-lat" style="gap:18px">
-          <span class="titulo-sec">Definição</span>
+          <span class="t-sec">Definição</span>
           <div class="grelha2" style="gap:16px">
             <div class="campo"><label>Banco criador</label><div class="entrada">{{i:banco:18}}BPC — Banco de Poupança e Crédito<span class="cresce"></span>{{i:seta-d:18}}</div></div>
             <div class="campo"><label>Nível de mercado</label><div class="seg"><div>Primário</div><div>Secundário</div><div class="sel">Terciário</div></div></div>
@@ -86,15 +86,15 @@
           </div>
         </div>
         <div class="col16">
-          <div class="painel-lat">
-            <span class="titulo-sec">Pré-visualização do ciclo</span>
-            <div class="linha med"><span class="suave">Cabeça (6 × 100.000,00)</span><span class="forte">600.000,00</span></div>
-            <div class="linha med"><span class="suave">Comissão 1%</span><span class="forte">6.000,00</span></div>
-            <div class="linha med" style="padding-left:14px"><span class="suave">Kixi · 70%</span><span>4.200,00</span></div>
-            <div class="linha med" style="padding-left:14px"><span class="suave">Bancos envolvidos · 30%</span><span>1.800,00</span></div>
-            <div class="sep"></div>
-            <div class="linha"><span class="forte">Beneficiário recebe</span><span class="valor-m positivo">594.000,00 Kz</span></div>
-            <div class="linha med"><span class="suave">Duração</span><span class="forte">6 meses · dez 2026 a mai 2027</span></div>
+          <div class="cartao marinho col8" style="padding:20px">{{facetas:300:200}}{{montanhas:220:110}}
+            <span class="rot" style="color:#9FB2DD;position:relative">Pré-visualização do ciclo</span>
+            <div class="linha med" style="position:relative"><span class="claro-70">Cabeça (6 × 100.000,00)</span><span class="forte">600.000,00</span></div>
+            <div class="linha med" style="position:relative"><span class="claro-70">Comissão 1%</span><span class="forte">6.000,00</span></div>
+            <div class="linha med" style="padding-left:14px;position:relative"><span class="claro-70">Kixi · 70%</span><span>4.200,00</span></div>
+            <div class="linha med" style="padding-left:14px;position:relative"><span class="claro-70">Bancos envolvidos · 30%</span><span>1.800,00</span></div>
+            <div style="height:1px;background:rgba(255,255,255,.16);position:relative"></div>
+            <div class="linha" style="position:relative"><span class="forte">Beneficiário recebe</span><span class="num-m menta">594.000,00 Kz</span></div>
+            <div class="linha med" style="position:relative"><span class="claro-70">Duração</span><span class="forte">6 meses · dez 2026 a mai 2027</span></div>
           </div>
           <div class="caixa caixa-aviso">{{i:olho:18}}<span><b>Quatro olhos:</b> depois de guardada, a kixikila só fica visível no mercado quando outro operador a publicar.</span></div>
           <div class="cresce"></div>
@@ -110,28 +110,28 @@
   <div class="principal">
     {{topo-d:bo}}
     <div class="area">
-      <div class="fila suave med">{{i:voltar:16}}Kixikilas<span>/</span><span class="forte" style="color:#0F172A">K-1045</span></div>
+      <div class="migalha">{{i:voltar:16}}Kixikilas<span>/</span><span class="forte" style="color:#051539">K-1045</span></div>
       <div class="cab-pag"><div><h1>K-1045 · BPC · Terciário</h1><p>100.000,00 Kz/mês · 6 participantes · início 01/12/2026</p></div><div class="fila"><span class="estado azul">Ordem definida</span><span class="estado pend">4 de 6 mandatos aceites</span></div></div>
       <div class="duas" style="grid-template-columns:1fr 400px">
-        <div class="tab-wrap"><table class="tab">
+        <div class="tab-wrap" style="align-self:flex-start"><table class="tab">
           <thead><tr><th>Posição</th><th>Recebe em</th><th>Participante</th><th>Banco</th><th>Preferências</th><th>Mandato</th></tr></thead>
           <tbody>
-            <tr><td class="forte">1</td><td>28/12/2026 <span class="peq suave">(25 = Natal)</span></td><td>Rui Quintas</td><td>BPC</td><td>1</td><td><span class="estado ok">Aceite</span></td></tr>
-            <tr><td class="forte">2</td><td>25/01/2027</td><td>Teresa Neto</td><td>BAI</td><td>1, 2</td><td><span class="estado ok">Aceite</span></td></tr>
-            <tr class="sel"><td class="forte">3</td><td>25/02/2027</td><td>Joana Tchikuteni</td><td>BAI</td><td>1, 3 <span class="peq suave">(2.ª escolha)</span></td><td><span class="estado pend">Por assinar</span></td></tr>
-            <tr><td class="forte">4</td><td>25/03/2027</td><td>Hélder Paulo</td><td>BPC</td><td>4</td><td><span class="estado ok">Aceite</span></td></tr>
-            <tr><td class="forte">5</td><td>26/04/2027 <span class="peq suave">(25 = dom.)</span></td><td>Fátima Lussati</td><td>BFA</td><td>6, 5</td><td><span class="estado ok">Aceite</span></td></tr>
-            <tr><td class="forte">6</td><td>25/05/2027</td><td>Miguel Ndala</td><td>BPC</td><td>2, 6</td><td><span class="estado pend">Por assinar</span></td></tr>
+            <tr><td>{{separador-p:1}}</td><td>28/12/2026 <span class="peq suave">(25 = Natal)</span></td><td class="forte">Rui Quintas</td><td>BPC</td><td>1</td><td><span class="estado ok">Aceite</span></td></tr>
+            <tr><td>{{separador-p:2}}</td><td>25/01/2027</td><td class="forte">Teresa Neto</td><td>BAI</td><td>1, 2</td><td><span class="estado ok">Aceite</span></td></tr>
+            <tr class="sel"><td>{{separador-p:3}}</td><td>25/02/2027</td><td class="forte">Joana Tchikuteni</td><td>BAI</td><td>1, 3 <span class="peq suave">(2.ª escolha)</span></td><td><span class="estado pend">Por assinar</span></td></tr>
+            <tr><td>{{separador-p:4}}</td><td>25/03/2027</td><td class="forte">Hélder Paulo</td><td>BPC</td><td>4</td><td><span class="estado ok">Aceite</span></td></tr>
+            <tr><td>{{separador-p:5}}</td><td>26/04/2027 <span class="peq suave">(25 = dom.)</span></td><td class="forte">Fátima Lussati</td><td>BFA</td><td>6, 5</td><td><span class="estado ok">Aceite</span></td></tr>
+            <tr><td>{{separador-p:6}}</td><td>25/05/2027</td><td class="forte">Miguel Ndala</td><td>BPC</td><td>2, 6</td><td><span class="estado pend">Por assinar</span></td></tr>
           </tbody>
         </table></div>
         <div class="col16">
           <div class="painel-lat">
-            <div class="fila">{{i:dado:20}}<span class="titulo-sec">Sorteio auditável</span></div>
+            <div class="fila"><span class="qico">{{i:dado:20}}</span><span class="t-sec">Sorteio auditável</span></div>
             <dl class="dd" style="grid-template-columns:110px 1fr"><dt>Fecho</dt><dd>20/11/2026</dd><dt>Semente</dt><dd class="mono" style="font-weight:500">9f2c7a41…08be41a3</dd><dt>Ordem</dt><dd>Quintas, Neto, Ndala, Tchikuteni, Paulo, Lussati</dd><dt>Satisfeitas</dt><dd>6 de 6 na 1.ª ou 2.ª escolha</dd></dl>
             <div class="botao sec p">{{i:atualizar:18}}Reproduzir sorteio</div>
           </div>
           <div class="painel-lat">
-            <span class="titulo-sec">Bancos envolvidos</span>
+            <span class="t-sec">Bancos envolvidos</span>
             <div class="linha med"><span>BPC (criador)</span><span class="forte">3 participantes</span></div>
             <div class="linha med"><span>BAI</span><span class="forte">2 participantes</span></div>
             <div class="linha med"><span>BFA</span><span class="forte">1 participante</span></div>
@@ -152,11 +152,11 @@
       <div class="tab-wrap"><table class="tab">
         <thead><tr><th>Lote</th><th>Banco</th><th>Tipo</th><th class="num">Registos</th><th class="num">Total (Kz)</th><th>Gerado</th><th>Estado</th><th></th></tr></thead>
         <tbody>
-          <tr class="sel"><td class="mono forte">L-2026-10-0031</td><td>Vários (4)</td><td>Comissões aos bancos</td><td class="num">4</td><td class="num forte">64.800,00</td><td>kixi-worker · 28/10 23:40</td><td><span class="estado pend">Por aprovar</span></td><td><span class="botao p">Rever</span></td></tr>
-          <tr><td class="mono forte">L-2026-10-0032</td><td>BFA</td><td>Pagamentos</td><td class="num">3</td><td class="num forte">2.673.000,00</td><td>kixi-worker · 29/10 08:00</td><td><span class="estado pend">Por aprovar</span></td><td><span class="botao p">Rever</span></td></tr>
-          <tr><td class="mono forte">L-2026-10-0033</td><td>BAI</td><td>Taxas anuais</td><td class="num">12</td><td class="num forte">12.000,00</td><td>kixi-worker · 29/10 05:30</td><td><span class="estado pend">Por aprovar</span></td><td><span class="botao p">Rever</span></td></tr>
+          <tr class="sel"><td class="mono forte">L-2026-10-0031</td><td>Vários (4)</td><td>Comissões aos bancos</td><td class="num">4</td><td class="num forte">64.800,00</td><td>kixi-worker · 28/10 23:40</td><td><span class="estado pend">Por aprovar</span></td><td><span class="botao pp">Rever</span></td></tr>
+          <tr><td class="mono forte">L-2026-10-0032</td><td>BFA</td><td>Pagamentos</td><td class="num">3</td><td class="num forte">2.673.000,00</td><td>kixi-worker · 29/10 08:00</td><td><span class="estado pend">Por aprovar</span></td><td><span class="botao pp">Rever</span></td></tr>
+          <tr><td class="mono forte">L-2026-10-0033</td><td>BAI</td><td>Taxas anuais</td><td class="num">12</td><td class="num forte">12.000,00</td><td>kixi-worker · 29/10 05:30</td><td><span class="estado pend">Por aprovar</span></td><td><span class="botao pp">Rever</span></td></tr>
           <tr><td class="mono forte">L-2026-10-0030</td><td>BAI</td><td>Pagamentos</td><td class="num">12</td><td class="num forte">10.692.000,00</td><td>kixi-worker · 26/10 08:00</td><td><span class="estado ok">Reconciliado</span></td><td>{{i:seta-d:18}}</td></tr>
-          <tr><td class="mono forte">L-2026-10-0029</td><td>BIC</td><td>Cobrança</td><td class="num">9</td><td class="num forte">1.230.000,00</td><td>kixi-worker · 19/10 06:00</td><td><span class="estado pend">Retorno atrasado</span></td><td>{{i:seta-d:18}}</td></tr>
+          <tr><td class="mono forte">L-2026-10-0029</td><td>BIC</td><td>Cobrança</td><td class="num">9</td><td class="num forte">1.230.000,00</td><td>kixi-worker · 19/10 06:00</td><td><span class="estado erro">Retorno atrasado</span></td><td>{{i:seta-d:18}}</td></tr>
           <tr><td class="mono forte">L-2026-10-0028</td><td>BAI</td><td>Cobrança</td><td class="num">41</td><td class="num forte">6.150.000,00</td><td>kixi-worker · 19/10 06:00</td><td><span class="estado ok">Reconciliado</span></td><td>{{i:seta-d:18}}</td></tr>
           <tr><td class="mono forte">L-2026-10-0027</td><td>BFA</td><td>Cobrança</td><td class="num">18</td><td class="num forte">2.430.000,00</td><td>kixi-worker · 19/10 06:00</td><td><span class="estado ok">Reconciliado</span></td><td>{{i:seta-d:18}}</td></tr>
         </tbody>
@@ -171,26 +171,25 @@
   <div class="principal">
     {{topo-d:bo}}
     <div class="area"><div class="cab-pag"><div><h1>Lotes</h1><p>Instruções enviadas aos bancos pelo gateway (SFTP · PGP).</p></div></div><div class="tab-wrap" style="height:460px"></div></div>
-
   </div>
-    <div class="sobrepor"></div>
-    <div class="dialogo" style="width:560px;left:580px;top:120px">
-      <div class="linha"><span style="font-size:20px;font-weight:700">Aprovar lote L-2026-10-0031</span><div class="icbtn">{{i:x:18}}</div></div>
-      <span class="suave med">Repartição da comissão de outubro pelos bancos (0,3% das cabeças pagas).</span>
-      <div class="tab-wrap"><table class="tab">
-        <thead><tr><th>Banco</th><th>Referência</th><th class="num">Valor (Kz)</th></tr></thead>
-        <tbody>
-          <tr><td>BAI</td><td class="mono">com:2026-10:BAI</td><td class="num">23.400,00</td></tr>
-          <tr><td>BFA</td><td class="mono">com:2026-10:BFA</td><td class="num">16.200,00</td></tr>
-          <tr><td>BIC</td><td class="mono">com:2026-10:BIC</td><td class="num">14.400,00</td></tr>
-          <tr><td>BPC</td><td class="mono">com:2026-10:BPC</td><td class="num">10.800,00</td></tr>
-        </tbody>
-        <tfoot><tr><td colspan="2">4 registos</td><td class="num">64.800,00</td></tr></tfoot>
-      </table></div>
-      <div class="caixa caixa-ok">{{i:visto:18}}<span>Bate com o razão: conta “Comissão a pagar aos bancos” = 64.800,00 Kz.</span></div>
-      <div class="campo"><label>Código da aplicação autenticadora</label><div class="entrada foco"><span class="mono" style="font-size:16px;letter-spacing:.3em">508 21</span></div><span class="ajuda">Gerado por kixi-worker. Quem gera ou cria um lote não o pode aprovar.</span></div>
-      <div class="linha"><span class="cresce"></span><span class="botao sec p">Cancelar</span><span class="botao p">{{i:envio:18}}Aprovar e enviar</span></div>
-    </div>
+  <div class="sobrepor"></div>
+  <div class="dialogo" style="width:560px;left:592px;top:110px">
+    <div class="linha"><span style="font-size:20px;font-weight:800">Aprovar lote L-2026-10-0031</span><div class="icbtn">{{i:x:18}}</div></div>
+    <span class="suave med">Repartição da comissão de outubro pelos bancos (0,3% das cabeças pagas).</span>
+    <div class="tab-wrap" style="box-shadow:none"><table class="tab">
+      <thead><tr><th>Banco</th><th>Referência</th><th class="num">Valor (Kz)</th></tr></thead>
+      <tbody>
+        <tr><td>BAI</td><td class="mono">com:2026-10:BAI</td><td class="num">23.400,00</td></tr>
+        <tr><td>BFA</td><td class="mono">com:2026-10:BFA</td><td class="num">16.200,00</td></tr>
+        <tr><td>BIC</td><td class="mono">com:2026-10:BIC</td><td class="num">14.400,00</td></tr>
+        <tr><td>BPC</td><td class="mono">com:2026-10:BPC</td><td class="num">10.800,00</td></tr>
+      </tbody>
+      <tfoot><tr><td colspan="2">4 registos</td><td class="num">64.800,00</td></tr></tfoot>
+    </table></div>
+    <div class="caixa caixa-ok">{{i:visto:18}}<span>Bate com o razão: conta “Comissão a pagar aos bancos” = 64.800,00 Kz.</span></div>
+    <div class="campo"><label>Código da aplicação autenticadora</label><div class="entrada foco">{{i:chave:18}}<span class="mono" style="font-size:16px;letter-spacing:.3em">508 21</span></div><span class="ajuda">Gerado por kixi-worker. Quem gera ou cria um lote não o pode aprovar.</span></div>
+    <div class="linha"><span class="cresce"></span><span class="botao sec p">Cancelar</span><span class="botao p">{{i:envio:18}}Aprovar e enviar</span></div>
+  </div>
 </section>
 
 <section class="ecra desk" data-nome="O07 · Exceções">
@@ -210,14 +209,14 @@
           </tbody>
         </table></div>
         <div class="painel-lat">
-          <div class="linha"><span class="titulo-sec">EX-0012 · Contribuição em falta</span><span class="estado erro">Aberta</span></div>
+          <div class="linha"><span class="t-sec">EX-0012 · Contribuição em falta</span><span class="estado erro">Aberta</span></div>
           <dl class="dd" style="grid-template-columns:130px 1fr"><dt>Kixikila</dt><dd>K-1039 · BIC · ciclo 3 de 5</dd><dt>Participante</dt><dd>Domingos Tati · BIC</dd><dt>Valor</dt><dd>150.000,00 Kz</dd><dt>Efeito</dt><dd class="vermelho">Pagamento de 742.500,00 Kz suspenso</dd><dt>Responsável</dt><dd>Ana Neto</dd></dl>
           <div class="sep"></div>
           <div class="tl"><div class="m"><span class="b at"></span><span class="t"></span></div><div class="c"><div class="forte med">26/10 08:00 · aberta automaticamente</div><div class="peq suave">Retorno do BIC: recusado · saldo insuficiente</div></div></div>
           <div class="tl"><div class="m"><span class="b"></span><span class="t"></span></div><div class="c"><div class="forte med">26/10 09:15 · BIC notificado</div><div class="peq suave">E-mail e alerta no portal do banco</div></div></div>
           <div class="tl"><div class="m"><span class="b"></span></div><div class="c"><div class="forte med">27/10 · participante bloqueado</div><div class="peq suave">Sem novas candidaturas até regularizar</div></div></div>
           <div class="caixa caixa-aviso">{{i:info:18}}<span>Quem cobre um incumprimento definitivo ainda está por decidir (questão em aberto n.º 1).</span></div>
-          <div class="fila"><span class="botao sec cresce">Escalar ao banco</span><span class="botao cresce">Registar crédito recebido</span></div>
+          <div class="fila"><span class="botao sec cresce">Escalar ao banco</span><span class="botao cresce">Registar crédito</span></div>
         </div>
       </div>
     </div>
@@ -276,7 +275,7 @@
           </tbody>
         </table></div>
         <div class="painel-lat">
-          <span class="titulo-sec">validou cliente</span>
+          <span class="t-sec">validou cliente</span>
           <dl class="dd" style="grid-template-columns:120px 1fr"><dt>Ator</dt><dd>Carlos Mendes (BAI)</dd><dt>Quando</dt><dd>29/10/2026 09:52:31</dd><dt>IP</dt><dd class="mono">10.24.8.113</dd><dt>Correlação</dt><dd class="mono">req-5c1d9a</dd></dl>
           <span class="med forte">Alteração</span>
           <div class="cartao bloq mono" style="line-height:1.7">
@@ -312,10 +311,10 @@
           </tbody>
         </table></div>
         <div class="painel-lat">
-          <div class="linha"><span class="titulo-sec">Proposta v2</span><span class="estado pend">Aguarda 2.º operador</span></div>
+          <div class="linha"><span class="t-sec">Proposta v2</span><span class="estado pend">Aguarda 2.º operador</span></div>
           <span class="med suave">Proposta por Pedro Lopes a 28/10/2026 17:05 · entra em vigor a 01/12/2026</span>
           <div class="cartao bloq col8">
-            <div class="linha med"><span class="forte">Taxa anual por utilizador</span></div>
+            <span class="med forte">Taxa anual por utilizador</span>
             <div class="fila med"><span class="vermelho" style="text-decoration:line-through">1.000,00 Kz</span>{{i:seta-d:16}}<span class="positivo forte">500,00 Kz</span></div>
           </div>
           <div class="campo"><label>Justificação</label><div class="entrada area-t">Alinhar com a resposta do inquérito financeiro (simulação 1). Aguarda confirmação da equipa Kixi.</div></div>

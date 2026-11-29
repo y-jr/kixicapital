@@ -1,16 +1,25 @@
 <!-- titulo: Kixi Capital — Portal do Banco -->
 
 <section class="ecra desk" data-nome="B01 · Entrar (operador do banco)">
-  <div class="escuro" style="width:620px;padding:56px;display:flex;flex-direction:column;justify-content:space-between">
-    <div class="logo" style="font-size:22px"><span class="logo-m">K</span>Kixi <b>Capital</b></div>
-    <div class="col16"><span style="font-size:40px;font-weight:700;line-height:1.15;letter-spacing:-.02em">Portal do Banco</span><span style="font-size:17px;color:#C7D2FE">Valide clientes, aprove candidaturas e acompanhe as contribuições de cada ciclo.</span></div>
-    <div class="fila" style="gap:10px;color:#A5B4FC">{{i:cadeado:18}}<span class="med">Acesso restrito a colaboradores autorizados. Todas as ações ficam registadas.</span></div>
+  <div class="painel-marca" style="width:640px;padding:56px;display:flex;flex-direction:column;gap:26px">
+    {{facetas:640:440}}{{montanhas:430:216}}
+    <div style="position:relative">{{logo:kixi-logo-negativo:44}}</div>
+    <span class="pilula-marca borda" style="position:relative;margin-top:48px">Portal do Banco</span>
+    <div class="t-display" style="font-size:40px;position:relative">Valide clientes e acompanhe <span class="menta">cada ciclo.</span></div>
+    <div class="col16" style="position:relative;margin-top:6px">
+      <span class="etiqueta"><span class="n">1</span><span class="pt"></span><span class="tr"></span><span class="cx">Validar clientes</span></span>
+      <span class="etiqueta"><span class="n">2</span><span class="pt"></span><span class="tr"></span><span class="cx">Aprovar candidaturas</span></span>
+      <span class="etiqueta"><span class="n">3</span><span class="pt"></span><span class="tr"></span><span class="cx">Acompanhar ciclos</span></span>
+    </div>
+    <div class="cresce"></div>
+    <div class="fila" style="gap:10px;color:#9FB2DD;position:relative">{{i:cadeado:18}}<span class="med">Acesso restrito a colaboradores autorizados. Todas as ações ficam registadas.</span></div>
   </div>
-  <div style="flex:1;display:flex;align-items:center;justify-content:center">
-    <div class="col16" style="width:400px">
-      <div class="col8"><span style="font-size:28px;font-weight:700">Entrar</span><span class="suave">Use as credenciais do seu banco.</span></div>
-      <div class="campo"><label>E-mail institucional</label><div class="entrada">carlos.mendes@bancobai.ao</div></div>
-      <div class="campo"><label>Palavra-passe</label><div class="entrada">••••••••••••</div></div>
+  <div style="flex:1;display:flex;align-items:center;justify-content:center;background:#FFFFFF;position:relative;overflow:hidden">
+    {{facetas-claras:420:260:id}}
+    <div class="col16" style="width:400px;position:relative">
+      <div class="col8"><span class="t-titulo" style="font-size:30px">Entrar</span><span class="suave">Use as credenciais do seu banco.</span></div>
+      <div class="campo"><label>E-mail institucional</label><div class="entrada">{{i:mensagem:18}}carlos.mendes@bancobai.ao</div></div>
+      <div class="campo"><label>Palavra-passe</label><div class="entrada">{{i:cadeado:18}}••••••••••••</div></div>
       <div class="campo"><label>Código da aplicação autenticadora</label><div class="entrada foco">{{i:chave:18}}<span class="mono" style="font-size:16px;letter-spacing:.3em">391 7</span></div><span class="ajuda">Dois fatores obrigatórios para todos os operadores.</span></div>
       <div class="botao">Entrar</div>
       <span class="centro med suave">Problemas no acesso? Contacte o supervisor do seu banco.</span>
@@ -24,22 +33,22 @@
     {{topo-d:banco}}
     <div class="area">
       <div class="cab-pag"><div><h1>Bom dia, Carlos</h1><p>BAI · quinta-feira, 29/10/2026</p></div><div class="botao sec p">{{i:descarregar:18}}Exportar relatório</div></div>
-      <div class="kpis">
-        <div class="kpi"><span class="rot">Validações pendentes</span><span class="valor-g">7</span><span class="peq vermelho forte">2 terminam o prazo hoje</span></div>
-        <div class="kpi"><span class="rot">Candidaturas pendentes</span><span class="valor-g">4</span><span class="peq suave">Prazo padrão: 2 dias úteis</span></div>
-        <div class="kpi"><span class="rot">Clientes ativos na Kixi</span><span class="valor-g">58</span><span class="peq positivo forte">+9 este mês</span></div>
-        <div class="kpi"><span class="rot">Ciclo de outubro</span><span class="valor-g">41/41</span><span class="peq positivo forte">Contribuições creditadas no FLG</span></div>
+      <div class="grelha4">
+        <div class="kpi"><div class="topo-k"><span class="qico mau">{{i:escudo:20}}</span><span class="var baixa">2 hoje</span></div><span class="num-g">7</span><span class="rot">Validações pendentes</span></div>
+        <div class="kpi"><div class="topo-k"><span class="qico aviso">{{i:grupo:20}}</span><span class="var">2 dias úteis</span></div><span class="num-g">4</span><span class="rot">Candidaturas pendentes</span></div>
+        <div class="kpi"><div class="topo-k"><span class="qico">{{i:pessoa:20}}</span><span class="var">{{i:saida-s:12}}+9</span></div><span class="num-g">58</span><span class="rot">Clientes ativos na Kixi</span></div>
+        <div class="kpi"><div class="topo-k"><span class="qico verde">{{i:visto:20}}</span><span class="var">100%</span></div><span class="num-g">41/41</span><span class="rot">Contribuições de outubro</span></div>
       </div>
       <div class="duas" style="grid-template-columns:1fr 1fr">
         <div class="painel-lat">
-          <div class="linha"><span class="titulo-sec">Prazos a terminar</span><span class="link med">Ver filas</span></div>
+          <div class="linha"><span class="t-sec">Prazos a terminar</span><span class="link med">Ver filas</span></div>
           <div class="mov"><span class="qico mau">{{i:relogio:18}}</span><div class="col cresce"><span class="forte med">Validação · Pedro Cassoma</span><span class="peq suave">Pedido 27/10 · termina hoje às 17:00</span></div><span class="estado erro">Hoje</span></div>
           <div class="mov"><span class="qico mau">{{i:relogio:18}}</span><div class="col cresce"><span class="forte med">Validação · Luísa Bento</span><span class="peq suave">Pedido 27/10 · termina hoje às 18:30</span></div><span class="estado erro">Hoje</span></div>
           <div class="mov"><span class="qico aviso">{{i:grupo:18}}</span><div class="col cresce"><span class="forte med">Candidatura · Joana Tchikuteni · K-1045</span><span class="peq suave">Pedido 29/10 · termina 03/11</span></div><span class="estado pend">2 dias</span></div>
           <div class="mov"><span class="qico aviso">{{i:grupo:18}}</span><div class="col cresce"><span class="forte med">Candidatura · Mário Dala · K-1048</span><span class="peq suave">Pedido 29/10 · termina 03/11</span></div><span class="estado pend">2 dias</span></div>
         </div>
         <div class="painel-lat">
-          <div class="linha"><span class="titulo-sec">Próximo ciclo · novembro</span><span class="estado neutro">Agendado</span></div>
+          <div class="linha"><span class="t-sec">Próximo ciclo · novembro</span><span class="estado neutro">Agendado</span></div>
           <div class="tl"><div class="m"><span class="b at"></span><span class="t"></span></div><div class="c"><div class="forte">18/11 · D−5 · lote de cobrança</div><div class="peq suave">43 débitos · 6.450.000,00 Kz a transferir para o FLG</div></div></div>
           <div class="tl"><div class="m"><span class="b"></span><span class="t"></span></div><div class="c"><div class="forte">24/11 · retorno do banco</div><div class="peq suave">Ficheiro de retorno por SFTP até às 18:00</div></div></div>
           <div class="tl"><div class="m"><span class="b"></span></div><div class="c"><div class="forte">25/11 · D0 · pagamento das cabeças</div><div class="peq suave">Crédito aos beneficiários pelo banco de custódia</div></div></div>
@@ -59,13 +68,13 @@
       <div class="tab-wrap"><table class="tab">
         <thead><tr><th>Cliente</th><th>BI</th><th>Conta</th><th>Salário</th><th>Pedido</th><th>Prazo</th><th>Estado</th><th></th></tr></thead>
         <tbody>
-          <tr><td><div class="fila"><span class="av">PC</span><span class="forte">Pedro Cassoma</span></div></td><td class="mono">00••••••LA032</td><td class="mono">0040 •••• 3321</td><td class="suave">Por validar</td><td>27/10 · 09:12</td><td class="vermelho forte">Hoje 17:00</td><td><span class="estado pend">Pendente</span></td><td>{{i:seta-d:18}}</td></tr>
-          <tr><td><div class="fila"><span class="av">LB</span><span class="forte">Luísa Bento</span></div></td><td class="mono">00••••••LA118</td><td class="mono">0040 •••• 0457</td><td class="suave">Por validar</td><td>27/10 · 10:30</td><td class="vermelho forte">Hoje 18:30</td><td><span class="estado pend">Pendente</span></td><td>{{i:seta-d:18}}</td></tr>
-          <tr class="sel"><td><div class="fila"><span class="av">JT</span><span class="forte">Joana Tchikuteni</span></div></td><td class="mono">00••••••LA041</td><td class="mono">0040 •••• 8901</td><td class="suave">Por validar</td><td>28/10 · 14:02</td><td>30/10 · 14:02</td><td><span class="estado pend">Em análise</span></td><td>{{i:seta-d:18}}</td></tr>
-          <tr><td><div class="fila"><span class="av">AK</span><span class="forte">António Kiala</span></div></td><td class="mono">00••••••LA207</td><td class="mono">0040 •••• 7710</td><td class="suave">Por validar</td><td>28/10 · 16:45</td><td>30/10 · 16:45</td><td><span class="estado pend">Pendente</span></td><td>{{i:seta-d:18}}</td></tr>
-          <tr><td><div class="fila"><span class="av">MN</span><span class="forte">Marta Nzinga</span></div></td><td class="mono">00••••••LA090</td><td class="mono">0040 •••• 1288</td><td class="suave">Por validar</td><td>29/10 · 08:20</td><td>03/11 · 08:20</td><td><span class="estado pend">Pendente</span></td><td>{{i:seta-d:18}}</td></tr>
-          <tr><td><div class="fila"><span class="av">EF</span><span class="forte">Edson Francisco</span></div></td><td class="mono">00••••••LA316</td><td class="mono">0040 •••• 5543</td><td class="suave">Por validar</td><td>29/10 · 09:05</td><td>03/11 · 09:05</td><td><span class="estado pend">Pendente</span></td><td>{{i:seta-d:18}}</td></tr>
-          <tr><td><div class="fila"><span class="av">RS</span><span class="forte">Rosa Sebastião</span></div></td><td class="mono">00••••••LA275</td><td class="mono">0040 •••• 9034</td><td class="suave">Por validar</td><td>29/10 · 11:48</td><td>03/11 · 11:48</td><td><span class="estado pend">Pendente</span></td><td>{{i:seta-d:18}}</td></tr>
+          <tr><td><div class="fila"><span class="av claro">PC</span><span class="forte">Pedro Cassoma</span></div></td><td class="mono">00••••••LA032</td><td class="mono">0040 •••• 3321</td><td class="suave">Por validar</td><td>27/10 · 09:12</td><td class="vermelho forte">Hoje 17:00</td><td><span class="estado pend">Pendente</span></td><td>{{i:seta-d:18}}</td></tr>
+          <tr><td><div class="fila"><span class="av claro">LB</span><span class="forte">Luísa Bento</span></div></td><td class="mono">00••••••LA118</td><td class="mono">0040 •••• 0457</td><td class="suave">Por validar</td><td>27/10 · 10:30</td><td class="vermelho forte">Hoje 18:30</td><td><span class="estado pend">Pendente</span></td><td>{{i:seta-d:18}}</td></tr>
+          <tr class="sel"><td><div class="fila"><span class="av">JT</span><span class="forte">Joana Tchikuteni</span></div></td><td class="mono">00••••••LA041</td><td class="mono">0040 •••• 8901</td><td class="suave">Por validar</td><td>28/10 · 14:02</td><td>30/10 · 14:02</td><td><span class="estado azul">Em análise</span></td><td>{{i:seta-d:18}}</td></tr>
+          <tr><td><div class="fila"><span class="av claro">AK</span><span class="forte">António Kiala</span></div></td><td class="mono">00••••••LA207</td><td class="mono">0040 •••• 7710</td><td class="suave">Por validar</td><td>28/10 · 16:45</td><td>30/10 · 16:45</td><td><span class="estado pend">Pendente</span></td><td>{{i:seta-d:18}}</td></tr>
+          <tr><td><div class="fila"><span class="av claro">MN</span><span class="forte">Marta Nzinga</span></div></td><td class="mono">00••••••LA090</td><td class="mono">0040 •••• 1288</td><td class="suave">Por validar</td><td>29/10 · 08:20</td><td>03/11 · 08:20</td><td><span class="estado pend">Pendente</span></td><td>{{i:seta-d:18}}</td></tr>
+          <tr><td><div class="fila"><span class="av claro">EF</span><span class="forte">Edson Francisco</span></div></td><td class="mono">00••••••LA316</td><td class="mono">0040 •••• 5543</td><td class="suave">Por validar</td><td>29/10 · 09:05</td><td>03/11 · 09:05</td><td><span class="estado pend">Pendente</span></td><td>{{i:seta-d:18}}</td></tr>
+          <tr><td><div class="fila"><span class="av claro">RS</span><span class="forte">Rosa Sebastião</span></div></td><td class="mono">00••••••LA275</td><td class="mono">0040 •••• 9034</td><td class="suave">Por validar</td><td>29/10 · 11:48</td><td>03/11 · 11:48</td><td><span class="estado pend">Pendente</span></td><td>{{i:seta-d:18}}</td></tr>
         </tbody>
       </table></div>
       <div class="caixa caixa-info" style="align-self:flex-start">{{i:info:18}}<span>A Kixi não pede salário ao cliente: o valor validado pelo banco é a única fonte para calcular a capacidade.</span></div>
@@ -78,32 +87,32 @@
   <div class="principal">
     {{topo-d:banco}}
     <div class="area">
-      <div class="fila suave med">{{i:voltar:16}}Validações<span>/</span><span class="forte" style="color:#0F172A">Joana Tchikuteni</span></div>
+      <div class="migalha">{{i:voltar:16}}Validações<span>/</span><span class="forte" style="color:#051539">Joana Tchikuteni</span></div>
       <div class="duas" style="grid-template-columns:1fr 460px">
         <div class="col16">
           <div class="painel-lat">
-            <div class="fila" style="gap:14px"><span class="av g">JT</span><div class="col"><span style="font-size:20px;font-weight:700">Joana Tchikuteni</span><span class="suave med">Conta Kixi KXC-2026-098341 · registo a 28/10/2026</span></div></div>
+            <div class="fila" style="gap:14px"><span class="av g">JT</span><div class="col"><span style="font-size:20px;font-weight:800">Joana Tchikuteni</span><span class="suave med">Conta Kixi KXC-2026-098341 · registo a 28/10/2026</span></div></div>
             <dl class="dd"><dt>Bilhete de identidade</dt><dd class="mono">004718263LA041</dd><dt>NIF</dt><dd class="mono">004718263LA041</dd><dt>Data de nascimento</dt><dd>14/03/1991</dd><dt>Telefone</dt><dd>+244 923 555 121</dd><dt>Conta indicada</dt><dd class="mono">0040 0000 1234 5678 901</dd></dl>
             <div class="caixa caixa-aviso">{{i:olho:18}}<span>Dados completos visíveis só para o BAI. Este acesso fica registado na auditoria.</span></div>
           </div>
           <div class="painel-lat">
-            <span class="titulo-sec">Verificações no core bancário</span>
-            <div class="linha"><div class="fila">{{i:visto:18}}<span>Titular da conta corresponde ao BI</span></div><span class="estado ok">Confirmado</span></div>
-            <div class="linha"><div class="fila">{{i:visto:18}}<span>Conta-salário ativa há mais de 6 meses</span></div><span class="estado ok">Confirmado</span></div>
-            <div class="linha"><div class="fila">{{i:visto:18}}<span>Sem incumprimentos registados</span></div><span class="estado ok">Confirmado</span></div>
+            <span class="t-sec">Verificações no core bancário</span>
+            <div class="linha"><div class="fila"><span class="positivo">{{i:visto:18}}</span><span>Titular da conta corresponde ao BI</span></div><span class="estado ok">Confirmado</span></div>
+            <div class="linha"><div class="fila"><span class="positivo">{{i:visto:18}}</span><span>Conta-salário ativa há mais de 6 meses</span></div><span class="estado ok">Confirmado</span></div>
+            <div class="linha"><div class="fila"><span class="positivo">{{i:visto:18}}</span><span>Sem incumprimentos registados</span></div><span class="estado ok">Confirmado</span></div>
           </div>
         </div>
         <div class="painel-lat">
-          <span class="titulo-sec">Decisão</span>
+          <span class="t-sec">Decisão</span>
           <div class="campo"><label>Salário mensal líquido validado</label><div class="entrada foco"><span class="forte">850.000,00</span><span class="cresce"></span><span class="suave">Kz</span></div><span class="ajuda">Média dos últimos 3 meses creditados.</span></div>
-          <div class="col8"><span class="med forte">Capacidade resultante</span>
-            <div class="linha med"><span class="suave">Terciário · 30%</span><span class="forte">255.000,00 Kz</span></div>
-            <div class="linha med"><span class="suave">Secundário · 40%</span><span class="forte">340.000,00 Kz</span></div>
-            <div class="linha med"><span class="suave">Primário · 50%</span><span class="forte">425.000,00 Kz</span></div>
+          <div class="cartao marinho col8" style="padding:16px">{{facetas:240:150}}<span class="rot" style="color:#9FB2DD;position:relative">Capacidade resultante</span>
+            <div class="linha med" style="position:relative"><span class="claro-70">Terciário · 30%</span><span class="forte menta">255.000,00 Kz</span></div>
+            <div class="linha med" style="position:relative"><span class="claro-70">Secundário · 40%</span><span class="forte menta">340.000,00 Kz</span></div>
+            <div class="linha med" style="position:relative"><span class="claro-70">Primário · 50%</span><span class="forte menta">425.000,00 Kz</span></div>
           </div>
-          <div class="campo"><label>Revalidar em</label><div class="entrada">30/10/2027</div></div>
+          <div class="campo"><label>Revalidar em</label><div class="entrada">{{i:cal:18}}30/10/2027</div></div>
           <div class="cresce"></div>
-          <div class="botao verde">{{i:visto:18}}Aprovar cliente</div>
+          <div class="botao">{{i:visto:18}}Aprovar cliente</div>
           <div class="botao perigo-sec">Rejeitar</div>
         </div>
       </div>
@@ -120,10 +129,10 @@
       <div class="tab-wrap"><table class="tab">
         <thead><tr><th>Cliente</th><th>Kixikila</th><th class="num">Contribuição</th><th>Compromisso global após adesão</th><th>Prazo</th><th>Decisão</th></tr></thead>
         <tbody>
-          <tr><td><div class="fila"><span class="av">JT</span><div class="col"><span class="forte">Joana Tchikuteni</span><span class="peq suave">Salário 850.000,00</span></div></div></td><td><div class="col"><span class="forte">K-1045 · BPC</span><span class="peq suave">Terciário · 6 meses</span></div></td><td class="num forte">100.000,00</td><td><div class="col8" style="width:240px"><div class="linha peq"><span>250.000,00 de 255.000,00</span><span class="forte">98%</span></div><div class="barra amarela"><i style="width:98%"></i></div></div></td><td>03/11</td><td><div class="fila"><span class="botao verde p">Aprovar</span><span class="botao perigo-sec p">Rejeitar</span></div></td></tr>
-          <tr><td><div class="fila"><span class="av">MD</span><div class="col"><span class="forte">Mário Dala</span><span class="peq suave">Salário 1.200.000,00</span></div></div></td><td><div class="col"><span class="forte">K-1048 · BFA</span><span class="peq suave">Secundário · 5 meses</span></div></td><td class="num forte">180.000,00</td><td><div class="col8" style="width:240px"><div class="linha peq"><span>180.000,00 de 480.000,00</span><span class="forte">38%</span></div><div class="barra"><i style="width:38%"></i></div></div></td><td>03/11</td><td><div class="fila"><span class="botao verde p">Aprovar</span><span class="botao perigo-sec p">Rejeitar</span></div></td></tr>
-          <tr><td><div class="fila"><span class="av">IC</span><div class="col"><span class="forte">Isabel Capita</span><span class="peq suave">Salário 640.000,00</span></div></div></td><td><div class="col"><span class="forte">K-1044 · Atlântico</span><span class="peq suave">Terciário · 4 meses</span></div></td><td class="num forte">80.000,00</td><td><div class="col8" style="width:240px"><div class="linha peq"><span>180.000,00 de 192.000,00</span><span class="forte">94%</span></div><div class="barra amarela"><i style="width:94%"></i></div></div></td><td>03/11</td><td><div class="fila"><span class="botao verde p">Aprovar</span><span class="botao perigo-sec p">Rejeitar</span></div></td></tr>
-          <tr><td><div class="fila"><span class="av">NJ</span><div class="col"><span class="forte">Nelson João</span><span class="peq suave">Salário 2.100.000,00</span></div></div></td><td><div class="col"><span class="forte">K-1052 · BAI</span><span class="peq suave">Primário · 6 meses</span></div></td><td class="num forte">400.000,00</td><td><div class="col8" style="width:240px"><div class="linha peq"><span>650.000,00 de 1.050.000,00</span><span class="forte">62%</span></div><div class="barra"><i style="width:62%"></i></div></div></td><td>03/11</td><td><div class="fila"><span class="botao verde p">Aprovar</span><span class="botao perigo-sec p">Rejeitar</span></div></td></tr>
+          <tr><td><div class="fila"><span class="av">JT</span><div class="col"><span class="forte">Joana Tchikuteni</span><span class="peq suave">Salário 850.000,00</span></div></div></td><td><div class="col"><span class="forte">K-1045 · BPC</span><span class="peq suave">Terciário · 6 meses</span></div></td><td class="num forte">100.000,00</td><td><div class="col8" style="width:240px"><div class="linha peq"><span>250.000,00 de 255.000,00</span><span class="forte">98%</span></div><div class="barra amarela"><i style="width:98%"></i></div></div></td><td>03/11</td><td><div class="fila"><span class="botao pp">Aprovar</span><span class="botao perigo-sec pp">Rejeitar</span></div></td></tr>
+          <tr><td><div class="fila"><span class="av claro">MD</span><div class="col"><span class="forte">Mário Dala</span><span class="peq suave">Salário 1.200.000,00</span></div></div></td><td><div class="col"><span class="forte">K-1048 · BFA</span><span class="peq suave">Secundário · 5 meses</span></div></td><td class="num forte">180.000,00</td><td><div class="col8" style="width:240px"><div class="linha peq"><span>180.000,00 de 480.000,00</span><span class="forte">38%</span></div><div class="barra"><i style="width:38%"></i></div></div></td><td>03/11</td><td><div class="fila"><span class="botao pp">Aprovar</span><span class="botao perigo-sec pp">Rejeitar</span></div></td></tr>
+          <tr><td><div class="fila"><span class="av claro">IC</span><div class="col"><span class="forte">Isabel Capita</span><span class="peq suave">Salário 640.000,00</span></div></div></td><td><div class="col"><span class="forte">K-1044 · Atlântico</span><span class="peq suave">Terciário · 4 meses</span></div></td><td class="num forte">80.000,00</td><td><div class="col8" style="width:240px"><div class="linha peq"><span>180.000,00 de 192.000,00</span><span class="forte">94%</span></div><div class="barra amarela"><i style="width:94%"></i></div></div></td><td>03/11</td><td><div class="fila"><span class="botao pp">Aprovar</span><span class="botao perigo-sec pp">Rejeitar</span></div></td></tr>
+          <tr><td><div class="fila"><span class="av claro">NJ</span><div class="col"><span class="forte">Nelson João</span><span class="peq suave">Salário 2.100.000,00</span></div></div></td><td><div class="col"><span class="forte">K-1052 · BAI</span><span class="peq suave">Primário · 6 meses</span></div></td><td class="num forte">400.000,00</td><td><div class="col8" style="width:240px"><div class="linha peq"><span>650.000,00 de 1.050.000,00</span><span class="forte">62%</span></div><div class="barra"><i style="width:62%"></i></div></div></td><td>04/11</td><td><div class="fila"><span class="botao pp">Aprovar</span><span class="botao perigo-sec pp">Rejeitar</span></div></td></tr>
         </tbody>
       </table></div>
       <div class="caixa caixa-info" style="align-self:flex-start">{{i:info:18}}<span>O compromisso global soma as kixikilas do cliente em todos os bancos. A Kixi já recusou automaticamente quem excede o limite.</span></div>
@@ -139,23 +148,22 @@
       <div class="cab-pag"><div><h1>Candidaturas</h1><p>Clientes do BAI que pediram para entrar numa kixikila.</p></div></div>
       <div class="tab-wrap" style="height:420px"></div>
     </div>
-
   </div>
-    <div class="sobrepor"></div>
-    <div class="dialogo" style="width:520px;left:588px;top:170px">
-      <div class="linha"><span style="font-size:20px;font-weight:700">Rejeitar candidatura</span><div class="icbtn">{{i:x:18}}</div></div>
-      <div class="cartao bloq linha"><div class="col"><span class="forte">Isabel Capita</span><span class="peq suave">K-1044 · Atlântico · 80.000,00 Kz/mês</span></div><span class="estado pend">Pendente</span></div>
-      <div class="campo"><label>Motivo</label>
-        <div class="col8">
-          <div class="fila"><span class="radio"></span><span class="med">Capacidade insuficiente</span></div>
-          <div class="fila"><span class="radio on"></span><span class="med">Situação de crédito</span></div>
-          <div class="fila"><span class="radio"></span><span class="med">Dados inconsistentes</span></div>
-          <div class="fila"><span class="radio"></span><span class="med">Outro</span></div>
-        </div>
+  <div class="sobrepor"></div>
+  <div class="dialogo" style="width:520px;left:596px;top:160px">
+    <div class="linha"><span style="font-size:20px;font-weight:800">Rejeitar candidatura</span><div class="icbtn">{{i:x:18}}</div></div>
+    <div class="cartao bloq linha"><div class="col"><span class="forte">Isabel Capita</span><span class="peq suave">K-1044 · Atlântico · 80.000,00 Kz/mês</span></div><span class="estado pend">Pendente</span></div>
+    <div class="campo"><label>Motivo</label>
+      <div class="col8">
+        <div class="fila"><span class="radio"></span><span class="med">Capacidade insuficiente</span></div>
+        <div class="fila"><span class="radio on"></span><span class="med">Situação de crédito</span></div>
+        <div class="fila"><span class="radio"></span><span class="med">Dados inconsistentes</span></div>
+        <div class="fila"><span class="radio"></span><span class="med">Outro</span></div>
       </div>
-      <div class="campo"><label>Mensagem para o cliente</label><div class="entrada area-t">Neste momento não é possível aprovar novas responsabilidades mensais. Contacte o seu gestor de conta.</div><span class="ajuda">Visível na app do cliente. Não inclua dados de terceiros.</span></div>
-      <div class="linha"><span class="cresce"></span><span class="botao sec p">Cancelar</span><span class="botao perigo p">Rejeitar candidatura</span></div>
     </div>
+    <div class="campo"><label>Mensagem para o cliente</label><div class="entrada area-t">Neste momento não é possível aprovar novas responsabilidades mensais. Contacte o seu gestor de conta.</div><span class="ajuda">Visível na app do cliente. Não inclua dados de terceiros.</span></div>
+    <div class="linha"><span class="cresce"></span><span class="botao sec p">Cancelar</span><span class="botao perigo p">Rejeitar candidatura</span></div>
+  </div>
 </section>
 
 <section class="ecra desk" data-nome="B07 · Ciclos e obrigações">
@@ -164,14 +172,14 @@
     {{topo-d:banco}}
     <div class="area">
       <div class="cab-pag"><div><h1>Ciclos</h1><p>Contribuições que o BAI transfere para o FLG em cada ciclo mensal.</p></div><div class="botao sec p">{{i:descarregar:18}}Exportar CSV</div></div>
-      <div class="kpis">
-        <div class="kpi"><span class="rot">Próximo D−5</span><span class="valor-m">18/11/2026</span><span class="peq suave">Envio do lote de cobrança</span></div>
-        <div class="kpi"><span class="rot">Próximo D0</span><span class="valor-m">25/11/2026</span><span class="peq suave">Pagamento das cabeças</span></div>
-        <div class="kpi"><span class="rot">Comissão do BAI em outubro</span><span class="valor-m positivo">23.400,00 Kz</span><span class="peq suave">Parte dos bancos: 0,3% da cabeça</span></div>
-        <div class="kpi"><span class="rot">Falhas nos últimos 6 ciclos</span><span class="valor-m">1</span><span class="peq suave">Regularizada em 1 dia útil</span></div>
+      <div class="grelha4">
+        <div class="kpi"><span class="qico">{{i:envio:20}}</span><span class="num-m">18/11/2026</span><span class="rot">Próximo D−5 · lote de cobrança</span></div>
+        <div class="kpi"><span class="qico verde">{{i:cal:20}}</span><span class="num-m">25/11/2026</span><span class="rot">Próximo D0 · pagamento</span></div>
+        <div class="kpi"><span class="qico verde">{{i:tendencia:20}}</span><span class="num-m positivo">23.400,00 Kz</span><span class="rot">Comissão do BAI · outubro (0,3%)</span></div>
+        <div class="kpi"><span class="qico aviso">{{i:alerta:20}}</span><span class="num-m">1</span><span class="rot">Falha nos últimos 6 ciclos</span></div>
       </div>
       <div class="tab-wrap"><table class="tab">
-        <thead><tr><th>Ciclo</th><th>D−5</th><th>D0</th><th class="num">Débitos</th><th class="num">Total</th><th class="num">Creditadas</th><th>Estado</th></tr></thead>
+        <thead><tr><th>Ciclo</th><th>D−5</th><th>D0</th><th class="num">Débitos</th><th class="num">Total (Kz)</th><th class="num">Creditadas</th><th>Estado</th></tr></thead>
         <tbody>
           <tr class="sel"><td class="forte">Novembro 2026</td><td>18/11</td><td>25/11</td><td class="num">43</td><td class="num forte">6.450.000,00</td><td class="num">—</td><td><span class="estado neutro">Agendado</span></td></tr>
           <tr><td class="forte">Outubro 2026</td><td>19/10</td><td>26/10 <span class="peq suave">(25 = domingo)</span></td><td class="num">41</td><td class="num forte">6.150.000,00</td><td class="num">41/41</td><td><span class="estado ok">Fechado</span></td></tr>
@@ -190,15 +198,15 @@
   <div class="principal">
     {{topo-d:banco}}
     <div class="area">
-      <div class="fila suave med">{{i:voltar:16}}Ciclos<span>/</span><span class="forte" style="color:#0F172A">Agosto 2026</span></div>
+      <div class="migalha">{{i:voltar:16}}Ciclos<span>/</span><span class="forte" style="color:#051539">Agosto 2026</span></div>
       <div class="cab-pag"><div><h1>Agosto 2026 · D0 25/08</h1><p>30 débitos · 4.380.000,00 Kz · ficheiro de retorno recebido a 24/08 às 17:41</p></div><span class="estado pend">Fechado com exceção</span></div>
       <div class="caixa caixa-erro">{{i:alerta:18}}<span><b>1 contribuição não foi creditada no FLG em D0.</b> O pagamento da K-1039 ficou suspenso até ao crédito ser recebido a 26/08 (exceção EX-0007, resolvida).</span></div>
       <div class="tab-wrap"><table class="tab">
-        <thead><tr><th>Cliente</th><th>Kixikila</th><th>Referência da instrução</th><th class="num">Valor</th><th>Retorno</th><th>Estado</th></tr></thead>
+        <thead><tr><th>Cliente</th><th>Kixikila</th><th>Referência da instrução</th><th class="num">Valor (Kz)</th><th>Retorno</th><th>Estado</th></tr></thead>
         <tbody>
           <tr><td class="forte">Ana Sebastião</td><td>K-1031 · ciclo 2/6</td><td class="mono">contrib:K-1031:2:p3</td><td class="num">120.000,00</td><td>executado</td><td><span class="estado ok">Creditada</span></td></tr>
           <tr><td class="forte">Bruno Cahala</td><td>K-1031 · ciclo 2/6</td><td class="mono">contrib:K-1031:2:p5</td><td class="num">120.000,00</td><td>executado</td><td><span class="estado ok">Creditada</span></td></tr>
-          <tr class="sel"><td class="forte">Domingos Tati</td><td>K-1039 · ciclo 1/5</td><td class="mono">contrib:K-1039:1:p2</td><td class="num">150.000,00</td><td class="vermelho">recusado · saldo insuficiente</td><td><span class="estado erro">Falha</span></td></tr>
+          <tr class="sel"><td class="forte">Domingos Tati</td><td>K-1039 · ciclo 1/5</td><td class="mono">contrib:K-1039:1:p2</td><td class="num">150.000,00</td><td class="vermelho forte">recusado · saldo insuficiente</td><td><span class="estado erro">Falha</span></td></tr>
           <tr><td class="forte">Joana Tchikuteni</td><td>K-1041 · ciclo 1/6</td><td class="mono">contrib:K-1041:1:p4</td><td class="num">150.000,00</td><td>executado</td><td><span class="estado ok">Creditada</span></td></tr>
           <tr><td class="forte">Lucas Mbala</td><td>K-1039 · ciclo 1/5</td><td class="mono">contrib:K-1039:1:p4</td><td class="num">150.000,00</td><td>executado</td><td><span class="estado ok">Creditada</span></td></tr>
           <tr><td class="forte">Sara Manuel</td><td>K-1036 · ciclo 3/4</td><td class="mono">contrib:K-1036:3:p1</td><td class="num">90.000,00</td><td>executado</td><td><span class="estado ok">Creditada</span></td></tr>

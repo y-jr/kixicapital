@@ -3,6 +3,8 @@
 Plataforma que digitaliza a kixikila (poupança coletiva rotativa angolana) integrada com os bancos.
 A fonte de verdade do produto é [`docs/requisitos-mvp.md`](docs/requisitos-mvp.md); a rastreabilidade
 RF → código → testes está em [`docs/rastreabilidade.md`](docs/rastreabilidade.md).
+Ponto de situação, mapa ecrã → RF → código e próximos passos: [`docs/contexto-desenvolvimento.md`](docs/contexto-desenvolvimento.md)
+(ler no início de cada sessão).
 
 ## Mapa
 
@@ -11,6 +13,8 @@ RF → código → testes está em [`docs/rastreabilidade.md`](docs/rastreabilid
 | `back/` | Python 3.12+, FastAPI, monólito modular (`src/kixi`) + gateway bancário isolado (`src/kixi_bank_gateway`) |
 | `front/` | Flutter: pub workspace com `apps/kixi_app`, `apps/kixi_banco`, `apps/kixi_backoffice`, `packages/kixi_core`, `packages/kixi_ui` |
 | `docs/` | Requisitos, ADRs, rastreabilidade |
+| `docs/identidade/` | Identidade visual extraída de "KIXI CAPITA 1.1.pdf": logótipos SVG, paleta, tipografia, motivos |
+| `docs/mockups/` | 40 ecrãs em HTML (`src/*.html` + `src/kixi.css`) — a especificação visual de cada ecrã |
 | `.claude/agents/` | Agentes especializados do projeto (ver abaixo) |
 
 ## Comandos
@@ -42,6 +46,9 @@ docker compose up -d postgres redis minio sftp-banco mailpit
    fora de `parametros/domain.py`.
 9. **Posicionamento**: poupança coletiva rotativa, não investimento. Nada de "rendimento" ou "desempenho".
 10. Cada alteração que implementa um RF atualiza `docs/rastreabilidade.md` e tem o teste (TC-xx) correspondente.
+11. **Identidade visual**: cada ecrã Flutter segue o mockup correspondente em `docs/mockups/src/` e usa só
+    `KixiCores`/`KixiGradientes`/`KixiTema` do `kixi_ui` (nada de cores soltas). Contraste WCAG 2.1 AA (RNF-17).
+    O logótipo vem sempre de `docs/identidade/logos/` — nunca recriado com texto.
 
 ## Decisões em aberto
 
