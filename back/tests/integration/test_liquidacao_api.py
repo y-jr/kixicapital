@@ -22,6 +22,7 @@ from apoio import (
     candidatar,
     correr,
     criar_banco,
+    extrato_que_confere,
     kixikila_ativa,
     kixikila_publicada,
     operador,
@@ -33,6 +34,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from kixi.core.fila import FilaMemoria
 from kixi.core.security import Papel
+from kixi.modules.liquidacao import clkc
 from kixi.modules.liquidacao import service as liquidacao
 from kixi.modules.liquidacao.models import Ciclo, Contribuicao, Excecao, Lote
 from kixi.modules.mercado import service as mercado
@@ -185,9 +187,17 @@ async def test_envio_falhado_rejeita_o_lote_e_volta_a_cobrar(
     assert excecao.banco_id == cenario["a"]["id"]
     async with sessoes(engine)() as s:
         assert (await s.get(Lote, uuid.UUID(lote_a["lote_id"]))).estado == "rejeitado"  # type: ignore[union-attr]
-    # O job seguinte volta a instruir a contribuição, com uma referência nova.
+    # O job seguinte volta a instruir a contribuição, com uma referência nova. É uma
+    # recobrança (M2): fica por aprovar e não sai sozinha.
     resultado = await correr(engine, liquidacao.gerar_lotes_cobranca, fila, ciclo.data_instrucao)
-    assert resultado.contribuicoes == 1
+    assert resultado.contribuicoes == 1 and resultado.enviados == 0
+    assert gateway.novos_lotes() == []
+    [retido] = await _excecoes(engine, "cobranca_fora_do_padrao")
+    assert retido.detalhe == "recobranca"
+    financeiro = await operador(engine, Papel.KIXI_FINANCEIRO)
+    await correr(
+        engine, clkc.aprovar_lote, fila, retido.lote_id, uuid.UUID(financeiro["id"]), "chave-1234"
+    )
     [novo] = gateway.novos_lotes()
     assert novo["banco"] == cenario["a"]["codigo"]
     assert novo["registos"][0]["referencia"] != lote_a["registos"][0]["referencia"]
@@ -343,8 +353,15 @@ async def test_tc12_quatro_olhos_totp_e_nada_sai_sem_aprovacao(
     r = await api.post(f"{url}/aprovar", headers=cab(f1), json={"codigo_totp": "123456"})
     assert r.status_code == 422  # sem Idempotency-Key
     assert gateway.novos_lotes() == []
+    # A2: sem o extrato do FLG do banco de custódia, não se aprova.
+    r = await aprovar(f1, _codigo(f1["totp"]))
+    assert (r.status_code, r.json()["code"]) == (409, "extrato_em_falta")
+    assert (await api.get(url, headers=cab(f1))).json()["extrato"] is None
+    await extrato_que_confere(engine, cenario["a"]["codigo"], ciclo.data_liquidacao)
+    extrato = (await api.get(url, headers=cab(f1))).json()["extrato"]
+    assert extrato["confere"] is True and extrato["data"] == ciclo.data_liquidacao.isoformat()
     chave = uuid.uuid4().hex
-    r = await aprovar(f1, _codigo(f1["totp"]), chave)
+    r = await aprovar(f1, _codigo(f1["totp"], 1), chave)
     assert r.status_code == 200, r.text
     assert r.json()["lote"]["estado"] == "aprovado"
     [enviado] = gateway.novos_lotes()
@@ -410,6 +427,7 @@ async def test_tc12_quatro_olhos_totp_e_nada_sai_sem_aprovacao(
     d0 = await correr(engine, liquidacao.liquidar_ciclos_d0, seguinte)
     assert (d0.pagamentos_regenerados, d0.liquidados) == (1, 0)
     url = f"/api/v1/admin/lotes/{d0.lote_pagamentos}"
+    await extrato_que_confere(engine, cenario["a"]["codigo"], seguinte)
     r = await aprovar(f2, _codigo(f2["totp"], 1))  # gerado por um job: basta um Financeiro
     assert r.status_code == 200, r.text
     [reemitido] = gateway.novos_lotes()

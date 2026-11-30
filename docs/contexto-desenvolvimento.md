@@ -275,6 +275,12 @@ Várias decisões ainda têm de ser validadas pelo banco piloto, pelo jurista ou
 
 **Papéis da BD na VPS (antes de produção).** A revisão do S3 voltou a lembrá-lo: com o mesmo papel dono das tabelas, um SQLi ou credenciais roubadas chegam para `ALTER TABLE ... DISABLE TRIGGER`. A revisão de segurança do S0 mostrou que os triggers do razão só protegem se a aplicação não for dona das tabelas nem superutilizador. São precisos os papéis `kixi_owner`, `kixi_app` (sem TEMP) e `kixi_leitura`, e as portas do Postgres, Redis e MinIO não podem ser publicadas na VPS. O detalhe está em `back/migrations/versions/README.md`. Fica para o `devops-infra`.
 
+**Redis e redes na VPS (revisão de segurança do S4, M4).** O `docker-compose.yml` de dev já tem um utilizador ACL por serviço (`kixi`, `gateway`; `default` desligado; sem `@admin` nem `@dangerous`) e três redes (`interna`, `gateway`, `banco`): a app não alcança o banco e o gateway só alcança o Redis, o MinIO e o SFTP. Na VPS falta:
+- palavras-passe do Redis vindas do Vault, nunca as de dev (o gateway recusa arrancar fora de dev sem utilizador e palavra-passe em `GATEWAY_REDIS_URL`);
+- se possível, restringir as chaves por utilizador. O Celery/kombu usa as filas (`gateway`, `kixi`), `_kombu.binding.*`, `unacked*` e canais `pidbox`, e o gateway usa `gateway:trinco:*`; a lista exata tem de ser confirmada com um worker real antes de passar de `~*` para padrões;
+- TLS no Redis e no MinIO se não estiverem na mesma máquina (o gateway exige `GATEWAY_S3_TLS=true` fora de dev);
+- a imagem `gateway` do `Dockerfile` não traz o pacote `kixi` nem o simulador; a `app` não traz o gateway nem o gpg.
+
 **Pendentes da revisão de segurança da auditoria (S0, passo 2).**
 - `core/errors.py` não trata `IntegrityError`: o traceback pode levar `Key (email)=(...)` para os logs (RNF-13). Resolver no passo 3, junto com o registo.
 - Na VPS, o Uvicorn tem de correr com `--forwarded-allow-ips=<ip do proxy>`, nunca `*`. Sem isso, o IP auditado é o do proxy.

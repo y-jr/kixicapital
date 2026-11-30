@@ -7,6 +7,7 @@ com várias linhas (PGP, SSH) podem vir no próprio valor ou num ficheiro: `X_FI
 Globais:
     GATEWAY_AMBIENTE            dev | staging | producao (obrigatório)
     GATEWAY_CHAVE_FILA          32 bytes em base64; a mesma que KIXI_CHAVE_FILA_GATEWAY
+    GATEWAY_CHAVE_FILA_ANTERIOR opcional, durante a rotação (só para abrir mensagens)
     GATEWAY_REDIS_URL           broker Celery partilhado com o backend
     GATEWAY_BANCOS              códigos separados por vírgula, por exemplo "BAI,BFA"
     GATEWAY_PGP_CHAVE_KIXI      chave privada da Kixi (armored)       [ou _FICHEIRO]
@@ -15,6 +16,7 @@ Globais:
     GATEWAY_GPG_BINARIO         "gpg" por omissão
     GATEWAY_GNUPGHOME           opcional; por omissão, uma pasta temporária própria
     GATEWAY_S3_ENDPOINT / _ACESSO / _SEGREDO / _BUCKET / _TLS / _REGIAO
+                                fora de dev: TLS obrigatório e credenciais de exemplo recusadas
     GATEWAY_RETORNOS_SEGUNDOS   intervalo da recolha de retornos (300)    # a confirmar
     GATEWAY_TAMANHO_MAX_RETORNO bytes (64 MiB)
 
@@ -36,7 +38,9 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
 
+from .envelope import AnelChaves
 from .formato import FORMATOS, RE_BANCO
 
 Ambiente = Literal["dev", "staging", "producao"]
@@ -45,6 +49,9 @@ AMBIENTES: tuple[Ambiente, ...] = ("dev", "staging", "producao")
 # Chave de exemplo só para dev (docker-compose e gateway.env.example). Fora de dev é recusada.
 CHAVE_FILA_DEV = base64.b64encode(b"kixi-dev-chave-fila-gateway-32b!").decode("ascii")
 _PALAVRAS_DE_EXEMPLO = ("trocar", "gerar", "exemplo", "changeme", "kixi-dev")
+# Credenciais S3 de exemplo (docker-compose, MinIO por omissão, documentação).
+_S3_DE_EXEMPLO = ("kixi", "minioadmin", "minio", "admin", "kixi-dev-123", "password", "segredo")
+_PALAVRAS_S3_DE_EXEMPLO = (*_PALAVRAS_DE_EXEMPLO, "dev", "teste", "minioadmin", "password")
 
 RE_FINGERPRINT = re.compile(r"[0-9A-F]{40}|[0-9A-F]{64}")
 RETORNOS_SEGUNDOS = 300  # a confirmar: de 5 em 5 minutos, por banco
@@ -86,7 +93,7 @@ class ConfigS3:
 @dataclass(frozen=True, slots=True)
 class ConfigGateway:
     ambiente: Ambiente
-    chave_fila: bytes = field(repr=False)
+    chave_fila: AnelChaves = field(repr=False)
     redis_url: str = field(repr=False)
     bancos: Mapping[str, ConfigBanco]
     pgp_chave_kixi: str = field(repr=False)
@@ -106,18 +113,64 @@ def chave_de_exemplo(valor: str, chave: bytes) -> bool:
     return any(p.encode() in chave.lower() for p in _PALAVRAS_DE_EXEMPLO) or len(set(chave)) < 16
 
 
-def chave_fila(valor: str | None, ambiente: Ambiente) -> bytes:
+def chave_fila(valor: str | None, ambiente: Ambiente, nome: str = "GATEWAY_CHAVE_FILA") -> bytes:
     if not valor:
-        raise ErroConfiguracao("GATEWAY_CHAVE_FILA em falta")
+        raise ErroConfiguracao(f"{nome} em falta")
     try:
         chave = base64.b64decode(valor, validate=True)
     except (binascii.Error, ValueError):
         chave = b""
     if len(chave) != 32:
-        raise ErroConfiguracao("GATEWAY_CHAVE_FILA tem de ter 32 bytes em base64")
+        raise ErroConfiguracao(f"{nome} tem de ter 32 bytes em base64")
     if ambiente != "dev" and chave_de_exemplo(valor, chave):
-        raise ErroConfiguracao("GATEWAY_CHAVE_FILA é uma chave de exemplo; gerar uma aleatória")
+        raise ErroConfiguracao(f"{nome} é uma chave de exemplo; gerar uma aleatória")
     return chave
+
+
+def anel_chaves(env: Mapping[str, str], ambiente: Ambiente) -> AnelChaves:
+    atual = chave_fila(env.get("GATEWAY_CHAVE_FILA"), ambiente)
+    texto_anterior = env.get("GATEWAY_CHAVE_FILA_ANTERIOR")
+    anterior = (
+        chave_fila(texto_anterior, ambiente, "GATEWAY_CHAVE_FILA_ANTERIOR")
+        if texto_anterior
+        else None
+    )
+    if anterior == atual:
+        raise ErroConfiguracao("GATEWAY_CHAVE_FILA_ANTERIOR tem de ser diferente da atual")
+    return AnelChaves(atual, anterior)
+
+
+def credencial_s3_de_exemplo(valor: str) -> bool:
+    baixo = valor.lower()
+    return baixo in _S3_DE_EXEMPLO or any(p in baixo for p in _PALAVRAS_S3_DE_EXEMPLO)
+
+
+def config_s3(env: Mapping[str, str], ambiente: Ambiente) -> ConfigS3:
+    s3 = ConfigS3(
+        endpoint=env.get("GATEWAY_S3_ENDPOINT") or "localhost:9000",
+        acesso=_obrigatorio(env, "GATEWAY_S3_ACESSO"),
+        segredo=_obrigatorio(env, "GATEWAY_S3_SEGREDO"),
+        bucket=env.get("GATEWAY_S3_BUCKET") or "kixi-gateway-arquivo",
+        tls=(env.get("GATEWAY_S3_TLS") or "false").lower() in ("1", "true", "sim"),
+        regiao=env.get("GATEWAY_S3_REGIAO") or None,
+    )
+    if ambiente != "dev":
+        if not s3.tls:
+            raise ErroConfiguracao("GATEWAY_S3_TLS é obrigatório fora de dev")
+        if credencial_s3_de_exemplo(s3.acesso):
+            raise ErroConfiguracao("GATEWAY_S3_ACESSO é uma credencial de exemplo")
+        if credencial_s3_de_exemplo(s3.segredo) or len(s3.segredo) < 20:
+            raise ErroConfiguracao("GATEWAY_S3_SEGREDO é de exemplo ou curto (mínimo 20)")
+    return s3
+
+
+def redis_url(env: Mapping[str, str], ambiente: Ambiente) -> str:
+    url = env.get("GATEWAY_REDIS_URL") or "redis://localhost:6379/0"
+    if ambiente != "dev" and not urlsplit(url).password:
+        raise ErroConfiguracao(
+            "GATEWAY_REDIS_URL tem de ter utilizador e palavra-passe fora de dev"
+        )
+    return url
 
 
 def bancos_configurados(env: Mapping[str, str]) -> list[str]:
@@ -215,23 +268,15 @@ def carregar_config(env: Mapping[str, str]) -> ConfigGateway:
     codigos = bancos_configurados(env)
     if not codigos:
         raise ErroConfiguracao("GATEWAY_BANCOS em falta")
-    s3 = ConfigS3(
-        endpoint=env.get("GATEWAY_S3_ENDPOINT") or "localhost:9000",
-        acesso=_obrigatorio(env, "GATEWAY_S3_ACESSO"),
-        segredo=_obrigatorio(env, "GATEWAY_S3_SEGREDO"),
-        bucket=env.get("GATEWAY_S3_BUCKET") or "kixi-gateway-arquivo",
-        tls=(env.get("GATEWAY_S3_TLS") or "false").lower() in ("1", "true", "sim"),
-        regiao=env.get("GATEWAY_S3_REGIAO") or None,
-    )
     return ConfigGateway(
         ambiente=ambiente,
-        chave_fila=chave_fila(env.get("GATEWAY_CHAVE_FILA"), ambiente),
-        redis_url=env.get("GATEWAY_REDIS_URL") or "redis://localhost:6379/0",
+        chave_fila=anel_chaves(env, ambiente),
+        redis_url=redis_url(env, ambiente),
         bancos={c: config_banco(env, c, ambiente) for c in codigos},
         pgp_chave_kixi=_obrigatorio(env, "GATEWAY_PGP_CHAVE_KIXI"),
         pgp_senha_kixi=_valor(env, "GATEWAY_PGP_SENHA_KIXI"),
         pgp_fingerprint_kixi=_fingerprint(env, "GATEWAY_PGP_FINGERPRINT_KIXI"),
-        s3=s3,
+        s3=config_s3(env, ambiente),
         gpg_binario=env.get("GATEWAY_GPG_BINARIO") or "gpg",
         gnupghome=env.get("GATEWAY_GNUPGHOME") or None,
         retornos_segundos=_inteiro(env, "GATEWAY_RETORNOS_SEGUNDOS", RETORNOS_SEGUNDOS),

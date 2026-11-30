@@ -16,10 +16,11 @@ from datetime import date
 
 import pytest
 
+from kixi_bank_gateway.envelope import AnelChaves
 from kixi_bank_gateway.formato import Lote, RegistoInstrucao
 from kixi_bank_gateway.pgp import CofrePgp
 
-CHAVE_FILA = secrets.token_bytes(32)
+CHAVE_FILA = AnelChaves(secrets.token_bytes(32))
 
 
 @dataclass(frozen=True)

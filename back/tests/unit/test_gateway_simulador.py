@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
 from collections.abc import Iterator
-from datetime import datetime
+from datetime import date, datetime
+from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -13,15 +17,22 @@ from gateway_apoio import CHAVE_FILA, chaves, lote_exemplo, mensagem_lote, novo_
 from kixi_bank_gateway.adaptadores import AdaptadorMemoria
 from kixi_bank_gateway.arquivo import ArquivoMemoria
 from kixi_bank_gateway.envelope import abrir, selar
-from kixi_bank_gateway.formato import CSV_V1
+from kixi_bank_gateway.formato import CSV_V1, Movimento
 from kixi_bank_gateway.pgp import CofrePgp
 from kixi_bank_gateway.servico import (
+    TAREFA_IMPORTAR_EXTRATO,
     Contexto,
     LigacaoBanco,
     recolher_retornos,
     tratar_enviar_lote,
 )
-from kixi_bank_gateway.simulador import main, nome_retorno, simular
+from kixi_bank_gateway.simulador import (
+    gerar_extrato,
+    main,
+    movimentos_de_lotes,
+    nome_retorno,
+    simular,
+)
 
 LOTE = lote_exemplo()
 
@@ -48,7 +59,7 @@ def _contexto(
         pgp=kixi,
         bancos={"BAI": LigacaoBanco("BAI", CSV_V1, chaves().banco.fingerprint, lambda: adaptador)},
         enviar_tarefa=lambda n, a, f: enviadas.append((n, a, f)),
-        relogio=lambda: datetime(2026, 12, 4, 6, 0, tzinfo=ZoneInfo("Africa/Luanda")),
+        relogio=lambda: datetime.now(ZoneInfo("Africa/Luanda")),
     )
 
 
@@ -126,7 +137,85 @@ def test_tc10_retorno_assinado_por_intruso(cofres: tuple[CofrePgp, CofrePgp, Cof
     assert mensagem["lote_id"] is None  # cabeçalho de um ficheiro não assinado não é confiável
 
 
-def test_simulador_recusa_producao(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("GATEWAY_AMBIENTE", "producao")
-    with pytest.raises(SystemExit, match="dev ou staging"):
+@pytest.mark.parametrize("ambiente", [None, "", "staging", "producao", "DEV"])
+def test_l7_simulador_exige_dev_explicito(
+    monkeypatch: pytest.MonkeyPatch, ambiente: str | None
+) -> None:
+    if ambiente is None:
+        monkeypatch.delenv("GATEWAY_AMBIENTE", raising=False)
+    else:
+        monkeypatch.setenv("GATEWAY_AMBIENTE", ambiente)
+    with pytest.raises(SystemExit, match="GATEWAY_AMBIENTE=dev"):
         main(["responder", "--banco", "BAI"])
+
+
+def test_l7_simulador_nao_se_importa_na_imagem_de_producao() -> None:
+    """Na imagem `gateway` do Dockerfile (GATEWAY_IMAGEM=producao) o módulo recusa carregar."""
+    env = {**os.environ, "GATEWAY_IMAGEM": "producao", "GATEWAY_AMBIENTE": "dev"}
+    resultado = subprocess.run(
+        [sys.executable, "-c", "import kixi_bank_gateway.simulador"],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+        cwd=Path(__file__).resolve().parents[2] / "src",
+    )
+    assert resultado.returncode != 0
+    assert "imagem de produção" in resultado.stderr
+
+
+def test_a2_extrato_do_simulador_com_movimentos_dos_lotes(
+    cofres: tuple[CofrePgp, CofrePgp, CofrePgp],
+) -> None:
+    kixi, banco, _ = cofres
+    gateway = AdaptadorMemoria("BAI")
+    enviadas: list[tuple[str, list[Any], str]] = []
+    ctx = _contexto(kixi, gateway, enviadas)
+    tratar_enviar_lote(ctx, selar(CHAVE_FILA, "enviar_lote", LOTE.lote_id, mensagem_lote(LOTE)))
+
+    lado_banco = AdaptadorMemoria("BAI")
+    lado_banco.retornos = dict(gateway.enviados)
+    simular(
+        lado_banco,
+        pgp_banco=banco,
+        fingerprint_kixi=chaves().kixi.fingerprint,
+        recusar=["KXAB12C4"],
+    )
+    movimentos = movimentos_de_lotes(
+        [lado_banco.ler_processado(n) for n in lado_banco.listar_processados()],
+        pgp_banco=banco,
+        fingerprint_kixi=chaves().kixi.fingerprint,
+        banco="BAI",
+        data=LOTE.data,
+        excluir=["KXAB12C4"],
+    )
+    assert movimentos == [Movimento("KXAB12C3", 25_000_000), Movimento("KXAB12C5", 10_000_000)]
+    assert (
+        movimentos_de_lotes(
+            [lado_banco.ler_processado(n) for n in lado_banco.listar_processados()],
+            pgp_banco=banco,
+            fingerprint_kixi=chaves().kixi.fingerprint,
+            banco="BAI",
+            data=date(2026, 12, 5),
+        )
+        == []
+    )
+
+    nome, conteudo = gerar_extrato(
+        pgp_banco=banco,
+        fingerprint_kixi=chaves().kixi.fingerprint,
+        banco="BAI",
+        data=LOTE.data,
+        saldo_inicial=1_000,
+        movimentos=movimentos,
+    )
+    assert nome.startswith("EXT_BAI_20261204_")
+    gateway.colocar_retorno(nome, conteudo)
+    [mensagem] = recolher_retornos(ctx, "BAI")
+    assert enviadas[-1][0] == TAREFA_IMPORTAR_EXTRATO
+    assert (mensagem["valido"], mensagem["saldo_inicial"], mensagem["saldo_final"]) == (
+        True,
+        1_000,
+        35_001_000,
+    )
+    assert len(mensagem["movimentos"]) == 2

@@ -29,6 +29,7 @@ from .config import ConfigBanco
 # Nomes aceites: entram em caminhos SFTP e em chaves do arquivo.
 RE_NOME_FICHEIRO = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 SUFIXO_TEMPORARIO = ".part"
+TAMANHO_MAX_PROCESSADO = 64 * 1024 * 1024
 
 
 class ErroTransporte(RuntimeError):
@@ -39,6 +40,14 @@ class ChaveHostInvalida(ErroTransporte):
     """O servidor não apresentou a chave de host configurada (possível intermediário)."""
 
 
+class EnvioFalhado(ErroTransporte):
+    """O ficheiro final NÃO está no servidor: falhou antes do rename, ou o `stat` confirmou."""
+
+
+class EnvioIncerto(ErroTransporte):
+    """Não se sabe se o ficheiro final ficou no servidor (o banco pode tê-lo). Não repetir."""
+
+
 def nome_valido(nome: str) -> bool:
     return bool(RE_NOME_FICHEIRO.fullmatch(nome)) and not nome.endswith(SUFIXO_TEMPORARIO)
 
@@ -47,7 +56,11 @@ class AdaptadorBanco(Protocol):
     codigo_banco: str
 
     def enviar(self, nome: str, conteudo: bytes) -> None:
-        """Escreve o ficheiro na pasta de envio do banco, de forma atómica."""
+        """Escreve o ficheiro na pasta de envio do banco, de forma atómica.
+
+        Numa falha levanta `EnvioFalhado` (o ficheiro final não existe) ou `EnvioIncerto`
+        (não se sabe); qualquer outro `ErroTransporte` é tratado como incerto.
+        """
         ...
 
     def listar_retornos(self) -> list[str]:
@@ -79,7 +92,7 @@ class AdaptadorMemoria:
         if self.falhar_envio is not None:
             raise self.falhar_envio
         if not nome_valido(nome):
-            raise ErroTransporte("nome_invalido")
+            raise EnvioFalhado("nome_invalido")
         self.enviados[nome] = conteudo
         self.envios_feitos += 1
 
@@ -97,6 +110,12 @@ class AdaptadorMemoria:
 
     def marcar_processado(self, nome: str) -> None:
         self.processados[nome] = self.retornos.pop(nome)
+
+    def listar_processados(self) -> list[str]:
+        return sorted(self.processados)
+
+    def ler_processado(self, nome: str) -> bytes:
+        return self.processados[nome]
 
     def fechar(self) -> None:
         pass
@@ -175,8 +194,11 @@ class AdaptadorSftp:
     # --- ligação -----------------------------------------------------------------------------
 
     def _ligar(self) -> paramiko.SFTPClient:
-        if self._cliente is not None:
-            return self._cliente
+        if self._cliente is None:
+            self._cliente = self._abrir_cliente()
+        return self._cliente
+
+    def _abrir_cliente(self) -> paramiko.SFTPClient:
         cfg = self._config
         try:
             sock = socket.create_connection((cfg.host, cfg.porta), timeout=self._timeout)
@@ -220,22 +242,27 @@ class AdaptadorSftp:
                 else "ssh_falhou"
             )
             raise ErroTransporte(codigo) from exc
-        self._transporte, self._cliente = transporte, cliente
+        self._transporte = transporte
         return cliente
 
     def fechar(self) -> None:
-        if self._cliente is not None:
-            self._cliente.close()
-        if self._transporte is not None:
-            self._transporte.close()
+        with contextlib.suppress(OSError, paramiko.SSHException, EOFError):
+            if self._cliente is not None:
+                self._cliente.close()
+            if self._transporte is not None:
+                self._transporte.close()
         self._cliente = self._transporte = None
 
     # --- operações ---------------------------------------------------------------------------
 
     def enviar(self, nome: str, conteudo: bytes) -> None:
+        """Escreve num `.part` e só depois renomeia. Distingue `falhado` de `incerto` (A1)."""
         if not nome_valido(nome):
-            raise ErroTransporte("nome_invalido")
-        sftp = self._ligar()
+            raise EnvioFalhado("nome_invalido")
+        try:
+            sftp = self._ligar()
+        except ErroTransporte as exc:
+            raise EnvioFalhado(str(exc)) from exc  # nada foi escrito
         final = posixpath.join(self._pasta_escrita, nome)
         temporario = posixpath.join(
             self._pasta_escrita, f".{nome}.{secrets.token_hex(4)}{SUFIXO_TEMPORARIO}"
@@ -245,13 +272,39 @@ class AdaptadorSftp:
                 f.write(conteudo)
             if sftp.stat(temporario).st_size != len(conteudo):
                 raise ErroTransporte("escrita_incompleta")
+        except (ErroTransporte, OSError, paramiko.SSHException, EOFError) as exc:
+            # Antes do rename, o nome final nunca existiu: o banco só vê ficheiros completos.
+            self._apagar(sftp, temporario)
+            codigo = str(exc) if isinstance(exc, ErroTransporte) else "escrita_falhou"
+            raise EnvioFalhado(codigo) from exc
+        try:
             self._renomear(sftp, temporario, final)
-        except ErroTransporte:
-            self._apagar(sftp, temporario)
-            raise
         except (OSError, paramiko.SSHException, EOFError) as exc:
-            self._apagar(sftp, temporario)
-            raise ErroTransporte("escrita_falhou") from exc
+            estado = self._estado_final(final, len(conteudo))
+            if estado is True:
+                return  # o rename aconteceu; só a resposta se perdeu
+            if estado is False:
+                self._apagar_sem_ligacao_nova(temporario)
+                raise EnvioFalhado("rename_falhou") from exc
+            raise EnvioIncerto("estado_desconhecido") from exc
+
+    def _estado_final(self, caminho: str, tamanho: int) -> bool | None:
+        """`stat` do nome final depois de uma falha: True (está, completo), False (não está),
+        None (não se consegue confirmar, ou está com outro tamanho). Tenta uma ligação nova."""
+        for _ in range(2):
+            try:
+                atributos = self._ligar().stat(caminho)
+            except FileNotFoundError:
+                return False
+            except (ErroTransporte, OSError, paramiko.SSHException, EOFError):
+                self.fechar()
+                continue
+            return True if atributos.st_size == tamanho else None
+        return None
+
+    def _apagar_sem_ligacao_nova(self, caminho: str) -> None:
+        if self._cliente is not None:
+            self._apagar(self._cliente, caminho)
 
     def listar_retornos(self) -> list[str]:
         sftp = self._ligar()
@@ -275,12 +328,49 @@ class AdaptadorSftp:
             if self._tamanho_max is not None and tamanho > self._tamanho_max:
                 raise ErroTransporte("ficheiro_grande")
             with sftp.open(caminho, "rb") as f:
-                f.prefetch(tamanho)
-                return bytes(f.read())
+                if self._tamanho_max is None:
+                    f.prefetch(tamanho)
+                    return bytes(f.read())
+                # Lê no máximo limite + 1 bytes (L2): o tamanho do stat pode mentir ou crescer.
+                limite = self._tamanho_max + 1
+                f.prefetch(min(tamanho, limite))
+                dados = bytes(f.read(limite))
+            if len(dados) > self._tamanho_max:
+                raise ErroTransporte("ficheiro_grande")
+            return dados
         except ErroTransporte:
             raise
         except (OSError, paramiko.SSHException, EOFError) as exc:
             raise ErroTransporte("leitura_falhou") from exc
+
+    # --- só para o simulador (visão do banco): lotes já tratados ----------------------------
+
+    def listar_processados(self) -> list[str]:
+        sftp = self._ligar()
+        try:
+            if not self._existe(sftp, self._pasta_processados):
+                return []
+            entradas = sftp.listdir_attr(self._pasta_processados)
+        except (OSError, paramiko.SSHException, EOFError) as exc:
+            raise ErroTransporte("listagem_falhou") from exc
+        return sorted(
+            e.filename
+            for e in entradas
+            if e.st_mode is not None and stat.S_ISREG(e.st_mode) and nome_valido(e.filename)
+        )
+
+    def ler_processado(self, nome: str) -> bytes:
+        if not nome_valido(nome):
+            raise ErroTransporte("nome_invalido")
+        try:
+            with self._ligar().open(posixpath.join(self._pasta_processados, nome), "rb") as f:
+                limite = (self._tamanho_max or TAMANHO_MAX_PROCESSADO) + 1
+                dados = bytes(f.read(limite))
+        except (OSError, paramiko.SSHException, EOFError) as exc:
+            raise ErroTransporte("leitura_falhou") from exc
+        if len(dados) >= limite:
+            raise ErroTransporte("ficheiro_grande")
+        return dados
 
     def marcar_processado(self, nome: str) -> None:
         if not nome_valido(nome):

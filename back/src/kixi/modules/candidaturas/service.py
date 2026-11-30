@@ -24,6 +24,7 @@ from kixi.modules.auditoria.service import com_acao
 from kixi.modules.candidaturas.models import ESTADOS_VIVOS, Participacao, ReservaCapacidade
 from kixi.modules.candidaturas.ordem import atribuir_posicoes, compromisso_de
 from kixi.modules.elegibilidade.service import MotivoRecusa, verificar_candidatura
+from kixi.modules.identidade import service as identidade
 from kixi.modules.liquidacao import service as liquidacao
 from kixi.modules.mercado import service as mercado
 from kixi.modules.onboarding.service import validacao_vigente
@@ -782,7 +783,13 @@ async def aceitar_mandato(
             "O texto do mandato mudou. Volta a abrir o mandato e lê-o outra vez.",
             status=409,
         )
+    # M2 (revisão S4): fica gravada a conta que o mandato autoriza, a principal neste momento
+    # (a do texto mostrado); a cobrança usa esta, mesmo que a principal mude depois.
+    conta = await identidade.conta_principal(session, utilizador_id)
+    if conta is None:
+        raise ErroNegocio("sem_conta", "Não tens uma conta principal para o débito.", 409)
     async with com_acao(session, "aceitar_mandato"):
+        participacao.conta_bancaria_id = conta
         participacao.estado = "mandato_aceite"
         participacao.mandato_aceite_em = _agora()
         participacao.mandato_versao = versao_texto

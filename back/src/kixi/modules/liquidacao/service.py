@@ -36,8 +36,10 @@ from kixi.modules.parametros.service import feriados_entre, parametros_financeir
 if TYPE_CHECKING:
     from kixi.core.fila import Fila
     from kixi.modules.liquidacao.clkc import (
+        ConferenciaFlg,
         ResultadoCobranca,
         ResultadoD0,
+        ResultadoExtrato,
         ResultadoReparticao,
         ResultadoRetorno,
     )
@@ -52,15 +54,19 @@ __all__ = [
     "cancelar_ciclos",
     "ciclos_da_kixikila",
     "ciclos_dos_beneficiarios",
+    "conferir_flg",
+    "contas_destino_em_falta",
     "dia_util",
     "enviar_lotes_aprovados",
     "gerar_ciclos",
     "gerar_lotes_cobranca",
+    "importar_extrato",
     "importar_retorno",
     "liquidar_ciclos_d0",
     "liquido_do_beneficiario",
     "primeiro_dia_util",
     "registar_envio",
+    "registar_mensagem_recusada",
     "reparticao_mensal",
     "resumo_do_banco",
     "simular_ciclo",
@@ -369,3 +375,28 @@ async def verificar_balancete(session: AsyncSession) -> "Verificacao":
     """RF-RAZ-05: ver `clkc.verificar_balancete`."""
     verificacao: Verificacao = await _clkc().verificar_balancete(session)
     return verificacao
+
+
+async def importar_extrato(session: AsyncSession, envelope: object) -> "ResultadoExtrato":
+    """`kixi.liquidacao.importar_extrato` (contrato v1.1, A2): ver `clkc.importar_extrato`."""
+    resultado: ResultadoExtrato = await _clkc().importar_extrato(session, envelope)
+    return resultado
+
+
+async def registar_mensagem_recusada(
+    session: AsyncSession, tarefa: str, envelope: object, motivo: str
+) -> None:
+    """Contrato v1.1: abre `mensagem_recusada` só com os metadados. Faz commit."""
+    await _clkc().registar_mensagem_recusada(session, tarefa, envelope, motivo)
+
+
+async def conferir_flg(session: AsyncSession, ate: date | None = None) -> "ConferenciaFlg | None":
+    """A2: o último extrato do FLG (até `ate`) e o saldo do razão nessa data."""
+    conferencia: ConferenciaFlg | None = await _clkc().conferir_flg(session, ate=ate)
+    return conferencia
+
+
+async def contas_destino_em_falta(session: AsyncSession) -> list[str]:
+    """M3: códigos sem conta de destino configurada (bancos ativos e KIXI)."""
+    em_falta: list[str] = await _clkc().contas_destino_em_falta(session)
+    return em_falta

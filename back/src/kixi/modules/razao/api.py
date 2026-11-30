@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from kixi.core.db import get_session
 from kixi.core.security import Papel, exige_papel
+from kixi.modules.liquidacao import service as liquidacao
 from kixi.modules.mercado import service as mercado
 from kixi.modules.razao import service
 from kixi.modules.razao.domain import TipoConta
@@ -67,6 +68,7 @@ async def balancete(
     dia = data or mercado.hoje()
     resultado = await service.balancete(session, dia)
     verificacao = await service.verificar_equilibrio(session, dia)
+    conferencia = await liquidacao.conferir_flg(session, ate=dia)
     em_liquidacao = [
         c for c in resultado.contas if c.tipo == TipoConta.KIXIKILA_EM_LIQUIDACAO.value
     ]
@@ -106,9 +108,16 @@ async def balancete(
             ok=not concluidas_com_saldo,
             detalhe=f"{len(concluidas_com_saldo)} concluídas com saldo em liquidação",
         ),
-        # A confirmar: o banco de custódia ainda não envia o extrato do FLG.
+        # A2: o último extrato do banco de custódia até esta data contra o FLG do razão.
         Verificacao(
-            codigo="flg_igual_ao_extrato", ok=None, detalhe="a confirmar: sem extrato do banco"
+            codigo="flg_confere",
+            ok=conferencia.confere if conferencia else None,
+            detalhe=(
+                f"extrato de {conferencia.extrato.data}: banco {conferencia.extrato.saldo_final},"
+                f" razão {conferencia.saldo_razao}"
+                if conferencia
+                else "sem extrato do banco de custódia"
+            ),
         ),
     ]
     return Balancete(

@@ -303,12 +303,18 @@ class GatewaySimulado:
         return lotes
 
     @staticmethod
-    def envio(lote: dict[str, Any], ok: bool = True) -> dict[str, Any]:
+    def envio(
+        lote: dict[str, Any], ok: bool = True, resultado: str | None = None
+    ) -> dict[str, Any]:
+        """Contrato v1.1: `resultado` é `enviado`, `falhado` ou `incerto` (por omissão,
+        `enviado` com `ok` e `falhado` sem)."""
         import secrets
 
         from kixi.core.envelope import selar
 
-        sha = secrets.token_hex(32) if ok else None
+        resultado = resultado or ("enviado" if ok else "falhado")
+        ok = resultado == "enviado"
+        sha = secrets.token_hex(32) if resultado != "falhado" else None
         return selar(
             "registar_envio",
             lote["lote_id"],
@@ -316,11 +322,40 @@ class GatewaySimulado:
                 "lote_id": lote["lote_id"],
                 "banco": lote["banco"],
                 "ok": ok,
-                "erro": None if ok else "sftp_indisponivel",
-                "nome": f"KIXI_{lote['banco']}_{lote['tipo']}.csv.pgp" if ok else None,
+                "resultado": resultado,
+                "erro": None if ok else f"sftp_{resultado}",
+                "nome": f"KIXI_{lote['banco']}_{lote['tipo']}.csv.pgp" if sha else None,
                 "sha256": sha,
-                "caminho_objeto": f"envio/{lote['banco']}/x" if ok else None,
+                "caminho_objeto": f"envio/{lote['banco']}/x" if sha else None,
                 "enviado_em": "2026-12-04T06:00:03+01:00" if ok else None,
+            },
+        )
+
+    @staticmethod
+    def extrato(
+        banco: str, dia: Any, saldo_final: int, *, saldo_inicial: int = 0, valido: bool = True
+    ) -> dict[str, Any]:
+        """Contrato v1.1: o extrato da conta FLG do banco de custódia."""
+        import secrets
+
+        from kixi.core.envelope import selar
+
+        sha = secrets.token_hex(32)
+        return selar(
+            "importar_extrato",
+            sha,
+            {
+                "banco": banco,
+                "nome": "EXT.csv.pgp",
+                "sha256": sha,
+                "caminho_objeto": f"retorno/{banco}/ext",
+                "recebido_em": "2026-12-05T10:00:00+01:00",
+                "valido": valido,
+                "erro": None if valido else "assinatura_invalida",
+                "data": dia.isoformat(),
+                "saldo_inicial": saldo_inicial,
+                "saldo_final": saldo_final,
+                "movimentos": [{"referencia": "MOV", "valor": saldo_final - saldo_inicial}],
             },
         )
 
@@ -383,3 +418,19 @@ async def correr(engine: Any, caso: Any, *args: Any, ator: str = "job:teste") ->
     with em_contexto(ator):
         async with sessoes(engine)() as session:
             return await caso(session, *args)
+
+
+async def extrato_que_confere(engine: Any, banco: str, dia: Any, diferenca: int = 0) -> Any:
+    """O banco de custódia envia o extrato do FLG com o saldo do razão nesse dia (mais uma
+    `diferenca`, para simular dinheiro que não chegou)."""
+    from kixi.modules.liquidacao import lancamentos
+    from kixi.modules.liquidacao import service as liquidacao
+    from kixi.modules.razao import service as razao
+
+    async with sessoes(engine)() as session:
+        saldo = await razao.saldo(session, lancamentos.FLG, dia)
+    return await correr(
+        engine,
+        liquidacao.importar_extrato,
+        GatewaySimulado.extrato(banco, dia, saldo + diferenca),
+    )

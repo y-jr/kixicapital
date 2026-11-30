@@ -189,6 +189,12 @@ class ParametrosLiquidacao:
     # Lotes aprovados há mais do que isto e ainda não enviados voltam à fila (o gateway é
     # idempotente pelo lote_id). A confirmar.
     reenvio_lote_minutos: int = 10
+    # M2 (revisão S4): acima destes totais, um lote de cobrança fica por aprovar em vez de
+    # sair sozinho. Cêntimos. A confirmar com a equipa Kixi e o banco piloto.
+    cobranca_max_por_lote: int = 500_000_000 * 100  # 500.000.000 Kz
+    cobranca_max_diaria_por_banco: int = 2_000_000_000 * 100  # 2.000.000.000 Kz
+    # A2: a idade máxima do extrato para aprovar e se o banco envia extratos intradiários
+    # estão por confirmar; hoje basta um extrato com data ≥ à data-valor do lote.
 
 
 PARAMETROS_LIQUIDACAO_PADRAO = ParametrosLiquidacao()

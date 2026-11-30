@@ -19,6 +19,7 @@ from apoio import (
     cab,
     correr,
     criar_banco,
+    extrato_que_confere,
     kixikila_ativa,
     operador,
     sessoes,
@@ -48,7 +49,11 @@ def _conta(numero: str) -> str:
     return numero.replace(" ", "").upper().removeprefix("AO06")
 
 
-async def _aprovar(engine: AsyncEngine, fila: FilaMemoria, lote_id: uuid.UUID) -> None:
+async def _aprovar(
+    engine: AsyncEngine, fila: FilaMemoria, lote_id: uuid.UUID, custodia: str, dia: date
+) -> None:
+    """A2: antes de aprovar uma saída do FLG, o banco de custódia envia o extrato."""
+    assert (await extrato_que_confere(engine, custodia, dia)).confere
     financeiro = await operador(engine, Papel.KIXI_FINANCEIRO)
     await correr(
         engine,
@@ -119,7 +124,7 @@ async def test_tc16_kixikila_completa(
             await correr(engine, liquidacao.liquidar_ciclos_d0, ciclo.data_liquidacao)
         ).lote_pagamentos is None
         assert gateway.novos_lotes() == []
-        await _aprovar(engine, fila, d0.lote_pagamentos)
+        await _aprovar(engine, fila, d0.lote_pagamentos, a["codigo"], ciclo.data_liquidacao)
         [pagamento] = await _responder(engine, gateway)
         assert (pagamento["banco"], pagamento["tipo"]) == (a["codigo"], "pagamentos")
         [registo] = pagamento["registos"]
@@ -138,8 +143,8 @@ async def test_tc16_kixikila_completa(
     de_novo = await correr(engine, liquidacao.reparticao_mensal, dia)
     assert (de_novo.lote_comissoes, de_novo.lote_receita) == (None, None)
     assert gateway.novos_lotes() == []  # por aprovar
-    await _aprovar(engine, fila, reparticao.lote_comissoes)
-    await _aprovar(engine, fila, reparticao.lote_receita)
+    await _aprovar(engine, fila, reparticao.lote_comissoes, a["codigo"], dia)
+    await _aprovar(engine, fila, reparticao.lote_receita, a["codigo"], dia)
     saidas = {lote["tipo"]: lote for lote in await _responder(engine, gateway)}
     assert sorted(r["valor"] for r in saidas["comissoes"]["registos"]) == [
         6 * 2_250 * KZ,
@@ -178,7 +183,12 @@ async def test_tc16_kixikila_completa(
 
     # O balancete na API (RF-RAZ-04/05).
     financeiro = await operador(engine, Papel.KIXI_FINANCEIRO)
-    r = await api.get("/api/v1/admin/razao/balancete", headers=cab(financeiro))
+    # O extrato do fim do dia: o FLG a zero também no banco.
+    final = await extrato_que_confere(engine, a["codigo"], dia)
+    assert (final.confere, final.saldo_razao) == (True, 0)
+    r = await api.get(
+        "/api/v1/admin/razao/balancete", headers=cab(financeiro), params={"data": dia.isoformat()}
+    )
     assert r.status_code == 200, r.text
     corpo = r.json()
     assert (corpo["total"], corpo["equilibrado"]) == (0, True)
@@ -186,6 +196,6 @@ async def test_tc16_kixikila_completa(
     assert (em_liquidacao["saldo"], em_liquidacao["estado"]) == (0, "concluida")
     verificacoes = {v["codigo"]: v["ok"] for v in corpo["verificacoes"]}
     assert verificacoes["kixikilas_concluidas_a_zero"] is True
-    assert verificacoes["flg_igual_ao_extrato"] is None  # a confirmar
+    assert verificacoes["flg_confere"] is True  # A2: o último extrato confere com o razão
     async with engine.connect() as conn:
         assert await conn.scalar(text("SELECT count(*) FROM excecao")) == 0

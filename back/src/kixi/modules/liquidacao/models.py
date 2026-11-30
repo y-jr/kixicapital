@@ -38,7 +38,27 @@ TIPOS_EXCECAO = (
     "valor_divergente",  # retorno com um valor diferente do da instrução
     "pagamento_falhado",  # crédito recusado pelo banco (pagamento, comissão ou receita)
     "balancete_desequilibrado",  # RF-RAZ-05
+    # S4, revisão de segurança (contrato v1.1):
+    "envio_incerto",  # não se sabe se o banco tem o ficheiro: decide um Financeiro
+    "envio_inesperado",  # registar_envio para um lote recusado, revogado ou por aprovar
+    "mensagem_recusada",  # envelope que não decifra, expirou ou tem o id errado
+    "cobranca_fora_do_padrao",  # lote de cobrança retido para aprovação (M2)
+    "conta_destino_em_falta",  # falta a conta de um banco ou da Kixi (M3)
+    "retorno_divergente",  # o cabeçalho do retorno não bate com o lote da instrução (L4)
 )
+ESTADOS_LOTE = (
+    "gerado",
+    "aprovado",
+    "enviado",
+    "envio_incerto",
+    "concluido",
+    "recusado",
+    "rejeitado",
+)
+
+
+def _lista(valores: tuple[str, ...]) -> str:
+    return ", ".join(f"'{v}'" for v in valores)
 
 
 class Ciclo(ComId, ComDatas, Base):
@@ -133,8 +153,9 @@ class Lote(ComId, ComDatas, Base):
     """Instruções para um banco (secção 12).
 
     gerado (por aprovar) → aprovado → enviado → concluido; gerado → recusado (Financeiro);
-    aprovado → rejeitado (o gateway não o enviou). Os de cobrança nascem aprovados, sem
-    aprovador (secção 12, a confirmar)."""
+    aprovado → rejeitado (o ficheiro não chegou a existir no banco); aprovado →
+    envio_incerto → enviado | rejeitado (decide um Financeiro). Os de cobrança nascem
+    aprovados, sem aprovador (secção 12, a confirmar), salvo se ficarem fora do padrão."""
 
     __tablename__ = "lote"
     __table_args__ = (
@@ -142,10 +163,7 @@ class Lote(ComId, ComDatas, Base):
             "tipo IN ('contribuicoes', 'pagamentos', 'comissoes', 'receita', 'taxas')",
             name="tipo",
         ),
-        CheckConstraint(
-            "estado IN ('gerado', 'aprovado', 'enviado', 'concluido', 'recusado', 'rejeitado')",
-            name="estado_valido",
-        ),
+        CheckConstraint(f"estado IN ({_lista(ESTADOS_LOTE)})", name="estado_valido"),
         CheckConstraint("total > 0 AND registos > 0", name="total"),
         CheckConstraint(
             "(gerado_por_operador_id IS NULL) <> (gerado_por_job IS NULL)", name="gerado_por"
@@ -191,6 +209,8 @@ class Lote(ComId, ComDatas, Base):
     enviado_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     ficheiro_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("ficheiro_bancario.id"))
     erro_envio: Mapped[str | None] = mapped_column(String(60))
+    # SHA-256 de "<operador>:<Idempotency-Key>" da recusa (RNF-11).
+    recusa_chave: Mapped[str | None] = mapped_column(String(64))
 
 
 class Instrucao(ComId, ComDatas, Base):
@@ -282,12 +302,7 @@ class Excecao(ComId, ComDatas, Base):
             unique=True,
             postgresql_where=text("estado <> 'resolvida'"),
         ),
-        CheckConstraint(
-            "tipo IN ('contribuicao_em_falta', 'incumprimento_reportado', 'envio_falhado',"
-            " 'ficheiro_rejeitado', 'referencia_desconhecida', 'valor_divergente',"
-            " 'pagamento_falhado', 'balancete_desequilibrado')",
-            name="tipo",
-        ),
+        CheckConstraint(f"tipo IN ({_lista(TIPOS_EXCECAO)})", name="tipo"),
         CheckConstraint("estado IN ('aberta', 'escalada', 'resolvida')", name="estado_valido"),
         CheckConstraint(
             "estado <> 'escalada' OR escalada_em IS NOT NULL", name="escalada_com_data"
@@ -301,6 +316,13 @@ class Excecao(ComId, ComDatas, Base):
         CheckConstraint(
             "tipo <> 'incumprimento_reportado' OR utilizador_id IS NOT NULL",
             name="incumprimento_com_cliente",
+        ),
+        # L3: desbloquear o cliente exige outra pessoa que não quem reportou ou escalou.
+        CheckConstraint(
+            "tipo <> 'incumprimento_reportado' OR resolvida_por IS NULL"
+            " OR (resolvida_por IS DISTINCT FROM aberta_por"
+            "     AND resolvida_por IS DISTINCT FROM escalada_por)",
+            name="quatro_olhos",
         ),
     )
 
@@ -321,6 +343,10 @@ class Excecao(ComId, ComDatas, Base):
     resolvida_por: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("operador.id"))
     resolucao_automatica: Mapped[bool] = mapped_column(default=False)
     nota_resolucao: Mapped[str | None] = mapped_column(String(500))
+    aberta_por: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("operador.id"))
+    # SHA-256 de "<operador>:<Idempotency-Key>" (RNF-11, L3).
+    escalada_chave: Mapped[str | None] = mapped_column(String(64))
+    resolucao_chave: Mapped[str | None] = mapped_column(String(64))
 
 
 class ExcecaoEvento(ComId, Base):
@@ -339,3 +365,49 @@ class ExcecaoEvento(ComId, Base):
     ator: Mapped[str] = mapped_column(String(80))  # <papel>:<id> ou job:<nome>
     nota: Mapped[str | None] = mapped_column(String(500))
     em: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ExtratoFlg(ComId, ComDatas, Base):
+    """Extrato da conta FLG enviado pelo banco de custódia (contrato v1.1,
+    `kixi.liquidacao.importar_extrato`). Único pelo SHA-256; só de acrescento. A
+    verificação "FLG = extrato" compara o `saldo_final` com o saldo do FLG no razão na `data`;
+    sem um extrato que confira, não se aprovam pagamentos, comissões nem receita (A2)."""
+
+    __tablename__ = "extrato_flg"
+    __table_args__ = (
+        CheckConstraint("sha256 ~ '^[0-9a-f]{64}$'", name="sha256"),
+        CheckConstraint("valido OR erro IS NOT NULL", name="invalido_com_erro"),
+        CheckConstraint(
+            "NOT valido OR (data IS NOT NULL AND saldo_final IS NOT NULL)", name="valido_completo"
+        ),
+    )
+
+    banco_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("banco.id"), index=True)
+    sha256: Mapped[str] = mapped_column(String(64), unique=True)
+    nome: Mapped[str | None] = mapped_column(String(200))
+    caminho_objeto: Mapped[str | None] = mapped_column(String(500))
+    valido: Mapped[bool]
+    erro: Mapped[str | None] = mapped_column(String(60))
+    data: Mapped[date | None] = mapped_column(index=True)
+    saldo_inicial: Mapped[int | None]
+    saldo_final: Mapped[int | None]
+    movimentos: Mapped[int] = mapped_column(default=0)
+    recebido_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # O saldo do FLG no razão nessa data, no momento da importação (para a cronologia).
+    saldo_razao_na_importacao: Mapped[int | None]
+
+
+class VerificacaoRazao(ComId, Base):
+    """Resultado de cada execução do job de verificação do razão (RF-RAZ-05). O painel O01
+    lê o último, sem recalcular o balancete (L6). Só de acrescento."""
+
+    __tablename__ = "verificacao_razao"
+
+    em: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), index=True
+    )
+    equilibrado: Mapped[bool]
+    total: Mapped[int]
+    transacoes_desequilibradas: Mapped[int]
+    contas_com_natureza_errada: Mapped[int]
+    flg_confere: Mapped[bool | None]  # None: sem extrato

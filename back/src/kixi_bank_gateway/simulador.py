@@ -1,4 +1,7 @@
-"""Simulador do banco para dev e para a UAT interna. Recusa correr com GATEWAY_AMBIENTE=producao.
+"""Simulador do banco, só para dev (L7): exige GATEWAY_AMBIENTE=dev explícito.
+
+Na imagem de produção do gateway (alvo `gateway` do Dockerfile, GATEWAY_IMAGEM=producao) este
+módulo nem se importa; o ficheiro é também retirado dessa imagem.
 
 Faz o papel do banco no servidor `sftp-banco` do docker-compose: lê os lotes da pasta de
 entrada, verifica a assinatura da Kixi, e escreve na pasta de saída um retorno assinado com a
@@ -9,6 +12,9 @@ chave do banco, com todos os registos `executado` (ou `recusado`, para as refer�
     python -m kixi_bank_gateway.simulador --env gateway.env preparar-arquivo
     python -m kixi_bank_gateway.simulador --env gateway.env responder --banco BAI
         [--recusar KX1 KX2] [--motivo SALDO]
+    python -m kixi_bank_gateway.simulador --env gateway.env extrato --banco BAI
+        --data 2026-12-04 --saldo-inicial 0 --movimentos-de-lotes [--excluir KX1]
+        [--movimento REF=VALOR ...]
 
 Variáveis próprias (além das GATEWAY_BANCO_<B>_* da ligação SFTP):
     SIMULADOR_PGP_CHAVE_BANCO[_FICHEIRO]          chave privada do banco simulado
@@ -27,12 +33,25 @@ import socket
 import sys
 import tempfile
 from collections.abc import Iterable, Mapping, Sequence
+from datetime import date
 from pathlib import Path
 
 from .adaptadores import AdaptadorBanco, AdaptadorSftp, texto_de_chave_host
 from .config import ErroConfiguracao, config_banco
-from .formato import CSV_V1, FicheiroInvalido, FormatoCsvV1, RegistoRetorno, Retorno
+from .formato import (
+    CSV_V1,
+    RE_REFERENCIA,
+    Extrato,
+    FicheiroInvalido,
+    FormatoCsvV1,
+    Movimento,
+    RegistoRetorno,
+    Retorno,
+)
 from .pgp import CofrePgp, Pgp
+
+if os.environ.get("GATEWAY_IMAGEM") == "producao":
+    raise ImportError("o simulador do banco não corre na imagem de produção do gateway")
 
 MOTIVO_POR_OMISSAO = "SALDO"
 
@@ -101,6 +120,62 @@ def simular(
     return escritos
 
 
+def movimentos_de_lotes(
+    lotes: Iterable[bytes],
+    *,
+    pgp_banco: Pgp,
+    fingerprint_kixi: str,
+    banco: str,
+    data: date,
+    excluir: Iterable[str] = (),
+    formato: FormatoCsvV1 = CSV_V1,
+) -> list[Movimento]:
+    """Movimentos na conta FLG dos lotes já tratados com essa data-valor.
+
+    Débito ao cliente entra no FLG (+); crédito (pagamento, comissão) sai do FLG (−).
+    As referências em `excluir` (por exemplo, as recusadas no retorno) ficam de fora.
+    """
+    fora = set(excluir)
+    movimentos = []
+    for conteudo in lotes:
+        try:
+            lote = formato.ler_lote(
+                pgp_banco.decifrar_e_verificar(conteudo, fingerprint_kixi), banco
+            )
+        except FicheiroInvalido:
+            continue
+        if lote.data != data:
+            continue
+        movimentos += [
+            Movimento(r.referencia, r.valor if r.tipo == "debito" else -r.valor)
+            for r in lote.registos
+            if r.referencia not in fora
+        ]
+    return movimentos
+
+
+def gerar_extrato(
+    *,
+    pgp_banco: Pgp,
+    fingerprint_kixi: str,
+    banco: str,
+    data: date,
+    saldo_inicial: int,
+    movimentos: Sequence[Movimento],
+    formato: FormatoCsvV1 = CSV_V1,
+) -> tuple[str, bytes]:
+    """Extrato da conta FLG assinado pelo banco de custódia e cifrado para a Kixi."""
+    extrato = Extrato(
+        banco,
+        data,
+        saldo_inicial,
+        saldo_inicial + sum(m.valor for m in movimentos),
+        tuple(movimentos),
+    )
+    nome = f"EXT_{banco}_{data:%Y%m%d}_{secrets.token_hex(3)}.csv.pgp"
+    return nome, pgp_banco.assinar_e_cifrar(formato.gerar_extrato(extrato), fingerprint_kixi)
+
+
 # --- linha de comandos --------------------------------------------------------------------------
 
 
@@ -114,10 +189,10 @@ def _ler(env: Mapping[str, str], nome: str) -> str:
 
 
 def _ambiente(env: Mapping[str, str]) -> str:
-    ambiente = env.get("GATEWAY_AMBIENTE", "dev")
-    if ambiente not in ("dev", "staging"):
-        raise SystemExit("o simulador só corre em dev ou staging (UAT interna)")
-    return ambiente
+    """L7: só com GATEWAY_AMBIENTE=dev explícito (recusa se faltar, staging ou producao)."""
+    if env.get("GATEWAY_AMBIENTE") != "dev":
+        raise SystemExit("o simulador só corre com GATEWAY_AMBIENTE=dev")
+    return "dev"
 
 
 def _gerar_chaves(pasta: Path, banco: str, caminho_env: str | None) -> None:
@@ -213,8 +288,7 @@ def _preparar_arquivo(env: Mapping[str, str]) -> None:
 
 
 def _responder(env: Mapping[str, str], banco: str, recusar: Sequence[str], motivo: str) -> None:
-    ambiente = _ambiente(env)
-    config = config_banco(env, banco, ambiente)  # type: ignore[arg-type]
+    config = config_banco(env, banco, "dev")
     fp_kixi = _ler(env, "GATEWAY_PGP_FINGERPRINT_KIXI").replace(" ", "").upper()
     cofre = CofrePgp(config.pgp_fingerprint, env.get("SIMULADOR_PGP_SENHA_BANCO"))
     adaptador = AdaptadorSftp(config, inverter=True)
@@ -230,6 +304,51 @@ def _responder(env: Mapping[str, str], banco: str, recusar: Sequence[str], motiv
     print(f"{len(escritos)} retorno(s) escrito(s) em {config.pasta_retorno}")
     for nome in escritos:
         print(f"  {nome}")
+
+
+def _movimento(texto: str) -> Movimento:
+    referencia, _, valor = texto.partition("=")
+    if not RE_REFERENCIA.fullmatch(referencia):
+        raise SystemExit(f"--movimento inválido: {referencia!r}")
+    try:
+        return Movimento(referencia, int(valor))
+    except ValueError:
+        raise SystemExit("--movimento tem de ser REFERENCIA=VALOR (cêntimos, com sinal)") from None
+
+
+def _extrato(env: Mapping[str, str], args: argparse.Namespace) -> None:
+    config = config_banco(env, args.banco, "dev")
+    fp_kixi = _ler(env, "GATEWAY_PGP_FINGERPRINT_KIXI").replace(" ", "").upper()
+    cofre = CofrePgp(config.pgp_fingerprint, env.get("SIMULADOR_PGP_SENHA_BANCO"))
+    adaptador = AdaptadorSftp(config, inverter=True)
+    try:
+        cofre.importar_propria(_ler(env, "SIMULADOR_PGP_CHAVE_BANCO"))
+        cofre.importar(_ler(env, "SIMULADOR_PGP_CHAVE_KIXI_PUBLICA"), fp_kixi)
+        movimentos = []
+        if args.movimentos_de_lotes:
+            lotes = [adaptador.ler_processado(n) for n in adaptador.listar_processados()]
+            movimentos = movimentos_de_lotes(
+                lotes,
+                pgp_banco=cofre,
+                fingerprint_kixi=fp_kixi,
+                banco=args.banco,
+                data=args.data,
+                excluir=args.excluir,
+            )
+        movimentos += [_movimento(m) for m in args.movimento]
+        nome, conteudo = gerar_extrato(
+            pgp_banco=cofre,
+            fingerprint_kixi=fp_kixi,
+            banco=args.banco,
+            data=args.data,
+            saldo_inicial=args.saldo_inicial,
+            movimentos=movimentos,
+        )
+        adaptador.enviar(nome, conteudo)
+    finally:
+        adaptador.fechar()
+        cofre.fechar()
+    print(f"extrato {nome} com {len(movimentos)} movimento(s) em {config.pasta_retorno}")
 
 
 def ler_ficheiro_env(caminho: Path) -> dict[str, str]:
@@ -267,6 +386,17 @@ def main(argv: Sequence[str] | None = None) -> None:
     r.add_argument("--banco", required=True)
     r.add_argument("--recusar", nargs="*", default=[], metavar="REFERENCIA")
     r.add_argument("--motivo", default=MOTIVO_POR_OMISSAO)
+    e = sub.add_parser("extrato", help="escreve um extrato da conta FLG (banco de custódia)")
+    e.add_argument("--banco", required=True)
+    e.add_argument("--data", type=date.fromisoformat, required=True)
+    e.add_argument("--saldo-inicial", type=int, default=0, help="cêntimos")
+    e.add_argument(
+        "--movimentos-de-lotes",
+        action="store_true",
+        help="um movimento por instrução dos lotes já tratados com esta data",
+    )
+    e.add_argument("--excluir", nargs="*", default=[], metavar="REFERENCIA")
+    e.add_argument("--movimento", nargs="*", default=[], metavar="REF=VALOR")
     args = analisador.parse_args(argv)
 
     env = {**os.environ, **ler_ficheiro_env(args.env)} if args.env else dict(os.environ)
@@ -278,6 +408,8 @@ def main(argv: Sequence[str] | None = None) -> None:
             _chave_host(args.host, args.porta)
         elif args.comando == "preparar-arquivo":
             _preparar_arquivo(env)
+        elif args.comando == "extrato":
+            _extrato(env, args)
         else:
             _responder(env, args.banco, args.recusar, args.motivo)
     except ErroConfiguracao as exc:

@@ -61,12 +61,14 @@ __all__ = [
     "confirmar",
     "confirmar_totp_operador",
     "conta_do_participante",
+    "conta_principal",
     "conta_principal_mascarada",
     "contas_mascaradas",
     "criar_operador",
     "dados_completos",
     "iniciar_login",
     "login_operador",
+    "mascarar_conta",
     "nomes_dos_participantes",
     "numeros_de_conta",
     "pedir_confirmacao",
@@ -952,6 +954,15 @@ async def conta_principal_mascarada(session: AsyncSession, utilizador_id: uuid.U
 
 
 # --- Contas para as instruções da CLKC (RF-LIQ-01, 03) ----------------------------------------
+
+
+async def conta_principal(session: AsyncSession, utilizador_id: uuid.UUID) -> uuid.UUID | None:
+    """A conta principal do participante (a que aparece no texto do mandato, ecrã 14)."""
+    return await session.scalar(
+        select(ContaBancaria.id).where(
+            ContaBancaria.utilizador_id == utilizador_id, ContaBancaria.principal.is_(True)
+        )
+    )
 
 
 async def conta_do_participante(

@@ -9,6 +9,7 @@
 | `0005_mercado_e_candidaturas` | S2 | `kixikila` (sequência das referências, quatro olhos), `participacao` (uma viva por pessoa e kixikila), `reserva_capacidade` (FK composta para o dono) |
 | `0006_ordem_de_recebimento` | S3 | `ciclo` (calendário); compromisso e segredo cifrado do sorteio, ordem, prazo dos mandatos e ativação na `kixikila`; decisão e mandato (versão e SHA-256 do texto) na `participacao`; CHECKs por estado; triggers `kixikila_sorteio_imutavel` (compromisso, semente, calendário e estado sem recuo), `participacao_ordem_imutavel` (dono, preferências, posição, mandato) e `ciclo_imutavel` (datas e beneficiário; não se apaga) |
 | `0007_liquidacao` | S4 | `kixikila.dia_liquidacao` → `dia_salario` (cópia do D-salário do banco criador, regra 6.2); conta fixa `iva_a_pagar`; UNIQUE `participacao (id, banco_id)`; `contribuicao`, `lote`, `instrucao`, `ficheiro_bancario`, `excecao`, `excecao_evento` com CHECKs por estado e os triggers abaixo |
+| `0008_revisao_seguranca_clkc` | S4 | revisão de segurança: lote `envio_incerto` e `recusa_chave`; exceções novas (`envio_incerto`, `envio_inesperado`, `mensagem_recusada`, `cobranca_fora_do_padrao`, `conta_destino_em_falta`, `retorno_divergente`), `aberta_por` e chaves de idempotência; `ck_excecao_quatro_olhos`; `participacao.conta_bancaria_id` (conta do mandato, imutável); `extrato_flg` e `verificacao_razao` (só de acrescento) |
 
 ## Regras que a BD garante (0007, CLKC)
 
@@ -35,6 +36,21 @@
 7. Todos os triggers `trg_*` são ENABLE ALWAYS; a auditoria omite as notas (`nota`,
    `nota_resolucao`), que são texto livre dos operadores.
 8. O `downgrade` da 0007 só apaga a conta `iva_a_pagar` se não tiver lançamentos.
+
+## Regras que a BD garante (0008, revisão de segurança do S4)
+
+1. **Envio incerto** (A1): `aprovado → envio_incerto → enviado | rejeitado`, sem outras saídas.
+   Enquanto o lote está incerto, as instruções continuam ativas e a chave semântica não se
+   liberta: nenhum job gera outro lote até um Financeiro decidir.
+2. **Quatro olhos no desbloqueio** (`ck_excecao_quatro_olhos`, L3): um
+   `incumprimento_reportado` não é resolvido por quem o abriu nem por quem o escalou.
+3. **Conta do mandato** (M2): com o mandato aceite, `participacao.conta_bancaria_id` é
+   obrigatória (`ck_participacao_mandato_completo`) e imutável (`participacao_ordem_imutavel`).
+   Os mandatos já aceites recebem a conta principal na migração.
+4. **Só de acrescento**: `extrato_flg` (SHA-256 único: reimportar é um no-op; A2) e
+   `verificacao_razao` (resultado de cada execução do job, que o painel O01 lê; L6).
+5. O `downgrade` recria os CHECKs antigos `NOT VALID`: as linhas de dev com os valores novos
+   ficam, mas não entram outras.
 
 ## Regras que a BD garante (0001)
 

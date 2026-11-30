@@ -2,7 +2,8 @@
 
 - pain.008 (débitos diretos) para os lotes `contribuicoes` e `receita`;
 - pain.001 (transferências) para `pagamentos` e `comissoes`;
-- camt.054 (aviso de débito/crédito) para o retorno.
+- camt.054 (aviso de débito/crédito) para o retorno;
+- camt.053 (extrato de conta) para o extrato da conta FLG (contrato v1.1).
 
 A `referencia` do contrato vai no `EndToEndId` (até 35 caracteres) e volta no camt.054.
 O cabeçalho de controlo do CSV corresponde ao `GrpHdr` (`MsgId` = lote, `NbOfTxs`, `CtrlSum`):
@@ -16,7 +17,7 @@ XML seguro (`defusedxml`), validar contra o XSD oficial e só então registar em
 
 from __future__ import annotations
 
-from .formato import Lote, Retorno
+from .formato import Extrato, Lote, Retorno
 
 
 class FormatoIso20022:
@@ -31,3 +32,9 @@ class FormatoIso20022:
 
     def lote_do_retorno(self, conteudo: bytes) -> str | None:
         return None
+
+    def e_extrato(self, conteudo: bytes) -> bool:
+        return False
+
+    def ler_extrato(self, conteudo: bytes, banco_esperado: str) -> Extrato:
+        raise NotImplementedError("ISO 20022: camt.053 por implementar")

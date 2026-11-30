@@ -18,7 +18,7 @@ from kixi.config import get_settings
 from kixi.core.excecoes import ErroNegocio
 from kixi.modules.candidaturas import service as candidaturas
 from kixi.modules.identidade import service as identidade
-from kixi.modules.liquidacao import lancamentos
+from kixi.modules.liquidacao import clkc, lancamentos
 from kixi.modules.liquidacao.models import (
     TIPOS_COM_APROVACAO,
     Ciclo,
@@ -27,6 +27,7 @@ from kixi.modules.liquidacao.models import (
     ExcecaoEvento,
     Instrucao,
     Lote,
+    VerificacaoRazao,
 )
 from kixi.modules.mercado import service as mercado
 from kixi.modules.onboarding import service as onboarding
@@ -291,9 +292,23 @@ async def instrucoes_do_lote(session: AsyncSession, lote: Lote) -> list[Instruca
     mascaradas = await identidade.contas_mascaradas(
         session, {i.conta_bancaria_id for i in instrucoes if i.conta_bancaria_id}
     )
-    bancos = await onboarding.nomes_dos_bancos(
+    destinos = await onboarding.bancos_por_ids(
         session, {i.banco_destino_id for i in instrucoes if i.banco_destino_id}
     )
+    bancos = {b.id: b.nome for b in destinos.values()}
+
+    def destino_mascarado(i: Instrucao) -> str | None:
+        """M3: também a conta configurada de um banco (comissões) ou da Kixi (receita)."""
+        if i.conta_bancaria_id:
+            return mascaradas.get(i.conta_bancaria_id)
+        codigo = (
+            destinos[i.banco_destino_id].codigo
+            if i.banco_destino_id in destinos
+            else (clkc.CONTA_KIXI if i.destino == "kixi" else None)
+        )
+        conta = clkc._conta_destino(codigo) if codigo else None
+        return identidade.mascarar_conta(conta) if conta else None
+
     ciclos = {
         c.id: c
         for c in await session.scalars(
@@ -354,10 +369,12 @@ async def instrucoes_do_lote(session: AsyncSession, lote: Lote) -> list[Instruca
         linhas.append(
             InstrucaoDoLote(
                 instrucao=i,
-                conta_mascarada=mascaradas.get(i.conta_bancaria_id)
-                if i.conta_bancaria_id
-                else None,
-                banco_destino=bancos.get(i.banco_destino_id) if i.banco_destino_id else None,
+                conta_mascarada=destino_mascarado(i),
+                banco_destino=(
+                    bancos.get(i.banco_destino_id)
+                    if i.banco_destino_id
+                    else ("Kixi Capital" if i.destino == "kixi" else None)
+                ),
                 referencia_kixikila=kixikilas[ciclo.kixikila_id].referencia if ciclo else None,
                 ciclo_numero=ciclo.numero if ciclo else None,
                 saldo_razao=saldo_razao,
@@ -435,16 +452,52 @@ class PainelLiquidacao:
     valor_por_aprovar: int
     excecoes_por_resolver: int
     excecoes_por_tipo: dict[str, int]
-    verificacao: razao.Verificacao
+    verificacao: VerificacaoRazao  # a última guardada pelo job (L6)
     cabecas_pagas_mes: int
     valor_pago_mes: int
+
+
+async def _ultima_verificacao(session: AsyncSession) -> VerificacaoRazao:
+    """L6: o resultado guardado do último job de verificação. Só se não houver nenhum (BD
+    nova) é que se verifica agora, uma vez, e se guarda."""
+    ultima = await clkc.ultima_verificacao(session)
+    if ultima is None:
+        await clkc.verificar_balancete(session)
+        await session.commit()
+        ultima = await clkc.ultima_verificacao(session)
+    if ultima is None:  # pragma: no cover - acabou de ser gravada
+        raise RuntimeError("verificação por gravar")
+    return ultima
+
+
+@dataclass(frozen=True, slots=True)
+class ExtratoDoLote:
+    data: date
+    saldo_final: int
+    saldo_razao: int
+    confere: bool
+
+
+async def extrato_do_lote(session: AsyncSession, lote: Lote) -> ExtratoDoLote | None:
+    """A2: o extrato que conta para aprovar o lote (data ≥ data-valor) e se confere."""
+    if lote.tipo not in TIPOS_COM_APROVACAO:
+        return None
+    conferencia = await clkc.conferir_flg(session, desde=lote.data_valor)
+    if conferencia is None or conferencia.extrato.data is None:
+        return None
+    return ExtratoDoLote(
+        data=conferencia.extrato.data,
+        saldo_final=int(conferencia.extrato.saldo_final or 0),
+        saldo_razao=conferencia.saldo_razao,
+        confere=conferencia.confere,
+    )
 
 
 async def painel(session: AsyncSession, hoje: date) -> PainelLiquidacao:
     por_aprovar = (
         await session.execute(
             select(func.count(), func.coalesce(func.sum(Lote.total), 0)).where(
-                Lote.estado == "gerado", Lote.tipo.in_(TIPOS_COM_APROVACAO)
+                Lote.estado == "gerado"
             )
         )
     ).one()
@@ -465,7 +518,7 @@ async def painel(session: AsyncSession, hoje: date) -> PainelLiquidacao:
         valor_por_aprovar=int(por_aprovar[1]),
         excecoes_por_resolver=sum(por_tipo.values()),
         excecoes_por_tipo=por_tipo,
-        verificacao=await razao.verificar_equilibrio(session),
+        verificacao=await _ultima_verificacao(session),
         cabecas_pagas_mes=pagas,
         valor_pago_mes=valor,
     )

@@ -15,6 +15,7 @@ from functools import lru_cache
 from typing import Any
 
 from celery import Celery, Task
+from kombu.exceptions import OperationalError
 
 from . import servico
 from .adaptadores import ErroTransporte
@@ -57,8 +58,19 @@ celery_app.conf.update(
 )
 
 
+# Publicação para a fila `kixi`: o kombu repete com recuo (1 s, 3 s, 5 s, … até 30 s) antes de
+# desistir (M1). Se mesmo assim falhar, a tarefa repete; o ficheiro fica no arquivo e pode
+# republicar-se com `python -m kixi_bank_gateway.cli reprocessar`.
+POLITICA_PUBLICACAO = {
+    "max_retries": 6,
+    "interval_start": 1,
+    "interval_step": 2,
+    "interval_max": 30,
+}
+
+
 def _enviar_tarefa(nome: str, args: list[Any], fila: str) -> None:
-    celery_app.send_task(nome, args=args, queue=fila)
+    celery_app.send_task(nome, args=args, queue=fila, retry=True, retry_policy=POLITICA_PUBLICACAO)
 
 
 @lru_cache(maxsize=1)
@@ -82,12 +94,21 @@ def enviar_lote(self: Task, envelope: object, id_lote: str | None = None) -> Non
     ultima = self.request.retries >= TENTATIVAS_ENVIO
     try:
         servico.tratar_enviar_lote(contexto(), envelope, id_lote, ultima_tentativa=ultima)
-    except (ErroTransporte, ErroArquivo, servico.Ocupado) as exc:
-        log.warning("envio_a_repetir", extra={"codigo": str(exc)[:40]})
+    except (ErroTransporte, ErroArquivo, servico.Ocupado, OperationalError) as exc:
+        # Só falhas confirmadas ou antes de haver recibo; com recibo gravado, a repetição só
+        # volta a publicar o mesmo recibo.
+        log.warning("envio_a_repetir", extra={"codigo": type(exc).__name__})
         raise self.retry(exc=exc, countdown=ESPERA_ENTRE_TENTATIVAS) from None
 
 
-@celery_app.task(name="gateway.recolher_retornos")
+@celery_app.task(
+    name="gateway.recolher_retornos",
+    autoretry_for=(OperationalError,),  # a fila `kixi` não aceitou a publicação
+    retry_backoff=True,
+    retry_backoff_max=300,
+    retry_jitter=True,
+    max_retries=5,
+)
 def recolher_retornos(banco: str) -> None:
     """Periódica (beat). Fora do contrato da fila."""
     try:

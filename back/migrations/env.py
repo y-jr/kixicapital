@@ -39,6 +39,8 @@ TABELAS_MIGRADAS = frozenset(
         "ficheiro_bancario",
         "excecao",
         "excecao_evento",
+        "extrato_flg",  # S4, revisão de segurança (0008)
+        "verificacao_razao",
     }
 )
 

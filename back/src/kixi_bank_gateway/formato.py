@@ -23,6 +23,16 @@ Retorno (banco → Kixi):
     KXAB12C4;recusado;25000000;SALDO
     #FIM;registos=2;total=50000000
 
+Extrato da conta FLG (banco de custódia → Kixi, contrato v1.1, `importar_extrato`):
+
+    #KIXI;versao=1;banco=BAI;tipo=extrato;data=2026-12-04;saldo_inicial=0;saldo_final=35000000;registos=2
+    referencia;valor
+    KXAB12C3;25000000
+    KXPAG001;-148500000
+    #FIM;registos=2;saldo_final=35000000
+
+- No extrato, `saldo_inicial + Σ valores = saldo_final` e o n.º de registos têm de bater; um
+  extrato sem movimentos (`registos=0`) é válido. Valores com sinal, em cêntimos.
 - `total` é a soma dos valores de TODAS as linhas (executadas e recusadas), em cêntimos
   (a confirmar com o banco piloto).
 - Qualquer divergência (versão, banco, tipo, contagem, total, referência repetida, linha mal
@@ -55,6 +65,9 @@ RE_MOTIVO = re.compile(r"[A-Za-z0-9_.-]{1,35}")
 RE_VALOR = re.compile(r"[1-9][0-9]{0,14}")  # cêntimos, > 0, sem zeros à esquerda
 RE_INTEIRO = re.compile(r"0|[1-9][0-9]{0,17}")
 RE_DATA = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+RE_VALOR_COM_SINAL = re.compile(r"-?[1-9][0-9]{0,14}")
+RE_SALDO = re.compile(r"0|-?[1-9][0-9]{0,17}")
+TIPO_EXTRATO = "extrato"
 
 _PREFIXO_CONTROLO = "#KIXI;"
 _PREFIXO_TRAILER = "#FIM;"
@@ -62,6 +75,9 @@ CHAVES_CONTROLO = ("versao", "banco", "lote", "tipo", "data", "registos", "total
 CHAVES_TRAILER = ("registos", "total")
 COLUNAS_LOTE = ("referencia", "tipo", "conta", "valor")
 COLUNAS_RETORNO = ("referencia", "estado", "valor", "motivo")
+CHAVES_EXTRATO = ("versao", "banco", "tipo", "data", "saldo_inicial", "saldo_final", "registos")
+CHAVES_TRAILER_EXTRATO = ("registos", "saldo_final")
+COLUNAS_EXTRATO = ("referencia", "valor")
 
 
 class CodigoErro(StrEnum):
@@ -90,6 +106,7 @@ class CodigoErro(StrEnum):
     TRAILER_DIVERGENTE = "trailer_divergente"
     REGISTOS_DIVERGENTE = "registos_divergente"
     TOTAL_DIVERGENTE = "total_divergente"
+    SALDO_DIVERGENTE = "saldo_divergente"
     # Camada PGP e transporte (usados por pgp.py e servico.py)
     DECIFRAGEM_FALHOU = "decifragem_falhou"
     ASSINATURA_INVALIDA = "assinatura_invalida"
@@ -157,6 +174,21 @@ class Retorno:
         return sum(r.valor for r in self.registos)
 
 
+@dataclass(frozen=True, slots=True)
+class Movimento:
+    referencia: str
+    valor: int  # cêntimos, com sinal: + entra no FLG, − sai
+
+
+@dataclass(frozen=True, slots=True)
+class Extrato:
+    banco: str
+    data: date
+    saldo_inicial: int
+    saldo_final: int
+    movimentos: tuple[Movimento, ...]
+
+
 class Formato(Protocol):
     """Formato de um banco. O gateway não conhece mais nada do ficheiro em claro."""
 
@@ -173,6 +205,14 @@ class Formato(Protocol):
 
     def lote_do_retorno(self, conteudo: bytes) -> str | None:
         """Melhor esforço: o id do lote no cabeçalho, mesmo num ficheiro inválido."""
+        ...
+
+    def e_extrato(self, conteudo: bytes) -> bool:
+        """O ficheiro (já decifrado e verificado) declara-se extrato da conta FLG."""
+        ...
+
+    def ler_extrato(self, conteudo: bytes, banco_esperado: str) -> Extrato:
+        """Valida o extrato inteiro; `FicheiroInvalido(codigo)` à primeira divergência."""
         ...
 
 
@@ -302,7 +342,114 @@ class FormatoCsvV1:
             return None
         return lote if RE_LOTE_ID.fullmatch(lote) else None
 
+    # --- extrato da conta FLG (banco de custódia → Kixi) ----------------------------------------
+
+    def e_extrato(self, conteudo: bytes) -> bool:
+        primeira = conteudo.split(b"\n", 1)[0].rstrip(b"\r")
+        return primeira.startswith(_PREFIXO_CONTROLO.encode()) and (
+            f";tipo={TIPO_EXTRATO};".encode() in primeira + b";"
+        )
+
+    def gerar_extrato(self, extrato: Extrato) -> bytes:
+        """Lado do banco (simulador e testes)."""
+        n = len(extrato.movimentos)
+        linhas = [
+            f"{_PREFIXO_CONTROLO}versao={VERSAO_FORMATO};banco={extrato.banco};"
+            f"tipo={TIPO_EXTRATO};data={extrato.data.isoformat()};"
+            f"saldo_inicial={extrato.saldo_inicial};saldo_final={extrato.saldo_final};"
+            f"registos={n}",
+            ";".join(COLUNAS_EXTRATO),
+            *(f"{m.referencia};{m.valor}" for m in extrato.movimentos),
+            f"{_PREFIXO_TRAILER}registos={n};saldo_final={extrato.saldo_final}",
+        ]
+        return ("\n".join(linhas) + "\n").encode("utf-8")
+
+    def ler_extrato(self, conteudo: bytes, banco_esperado: str) -> Extrato:
+        linhas = self._linhas(conteudo)
+        if not linhas or not linhas[0].startswith(_PREFIXO_CONTROLO):
+            raise FicheiroInvalido(CodigoErro.CONTROLO_EM_FALTA)
+        try:
+            campos = _campos(linhas[0], _PREFIXO_CONTROLO, CHAVES_EXTRATO)
+        except ValueError as exc:
+            raise FicheiroInvalido(CodigoErro.CONTROLO_MAL_FORMADO) from exc
+        if campos["versao"] != str(VERSAO_FORMATO):
+            raise FicheiroInvalido(CodigoErro.VERSAO_NAO_SUPORTADA)
+        if campos["banco"] != banco_esperado:
+            raise FicheiroInvalido(CodigoErro.BANCO_DIVERGENTE)
+        if campos["tipo"] != TIPO_EXTRATO:
+            raise FicheiroInvalido(CodigoErro.TIPO_LOTE_INVALIDO)
+        data = self._data(campos["data"])
+        if not (
+            RE_SALDO.fullmatch(campos["saldo_inicial"])
+            and RE_SALDO.fullmatch(campos["saldo_final"])
+        ):
+            raise FicheiroInvalido(CodigoErro.CONTROLO_MAL_FORMADO)
+        try:
+            registos = _inteiro(campos["registos"])
+        except ValueError as exc:
+            raise FicheiroInvalido(CodigoErro.CONTROLO_MAL_FORMADO) from exc
+        saldo_inicial, saldo_final = int(campos["saldo_inicial"]), int(campos["saldo_final"])
+
+        if len(linhas) < 2 or linhas[1] != ";".join(COLUNAS_EXTRATO):
+            raise FicheiroInvalido(CodigoErro.COLUNAS_INVALIDAS)
+        if len(linhas) < 3 or not linhas[-1].startswith(_PREFIXO_TRAILER):
+            raise FicheiroInvalido(CodigoErro.TRAILER_EM_FALTA)
+        try:
+            trailer = _campos(linhas[-1], _PREFIXO_TRAILER, CHAVES_TRAILER_EXTRATO)
+            if not RE_SALDO.fullmatch(trailer["saldo_final"]):
+                raise ValueError
+            trailer_registos = _inteiro(trailer["registos"])
+            trailer_saldo = int(trailer["saldo_final"])
+        except ValueError as exc:
+            raise FicheiroInvalido(CodigoErro.TRAILER_DIVERGENTE) from exc
+
+        movimentos = []
+        vistas: set[str] = set()
+        for linha in linhas[2:-1]:
+            campos_linha = linha.split(";")
+            if len(campos_linha) != len(COLUNAS_EXTRATO):
+                raise FicheiroInvalido(CodigoErro.LINHA_MAL_FORMADA)
+            referencia, valor = campos_linha
+            if not RE_REFERENCIA.fullmatch(referencia):
+                raise FicheiroInvalido(CodigoErro.REFERENCIA_INVALIDA)
+            if referencia in vistas:  # a confirmar: um estorno do banco traz outra referência?
+                raise FicheiroInvalido(CodigoErro.REFERENCIA_DUPLICADA)
+            vistas.add(referencia)
+            if not RE_VALOR_COM_SINAL.fullmatch(valor):
+                raise FicheiroInvalido(CodigoErro.VALOR_INVALIDO)
+            movimentos.append(Movimento(referencia, int(valor)))
+
+        if registos != len(movimentos):
+            raise FicheiroInvalido(CodigoErro.REGISTOS_DIVERGENTE)
+        if saldo_inicial + sum(m.valor for m in movimentos) != saldo_final:
+            raise FicheiroInvalido(CodigoErro.SALDO_DIVERGENTE)
+        if (trailer_registos, trailer_saldo) != (registos, saldo_final):
+            raise FicheiroInvalido(CodigoErro.TRAILER_DIVERGENTE)
+        return Extrato(campos["banco"], data, saldo_inicial, saldo_final, tuple(movimentos))
+
     # --- comum --------------------------------------------------------------------------------
+
+    @staticmethod
+    def _linhas(conteudo: bytes) -> list[str]:
+        if conteudo.startswith(b"\xef\xbb\xbf"):
+            raise FicheiroInvalido(CodigoErro.CODIFICACAO)
+        try:
+            texto = conteudo.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise FicheiroInvalido(CodigoErro.CODIFICACAO) from exc
+        linhas = texto.split("\n")
+        if linhas and linhas[-1] == "":
+            linhas.pop()  # o ficheiro acaba em fim de linha
+        return [linha.removesuffix("\r") for linha in linhas]
+
+    @staticmethod
+    def _data(texto: str) -> date:
+        try:
+            if not RE_DATA.fullmatch(texto):
+                raise ValueError
+            return date.fromisoformat(texto)
+        except ValueError as exc:
+            raise FicheiroInvalido(CodigoErro.DATA_INVALIDA) from exc
 
     @staticmethod
     def _linha_controlo(
@@ -316,17 +463,7 @@ class FormatoCsvV1:
     def _ler(
         self, conteudo: bytes, banco_esperado: str, colunas: tuple[str, ...]
     ) -> tuple[_Controlo, list[list[str]]]:
-        if conteudo.startswith(b"\xef\xbb\xbf"):
-            raise FicheiroInvalido(CodigoErro.CODIFICACAO)
-        try:
-            texto = conteudo.decode("utf-8")
-        except UnicodeDecodeError as exc:
-            raise FicheiroInvalido(CodigoErro.CODIFICACAO) from exc
-        linhas = texto.split("\n")
-        if linhas and linhas[-1] == "":
-            linhas.pop()  # o ficheiro acaba em fim de linha
-        linhas = [linha.removesuffix("\r") for linha in linhas]
-
+        linhas = self._linhas(conteudo)
         if not linhas or not linhas[0].startswith(_PREFIXO_CONTROLO):
             raise FicheiroInvalido(CodigoErro.CONTROLO_EM_FALTA)
         controlo = self._controlo(linhas[0], banco_esperado)

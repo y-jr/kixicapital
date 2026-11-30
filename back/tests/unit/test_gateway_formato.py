@@ -12,6 +12,7 @@ from kixi_bank_gateway.formato import (
     CodigoErro,
     FicheiroInvalido,
     LoteInvalido,
+    Movimento,
     RegistoInstrucao,
     RegistoRetorno,
     Retorno,
@@ -313,3 +314,95 @@ def test_esqueleto_iso20022_ainda_nao_implementado() -> None:
         formato.gerar_lote(lote_exemplo())
     with pytest.raises(NotImplementedError):
         formato.ler_retorno(b"", "BAI")
+
+
+# --- extrato da conta FLG (A2) ------------------------------------------------------------------
+
+EXT = "#KIXI;versao=1;banco=BAI;tipo=extrato;data=2026-12-04"
+
+
+def _extrato(
+    movimentos: list[str],
+    *,
+    saldo_inicial: int = 5_000_000,
+    saldo_final: int | None = None,
+    registos: int | None = None,
+    trailer: str | None = None,
+    controlo: str = EXT,
+    colunas: str = "referencia;valor",
+) -> bytes:
+    soma = sum(int(m.split(";")[1]) for m in movimentos) if saldo_final is None else 0
+    final = saldo_inicial + soma if saldo_final is None else saldo_final
+    n = len(movimentos) if registos is None else registos
+    fim = f"#FIM;registos={n};saldo_final={final}" if trailer is None else trailer
+    cabecalho = f"{controlo};saldo_inicial={saldo_inicial};saldo_final={final};registos={n}"
+    return ("\n".join([cabecalho, colunas, *movimentos, fim]) + "\n").encode()
+
+
+MOVIMENTOS = ["KXAB12C3;25000000", "KXPAG001;-10000000"]
+
+
+def _rejeita_extrato(conteudo: bytes, codigo: CodigoErro, banco: str = "BAI") -> None:
+    with pytest.raises(FicheiroInvalido) as exc:
+        CSV_V1.ler_extrato(conteudo, banco)
+    assert exc.value.codigo is codigo
+
+
+def test_extrato_valido_e_ida_e_volta() -> None:
+    extrato = CSV_V1.ler_extrato(_extrato(MOVIMENTOS), "BAI")
+    assert (extrato.saldo_inicial, extrato.saldo_final) == (5_000_000, 20_000_000)
+    assert extrato.movimentos == (
+        Movimento("KXAB12C3", 25_000_000),
+        Movimento("KXPAG001", -10_000_000),
+    )
+    assert CSV_V1.ler_extrato(CSV_V1.gerar_extrato(extrato), "BAI") == extrato
+    assert CSV_V1.e_extrato(_extrato(MOVIMENTOS))
+    assert not CSV_V1.e_extrato(_retorno(VALIDAS))
+
+
+def test_extrato_sem_movimentos_e_valido() -> None:
+    extrato = CSV_V1.ler_extrato(_extrato([], saldo_inicial=7), "BAI")
+    assert extrato.movimentos == () and extrato.saldo_final == 7
+
+
+def test_extrato_saldo_que_nao_bate() -> None:
+    _rejeita_extrato(_extrato(MOVIMENTOS, saldo_final=20_000_001), CodigoErro.SALDO_DIVERGENTE)
+
+
+def test_extrato_numero_de_registos_errado() -> None:
+    _rejeita_extrato(_extrato(MOVIMENTOS, registos=3), CodigoErro.REGISTOS_DIVERGENTE)
+
+
+def test_extrato_trailer_divergente() -> None:
+    _rejeita_extrato(
+        _extrato(MOVIMENTOS, trailer="#FIM;registos=2;saldo_final=1"), CodigoErro.TRAILER_DIVERGENTE
+    )
+
+
+@pytest.mark.parametrize("valor", ["0", "+5", "--5", "1.5", "-0", "05", "1" * 16])
+def test_extrato_valor_invalido(valor: str) -> None:
+    _rejeita_extrato(_extrato([f"KX1;{valor}"], saldo_final=0), CodigoErro.VALOR_INVALIDO)
+
+
+def test_extrato_referencia_duplicada_e_invalida() -> None:
+    _rejeita_extrato(_extrato(["KX1;1", "KX1;2"]), CodigoErro.REFERENCIA_DUPLICADA)
+    _rejeita_extrato(_extrato(["kx1;1"]), CodigoErro.REFERENCIA_INVALIDA)
+
+
+def test_extrato_banco_colunas_e_cabecalho() -> None:
+    _rejeita_extrato(_extrato(MOVIMENTOS), CodigoErro.BANCO_DIVERGENTE, banco="BFA")
+    _rejeita_extrato(
+        _extrato(MOVIMENTOS, colunas="referencia;estado;valor;motivo"), CodigoErro.COLUNAS_INVALIDAS
+    )
+    _rejeita_extrato(
+        _extrato(MOVIMENTOS, controlo=EXT.replace("data=", "dia=")), CodigoErro.CONTROLO_MAL_FORMADO
+    )
+    _rejeita_extrato(
+        _extrato(MOVIMENTOS, controlo=EXT.replace("2026-12-04", "2026-13-04")),
+        CodigoErro.DATA_INVALIDA,
+    )
+    _rejeita_extrato(_extrato(["KX1;1;x"]), CodigoErro.LINHA_MAL_FORMADA)
+
+
+def test_extrato_nao_e_lido_como_retorno() -> None:
+    _rejeita(_extrato(MOVIMENTOS), CodigoErro.CONTROLO_MAL_FORMADO)

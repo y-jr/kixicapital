@@ -62,7 +62,8 @@ class Participacao(ComId, ComDatas, Base):
         CheckConstraint(
             "estado NOT IN ('mandato_aceite', 'ativa', 'concluida')"
             " OR (mandato_aceite_em IS NOT NULL AND mandato_versao IS NOT NULL"
-            " AND mandato_texto_sha256 IS NOT NULL AND posicao IS NOT NULL)",
+            " AND mandato_texto_sha256 IS NOT NULL AND posicao IS NOT NULL"
+            " AND conta_bancaria_id IS NOT NULL)",
             name="mandato_completo",
         ),
         CheckConstraint(
@@ -89,6 +90,9 @@ class Participacao(ComId, ComDatas, Base):
     mandato_versao: Mapped[str | None] = mapped_column(String(20))
     # SHA-256 do texto exato que foi mostrado e aceite (prova do que se autorizou).
     mandato_texto_sha256: Mapped[str | None] = mapped_column(String(64))
+    # M2 (S4): a conta que o mandato autoriza a debitar (a principal no momento da aceitação,
+    # a mesma que aparece no texto). A cobrança e o pagamento usam esta, não a principal atual.
+    conta_bancaria_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("conta_bancaria.id"))
     # RNF-11: repetir o pedido com a mesma chave devolve a mesma candidatura. Guarda-se o
     # SHA-256 de "<utilizador>:<chave>" (tamanho fixo; a chave do cliente não fica em claro).
     chave_idempotencia: Mapped[str] = mapped_column(String(64), unique=True)

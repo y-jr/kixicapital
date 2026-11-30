@@ -34,7 +34,9 @@ from kixi_bank_gateway.simulador import main, simular
 
 pytestmark = pytest.mark.integration
 
-IMAGEM_SFTP = "atmoz/sftp:alpine"  # a mesma do docker-compose.yml
+IMAGEM_SFTP = (  # a mesma do docker-compose.yml (só há etiquetas móveis: fixa-se o digest)
+    "atmoz/sftp:alpine@sha256:c5fb9e4beb8b7054a4c0b65c5e11df47cc20da95ad6002e88aecff62bab06372"
+)
 # Chave de host de outro servidor (só para provar que a ligação é recusada).
 OUTRA_CHAVE = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl"
 
@@ -138,7 +140,7 @@ def test_ciclo_completo_com_o_simulador(config: ConfigBanco) -> None:
             "BAI": LigacaoBanco("BAI", CSV_V1, c.banco.fingerprint, lambda: AdaptadorSftp(config))
         },
         enviar_tarefa=lambda n, a, f: enviadas.append((n, a, f)),
-        relogio=lambda: datetime(2026, 12, 4, 6, 0, tzinfo=ZoneInfo("Africa/Luanda")),
+        relogio=lambda: datetime.now(ZoneInfo("Africa/Luanda")),
     )
     lote = lote_exemplo("0193a1b2-0000-7e5f-8a9b-0c1d2e3f4a5b")
     try:
@@ -224,3 +226,65 @@ def test_linha_de_comandos_do_simulador(
     finally:
         gateway.fechar()
         kixi.fechar()
+
+
+def test_extrato_pela_linha_de_comandos(
+    config: ConfigBanco, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`simulador extrato --movimentos-de-lotes` lê os lotes tratados e o gateway publica-o
+    como `importar_extrato` (A2)."""
+    c = chaves()
+    # O contentor é partilhado: os lotes de outros testes repetem as referências.
+    limpeza = AdaptadorSftp(config)
+    try:
+        sftp = limpeza._ligar()
+        for pasta in ("/entrada/processados", "/saida"):
+            for entrada in sftp.listdir_attr(pasta):
+                if entrada.filename != "processados":
+                    sftp.remove(f"{pasta}/{entrada.filename}")
+    finally:
+        limpeza.fechar()
+    test_linha_de_comandos_do_simulador(config, tmp_path, capsys)  # deixa um lote tratado
+    env = str(tmp_path / "gateway.env")
+    main(
+        [
+            "--env",
+            env,
+            "extrato",
+            "--banco",
+            "BAI",
+            "--data",
+            "2026-12-04",
+            "--saldo-inicial",
+            "100",
+            "--movimentos-de-lotes",
+            "--excluir",
+            "KXAB12C3",
+            "--movimento",
+            "KXTAXA01=-50",
+        ]
+    )
+    assert "extrato EXT_BAI_20261204_" in capsys.readouterr().out
+
+    kixi = novo_cofre(c.kixi, c.banco)
+    enviadas: list[tuple[str, list[Any], str]] = []
+    ctx = Contexto(
+        chave_fila=CHAVE_FILA,
+        arquivo=ArquivoMemoria(),
+        pgp=kixi,
+        bancos={
+            "BAI": LigacaoBanco("BAI", CSV_V1, c.banco.fingerprint, lambda: AdaptadorSftp(config))
+        },
+        enviar_tarefa=lambda n, a, f: enviadas.append((n, a, f)),
+        relogio=lambda: datetime.now(ZoneInfo("Africa/Luanda")),
+    )
+    try:
+        mensagens = recolher_retornos(ctx, "BAI")
+    finally:
+        kixi.fechar()
+    [extrato] = [m for m in mensagens if m["nome"].startswith("EXT_")]
+    assert extrato["valido"], extrato["erro"]
+    referencias = {m["referencia"] for m in extrato["movimentos"]}
+    assert "KXAB12C3" not in referencias and "KXTAXA01" in referencias
+    assert extrato["saldo_final"] == 100 + sum(m["valor"] for m in extrato["movimentos"])
+    assert "kixi.liquidacao.importar_extrato" in {t for t, _, _ in enviadas}

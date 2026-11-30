@@ -1,47 +1,89 @@
 # Ambiente de desenvolvimento local (secção 9.4). Não usar em produção.
+#
+# Isolamento (M4), espelhando a VPS:
+#   - interna: postgres, redis, minio, mailpit e a app (api, worker, scheduler);
+#   - gateway: só redis, minio e o bank-gateway (rede interna, sem saída);
+#   - banco:   o bank-gateway e o sftp-banco. A app não alcança o banco; o gateway não
+#     alcança o postgres.
+# Portas só em 127.0.0.1. Imagens com versões fixas (L5); a atmoz/sftp e a MinIO da Chainguard
+# só publicam etiquetas móveis, por isso vão fixadas pelo digest.
 services:
   postgres:
-    image: postgres:16-alpine
+    image: postgres:16.16-alpine
     environment:
       POSTGRES_USER: kixi
       POSTGRES_PASSWORD: kixi
       POSTGRES_DB: kixi
-    ports: ["5432:5432"]
+    ports: ["127.0.0.1:5432:5432"]
     volumes: [pgdata:/var/lib/postgresql/data]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U kixi"]
       interval: 5s
+    networks: [interna]
 
+  # Redis com um utilizador ACL por serviço (palavras-passe só de dev). O utilizador `default`
+  # está desligado; nenhum serviço tem comandos de administração (-@admin -@dangerous).
+  # Na VPS: palavras-passe do Vault e, se possível, chaves restritas por serviço.
   redis:
-    image: redis:7-alpine
-    ports: ["6379:6379"]
+    image: redis:7.4.12-alpine
+    command:
+      - redis-server
+      - --user
+      - default
+      - "off"
+      - --user
+      - kixi
+      - "on"
+      - ">kixi-dev-redis"
+      - "~*"
+      - "&*"
+      - "+@all"
+      - "-@admin"
+      - "-@dangerous"
+      - "+info"
+      - --user
+      - gateway
+      - "on"
+      - ">gateway-dev-redis"
+      - "~*"
+      - "&*"
+      - "+@all"
+      - "-@admin"
+      - "-@dangerous"
+      - "+info"
+    ports: ["127.0.0.1:6379:6379"]
+    networks: [interna, gateway]
 
+  # A imagem minio/minio deixou de estar disponível no Docker Hub; esta é a da Chainguard.
   minio:
-    image: minio/minio:RELEASE.2025-04-22T22-12-26Z
+    image: cgr.dev/chainguard/minio:latest@sha256:fdbc0d5b977a24ad86a8525f49c6bec64fe869742f92b9009957e67f80729ae4
     command: server /data --console-address ":9001"
     environment:
       MINIO_ROOT_USER: kixi
       MINIO_ROOT_PASSWORD: kixi-dev-123
-    ports: ["9000:9000", "9001:9001"]
+    ports: ["127.0.0.1:9000:9000", "127.0.0.1:9001:9001"]
     volumes: [miniodata:/data]
+    networks: [interna, gateway]
 
   # Banco simulado: servidor SFTP para testar o gateway (pastas /entrada e /saida).
   sftp-banco:
-    image: atmoz/sftp:alpine
+    image: atmoz/sftp:alpine@sha256:c5fb9e4beb8b7054a4c0b65c5e11df47cc20da95ad6002e88aecff62bab06372
     command: banco:banco:1001::entrada,saida
-    ports: ["2222:22"]
+    ports: ["127.0.0.1:2222:22"]
+    networks: [banco]
 
   # Caixa de correio de testes para as notificações por e-mail.
   mailpit:
     image: axllent/mailpit:v1.21
-    ports: ["8025:8025", "1025:1025"]
+    ports: ["127.0.0.1:8025:8025", "127.0.0.1:1025:1025"]
+    networks: [interna]
 
   api:
-    build: ./back
+    build: {context: ./back, target: app}
     env_file: ./back/.env
     environment:
       KIXI_DATABASE_URL: postgresql+asyncpg://kixi:kixi@postgres:5432/kixi
-      KIXI_REDIS_URL: redis://redis:6379/0
+      KIXI_REDIS_URL: redis://kixi:kixi-dev-redis@redis:6379/0
       KIXI_S3_ENDPOINT: http://minio:9000
     # Só na máquina local: atrás do proxy, a API não deve ser acessível diretamente (senão
     # o X-Forwarded-For pode ser falsificado). Na VPS, definir FORWARDED_ALLOW_IPS com o
@@ -50,25 +92,28 @@ services:
     depends_on:
       postgres: {condition: service_healthy}
       redis: {condition: service_started}
+    networks: [interna]
     profiles: [app]
 
   worker:
-    build: ./back
+    build: {context: ./back, target: app}
     command: celery -A kixi.workers.celery_app worker -l info
     env_file: ./back/.env
     environment:
       KIXI_DATABASE_URL: postgresql+asyncpg://kixi:kixi@postgres:5432/kixi
-      KIXI_REDIS_URL: redis://redis:6379/0
+      KIXI_REDIS_URL: redis://kixi:kixi-dev-redis@redis:6379/0
     depends_on: [postgres, redis]
+    networks: [interna]
     profiles: [app]
 
   scheduler:
-    build: ./back
+    build: {context: ./back, target: app}
     command: celery -A kixi.workers.celery_app beat -l info
     env_file: ./back/.env
     environment:
-      KIXI_REDIS_URL: redis://redis:6379/0
+      KIXI_REDIS_URL: redis://kixi:kixi-dev-redis@redis:6379/0
     depends_on: [redis]
+    networks: [interna]
     profiles: [app]
 
   # Gateway bancário (com gpg). Configuração em back/gateway.env (copiar de
@@ -80,13 +125,20 @@ services:
     env_file: ./back/gateway.env
     environment:
       GATEWAY_AMBIENTE: dev
-      GATEWAY_REDIS_URL: redis://redis:6379/0
+      GATEWAY_REDIS_URL: redis://gateway:gateway-dev-redis@redis:6379/0
       GATEWAY_S3_ENDPOINT: minio:9000
       GATEWAY_BANCO_BAI_HOST: sftp-banco
       GATEWAY_BANCO_BAI_PORTA: "22"
     volumes: ["./back/.segredos-dev:/run/segredos-dev:ro"]
     depends_on: [redis, sftp-banco, minio]
+    networks: [gateway, banco]
     profiles: [app]
+
+networks:
+  interna:
+  gateway:
+    internal: true
+  banco:
 
 volumes:
   pgdata:

@@ -29,7 +29,6 @@ commit (o gateway pode responder antes de o lote existir se for ao contrário).
 
 import base64
 import hashlib
-import json
 import logging
 import re
 import uuid
@@ -42,7 +41,7 @@ from sqlalchemy import func, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from kixi.config import get_settings
+from kixi.config import CONTA_KIXI, get_settings, ler_contas_destino
 from kixi.core import envelope as env
 from kixi.core.contexto import contexto_atual
 from kixi.core.excecoes import ErroNegocio
@@ -60,9 +59,11 @@ from kixi.modules.liquidacao.models import (
     Contribuicao,
     Excecao,
     ExcecaoEvento,
+    ExtratoFlg,
     FicheiroBancario,
     Instrucao,
     Lote,
+    VerificacaoRazao,
 )
 from kixi.modules.mercado import service as mercado
 from kixi.modules.onboarding import service as onboarding
@@ -80,6 +81,7 @@ TAREFA_ENVIAR_LOTE = "gateway.enviar_lote"
 AAD_ENVIAR_LOTE = "enviar_lote"
 AAD_REGISTAR_ENVIO = "registar_envio"
 AAD_IMPORTAR_RETORNO = "importar_retorno"
+AAD_IMPORTAR_EXTRATO = "importar_extrato"
 # Tipos de lote do contrato v1; `taxas` (RF-FAT-01) fica para o S5.
 _TIPOS_NO_CONTRATO = ("contribuicoes", "pagamentos", "comissoes", "receita")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -133,6 +135,7 @@ async def abrir_excecao(
     instrucao_id: uuid.UUID | None = None,
     utilizador_id: uuid.UUID | None = None,
     detalhe: str | None = None,
+    aberta_por: uuid.UUID | None = None,
 ) -> Excecao:
     """Abre a exceção, ou devolve a que já está aberta com a mesma chave. **Sem commit.**
     O alerta ao banco e ao Financeiro é, por agora, um log estruturado sem dados pessoais e
@@ -145,7 +148,7 @@ async def abrir_excecao(
                 id=novo_id,
                 tipo=tipo,
                 estado="aberta",
-                chave=chave,
+                chave=chave[:160],
                 banco_id=banco_id,
                 ciclo_id=ciclo_id,
                 contribuicao_id=contribuicao_id,
@@ -153,8 +156,9 @@ async def abrir_excecao(
                 ficheiro_id=ficheiro_id,
                 instrucao_id=instrucao_id,
                 utilizador_id=utilizador_id,
-                detalhe=detalhe,
+                detalhe=detalhe[:200] if detalhe else None,
                 resolucao_automatica=False,
+                aberta_por=aberta_por,
             )
             .on_conflict_do_nothing(
                 index_elements=["chave"], index_where=text("estado <> 'resolvida'")
@@ -164,7 +168,9 @@ async def abrir_excecao(
         if inserido is not None:
             await _evento(session, novo_id, "aberta", detalhe)
     excecao = await session.scalar(
-        select(Excecao).where(Excecao.chave == chave, Excecao.estado != "resolvida")
+        select(Excecao)
+        .where(Excecao.chave == chave[:160], Excecao.estado != "resolvida")
+        .execution_options(populate_existing=True)
     )
     if excecao is None:  # pragma: no cover - só se a BD falhar
         raise RuntimeError("exceção por abrir")
@@ -179,6 +185,9 @@ async def abrir_excecao(
             },
         )
     return excecao
+
+
+_ID_SEGURO = re.compile(r"[^A-Za-z0-9-]")
 
 
 async def _resolver_automaticamente(session: AsyncSession, excecao: Excecao, nota: str) -> None:
@@ -205,6 +214,8 @@ class _PorInstruir:
     banco_destino_id: uuid.UUID | None = None
     ciclo_id: uuid.UUID | None = None
     contribuicao_id: uuid.UUID | None = None
+    participacao_id: uuid.UUID | None = None  # só para as verificações (não é coluna)
+    recobranca: bool = False  # uma contribuição instruída de novo (M2)
 
 
 async def _criar_lote(
@@ -216,10 +227,14 @@ async def _criar_lote(
     instrucoes: list[_PorInstruir],
     gerado_por_job: str | None = None,
     gerado_por_operador_id: uuid.UUID | None = None,
+    sem_aprovacao: bool = False,
 ) -> Lote:
     """O lote e as instruções na mesma transação (o trigger confere o total no COMMIT).
-    Os de cobrança nascem aprovados, sem aprovador (secção 12, a confirmar)."""
-    sem_aprovacao = tipo == "contribuicoes" and parametros_liquidacao().cobranca_sem_aprovacao
+    Só um lote de cobrança dentro do padrão nasce aprovado, sem aprovador (secção 12, a
+    confirmar); os outros nascem por aprovar."""
+    sem_aprovacao = (
+        sem_aprovacao and tipo == "contribuicoes" and parametros_liquidacao().cobranca_sem_aprovacao
+    )
     lote = Lote(
         banco_id=banco_id,
         tipo=tipo,
@@ -256,26 +271,30 @@ async def _criar_lote(
 
 
 def _contas_destino() -> dict[str, str]:
+    """`KIXI_CONTAS_DESTINO` (esquema validado no arranque fora de dev, `config.py`).
+    TODO(RF-BKO-03): passar para `parametros`, versionadas e com quatro olhos (O10)."""
     try:
-        contas = json.loads(get_settings().contas_destino.get_secret_value() or "{}")
+        return ler_contas_destino(get_settings().contas_destino.get_secret_value())
     except ValueError:
-        contas = {}
-    return {str(k): str(v) for k, v in contas.items()} if isinstance(contas, dict) else {}
+        return {}
 
 
-def _conta_destino(chave: str) -> str:
+def _conta_destino(chave: str) -> str | None:
     """A conta da Kixi (`KIXI`) ou de um banco (o código) para as saídas do FLG. Segredo de
-    configuração; a confirmar com o banco de custódia e com cada banco."""
-    conta = _contas_destino().get(chave)
-    if conta:
-        return conta
-    if get_settings().ambiente == "dev":
+    configuração; a confirmar com o banco de custódia e com cada banco. Só em dev e sem
+    nenhuma conta configurada se usa a conta fictícia; senão, uma conta em falta é None e o
+    lote não se gera (M3)."""
+    contas = _contas_destino()
+    if chave in contas:
+        return contas[chave]
+    if get_settings().ambiente == "dev" and not contas:
         return CONTA_DEV
-    raise ErroNegocio("conta_destino_em_falta", "Falta a conta de destino na configuração.", 409)
+    return None
 
 
 async def _envelope_do_lote(session: AsyncSession, lote: Lote) -> dict[str, Any]:
-    """`gateway.enviar_lote` (contrato). As contas dos participantes só se decifram aqui."""
+    """`gateway.enviar_lote` (contrato v1.1, expira em 2 h). As contas dos participantes só
+    se decifram aqui."""
     instrucoes = list(
         (
             await session.scalars(
@@ -295,9 +314,11 @@ async def _envelope_do_lote(session: AsyncSession, lote: Lote) -> dict[str, Any]
     def conta(i: Instrucao) -> str:
         if i.conta_bancaria_id is not None:
             return numeros[i.conta_bancaria_id]
-        if i.banco_destino_id is not None:
-            return _conta_destino(bancos[i.banco_destino_id].codigo)
-        return _conta_destino("KIXI")
+        codigo = bancos[i.banco_destino_id].codigo if i.banco_destino_id else CONTA_KIXI
+        destino = _conta_destino(codigo)
+        if destino is None:
+            raise ErroNegocio("conta_destino_em_falta", "Falta a conta de destino.", 409)
+        return destino
 
     dados = {
         "lote_id": str(lote.id),
@@ -309,7 +330,7 @@ async def _envelope_do_lote(session: AsyncSession, lote: Lote) -> dict[str, Any]
             for i in instrucoes
         ],
     }
-    return env.selar(AAD_ENVIAR_LOTE, str(lote.id), dados)
+    return env.selar(AAD_ENVIAR_LOTE, str(lote.id), dados, validade=env.VALIDADE_ENVIAR_LOTE)
 
 
 async def enviar(session: AsyncSession, fila: Fila, lote_ids: list[uuid.UUID]) -> int:
@@ -380,12 +401,12 @@ class ResultadoCobranca:
 async def _cobrar_ciclo(
     session: AsyncSession, ciclo: Ciclo, contribuicao_mensal: int
 ) -> list[tuple[uuid.UUID, _PorInstruir]]:
-    """Cria as contribuições do ciclo e devolve (banco do participante, instrução)."""
+    """Cria as contribuições do ciclo e devolve (banco do participante, instrução). Debita a
+    conta gravada no mandato (M2), não a principal do momento."""
     por_instruir = []
     for p in await candidaturas.ativas_da_kixikila(session, ciclo.kixikila_id):
-        conta = await identidade.conta_do_participante(session, p.utilizador_id, p.banco_id)
-        if conta is None:
-            raise ErroNegocio("sem_conta", "Participante sem conta no banco do mandato.", 409)
+        if p.conta_bancaria_id is None:
+            raise ErroNegocio("sem_conta", "Participante sem a conta do mandato.", 409)
         contribuicao = Contribuicao(
             ciclo_id=ciclo.id,
             participacao_id=p.id,
@@ -404,9 +425,10 @@ async def _cobrar_ciclo(
                     finalidade="contribuicao",
                     valor=contribuicao_mensal,
                     destino="participante",
-                    conta_bancaria_id=conta,
+                    conta_bancaria_id=p.conta_bancaria_id,
                     ciclo_id=ciclo.id,
                     contribuicao_id=contribuicao.id,
+                    participacao_id=p.id,
                     chave=f"contrib:{contribuicao.id}",
                 ),
             )
@@ -416,7 +438,8 @@ async def _cobrar_ciclo(
 
 async def _recobrar(session: AsyncSession, ciclo: Ciclo) -> list[tuple[uuid.UUID, _PorInstruir]]:
     """Contribuições ainda por creditar cuja instrução foi revogada (lote rejeitado pelo
-    gateway): instrução nova, com referência nova e a mesma chave."""
+    gateway ou recusado): instrução nova, com referência nova e a mesma chave. É uma
+    recobrança: o lote fica sempre por aprovar (M2)."""
     pendentes = list(
         (
             await session.scalars(
@@ -427,13 +450,15 @@ async def _recobrar(session: AsyncSession, ciclo: Ciclo) -> list[tuple[uuid.UUID
         ).all()
     )
     ativas = await _chaves_ativas(session, {f"contrib:{c.id}" for c in pendentes})
+    em_falta = [c for c in pendentes if f"contrib:{c.id}" not in ativas]
+    participacoes = await candidaturas.participacoes_por_ids(
+        session, {c.participacao_id for c in em_falta}
+    )
     por_instruir = []
-    for c in pendentes:
-        if f"contrib:{c.id}" in ativas:
-            continue
-        conta = await identidade.conta_do_participante(session, c.utilizador_id, c.banco_id)
+    for c in em_falta:
+        conta = participacoes[c.participacao_id].conta_bancaria_id
         if conta is None:
-            raise ErroNegocio("sem_conta", "Participante sem conta no banco do mandato.", 409)
+            raise ErroNegocio("sem_conta", "Participante sem a conta do mandato.", 409)
         por_instruir.append(
             (
                 c.banco_id,
@@ -445,7 +470,9 @@ async def _recobrar(session: AsyncSession, ciclo: Ciclo) -> list[tuple[uuid.UUID
                     conta_bancaria_id=conta,
                     ciclo_id=ciclo.id,
                     contribuicao_id=c.id,
+                    participacao_id=c.participacao_id,
                     chave=f"contrib:{c.id}",
+                    recobranca=True,
                 ),
             )
         )
@@ -458,8 +485,9 @@ async def gerar_lotes_cobranca(
     """RF-LIQ-01, job `gerar_lotes_cobranca`: para os ciclos agendados com o D−5 já
     chegado, de kixikilas ativas, cria as contribuições e uma instrução de débito por
     participante, num lote por banco do participante e por dia. O ciclo passa a
-    `em_cobranca`. Os lotes saem sem aprovação (secção 12, a confirmar) logo depois do
-    commit. Também volta a instruir as contribuições de lotes rejeitados pelo gateway.
+    `em_cobranca`. Um lote dentro do padrão sai sem aprovação (secção 12, a confirmar)
+    logo depois do commit; um fora do padrão, ou uma recobrança (contribuições de um lote
+    rejeitado ou revogado), fica por aprovar com `cobranca_fora_do_padrao` (M2).
     Idempotente: reexecutar não cria nada (contribuição única por ciclo e participação)."""
     hoje = hoje or mercado.hoje()
     devidos = (
@@ -508,21 +536,30 @@ async def gerar_lotes_cobranca(
             continue
         for banco_id, instrucao in da_kixikila:
             por_banco[banco_id].append(instrucao)
-        contribuicoes += sum(1 for _, i in da_kixikila)
+        contribuicoes += len(da_kixikila)
         ciclos += novos
-    lotes = [
-        (
-            await _criar_lote(
+    lotes = []
+    for banco_id, instrucoes in sorted(por_banco.items()):
+        problemas = await _problemas_cobranca(session, banco_id, instrucoes, hoje)
+        lote = await _criar_lote(
+            session,
+            banco_id=banco_id,
+            tipo="contribuicoes",
+            data_valor=hoje,
+            instrucoes=instrucoes,
+            gerado_por_job=JOB_COBRANCA,
+            sem_aprovacao=not problemas,
+        )
+        if problemas:
+            await abrir_excecao(
                 session,
+                tipo="cobranca_fora_do_padrao",
+                chave=f"cobranca:{lote.id}",
                 banco_id=banco_id,
-                tipo="contribuicoes",
-                data_valor=hoje,
-                instrucoes=instrucoes,
-                gerado_por_job=JOB_COBRANCA,
+                lote_id=lote.id,
+                detalhe=",".join(problemas),
             )
-        ).id
-        for banco_id, instrucoes in sorted(por_banco.items())
-    ]
+        lotes.append(lote.id)
     await session.commit()
     enviados = await enviar(session, fila, lotes)
     return ResultadoCobranca(lotes, contribuicoes, ciclos, enviados)
@@ -551,14 +588,25 @@ def _texto(valor: object, maximo: int) -> str | None:
 
 
 async def registar_envio(session: AsyncSession, envelope: object) -> None:
-    """`kixi.liquidacao.registar_envio`: o gateway enviou (ou não) o lote. Com `ok`, grava o
-    ficheiro de envio e o lote passa a `enviado`; sem `ok`, o lote fica `rejeitado`, as
-    instruções são revogadas e abre-se `envio_falhado`. Repetir não muda nada. Faz commit."""
-    dados = env.abrir(AAD_REGISTAR_ENVIO, envelope, "lote_id")
+    """`kixi.liquidacao.registar_envio` (contrato v1.1), pelo `resultado`:
+
+    - `enviado`: grava o ficheiro e o lote passa a `enviado`;
+    - `falhado` (o ficheiro nunca chegou ao banco): o lote fica `rejeitado`, as instruções
+      são revogadas e o job seguinte pode gerar outro; abre `envio_falhado`;
+    - `incerto`: o lote fica `envio_incerto`, abre `envio_incerto` e nada se regenera até
+      um Financeiro decidir (`resolver_excecao` com `decisao`).
+
+    Um recibo para um lote que já não o espera (recusado, rejeitado, por aprovar, ou com
+    outro ficheiro) não passa despercebido: abre `envio_inesperado`. Repetir o mesmo recibo
+    não muda nada. Uma mensagem inválida abre `mensagem_recusada`. Faz commit."""
+    dados = await _abrir_mensagem(session, AAD_REGISTAR_ENVIO, envelope, "lote_id")
+    if dados is None:
+        return
     try:
         lote_id = uuid.UUID(str(dados["lote_id"]))
-    except (KeyError, ValueError) as exc:
-        raise env.EnvelopeInvalido("conteudo_invalido") from exc
+    except (KeyError, ValueError):
+        await registar_mensagem_recusada(session, AAD_REGISTAR_ENVIO, envelope, "conteudo_invalido")
+        return
     lote = await session.scalar(
         select(Lote)
         .where(Lote.id == lote_id)
@@ -566,74 +614,85 @@ async def registar_envio(session: AsyncSession, envelope: object) -> None:
         .execution_options(populate_existing=True)
     )
     if lote is None:
-        _log.warning("envio_de_lote_desconhecido", extra={"lote_id": str(lote_id)})
+        await registar_mensagem_recusada(session, AAD_REGISTAR_ENVIO, envelope, "lote_desconhecido")
         return
     banco = (await onboarding.bancos_por_ids(session, {lote.banco_id}))[lote.banco_id]
+    resultado = _resultado_do_envio(dados)
+    sha256 = dados.get("sha256") if isinstance(dados.get("sha256"), str) else None
+
+    async def inesperado(motivo: str) -> None:
+        await abrir_excecao(
+            session,
+            tipo="envio_inesperado",
+            chave=f"envio_inesperado:{lote.id}:{resultado}:{(sha256 or '-')[:16]}",
+            banco_id=lote.banco_id,
+            lote_id=lote.id,
+            detalhe=f"{motivo};resultado={resultado}",
+        )
+        await session.commit()
+
     if dados.get("banco") != banco.codigo:
-        _log.error("envio_de_outro_banco", extra={"lote_id": str(lote_id)})
+        await inesperado("banco_diferente")
         return
-    if lote.estado != "aprovado":
-        return  # já registado (reenvio) ou recusado
-    sha256 = dados.get("sha256")
-    sha256 = sha256 if isinstance(sha256, str) and _SHA256.fullmatch(sha256) else None
-    if dados.get("ok") is True:
-        if sha256 is None:
-            raise env.EnvelopeInvalido("conteudo_invalido")
-        async with com_acao(session, "registar_envio"):
-            await session.execute(
-                pg_insert(FicheiroBancario)
-                .values(
-                    id=uuid7(),
-                    banco_id=lote.banco_id,
-                    lote_id=lote.id,
-                    direcao="envio",
-                    nome=_texto(dados.get("nome"), 200),
-                    sha256=sha256,
-                    valido=True,
-                    caminho_objeto=_texto(dados.get("caminho_objeto"), 500),
-                    registos=lote.registos,
-                    em=_instante(dados.get("enviado_em")),
+    if lote.estado in ("enviado", "concluido"):
+        atual = await session.scalar(
+            select(FicheiroBancario.sha256).where(FicheiroBancario.id == lote.ficheiro_id)
+        )
+        if resultado != "enviado" or (sha256 and atual and sha256 != atual):
+            await inesperado("lote_ja_enviado")
+        return  # o mesmo recibo outra vez (reenvio)
+    if lote.estado == "envio_incerto":
+        if resultado == "enviado" and sha256:
+            # O gateway confirmou depois: o ficheiro está no banco.
+            async with com_acao(session, "registar_envio"):
+                ficheiro_id = await _ficheiro_de_envio(session, lote, dados, True, None)
+                await _marcar_enviado(
+                    session, lote, ficheiro_id, _instante(dados.get("enviado_em"))
                 )
-                .on_conflict_do_nothing(index_elements=["sha256"])
-            )
-            ficheiro_id = await session.scalar(
-                select(FicheiroBancario.id).where(FicheiroBancario.sha256 == sha256)
-            )
-            lote.estado = "enviado"
-            lote.enviado_em = _instante(dados.get("enviado_em")) or _agora()
-            lote.ficheiro_id = ficheiro_id
-            await session.flush()
-            await session.execute(
-                update(Instrucao)
-                .where(Instrucao.lote_id == lote.id, Instrucao.estado == "pendente")
-                .values(estado="enviada")
-            )
-    else:
-        erro = _codigo(dados.get("erro"), "envio_falhado")
-        async with com_acao(session, "registar_envio"):
-            ficheiro = FicheiroBancario(
-                banco_id=lote.banco_id,
-                lote_id=lote.id,
-                direcao="envio",
-                nome=_texto(dados.get("nome"), 200),
-                sha256=None,
-                valido=False,
-                erro=erro,
-                registos=lote.registos,
-                em=_instante(dados.get("enviado_em")),
-            )
-            session.add(ficheiro)
+            for excecao in await session.scalars(
+                select(Excecao).where(
+                    Excecao.tipo == "envio_incerto",
+                    Excecao.lote_id == lote.id,
+                    Excecao.estado != "resolvida",
+                )
+            ):
+                await _resolver_automaticamente(session, excecao, "envio_confirmado")
+            await session.commit()
+        return  # o mesmo recibo incerto outra vez
+    if lote.estado != "aprovado":
+        # Recusado, rejeitado (instruções revogadas) ou por aprovar: nunca devia ter saído.
+        await inesperado(f"lote_{lote.estado}")
+        return
+    erro = None if resultado == "enviado" else _codigo(dados.get("erro"), f"envio_{resultado}")
+    async with com_acao(session, "registar_envio"):
+        if resultado == "enviado":
+            if sha256 is None or not _SHA256.fullmatch(sha256):
+                await registar_mensagem_recusada(
+                    session, AAD_REGISTAR_ENVIO, envelope, "conteudo_invalido"
+                )
+                return
+            ficheiro_id = await _ficheiro_de_envio(session, lote, dados, True, None)
+            await _marcar_enviado(session, lote, ficheiro_id, _instante(dados.get("enviado_em")))
+        elif resultado == "falhado":
+            ficheiro_id = await _ficheiro_de_envio(session, lote, dados, False, erro)
             lote.estado = "rejeitado"
             lote.erro_envio = erro
             await session.flush()
             await _revogar_pendentes(session, lote.id)
+        else:
+            ficheiro_id = await _ficheiro_de_envio(session, lote, dados, False, erro)
+            lote.estado = "envio_incerto"
+            lote.erro_envio = erro
+            lote.ficheiro_id = ficheiro_id
+            await session.flush()
+    if resultado != "enviado":
         await abrir_excecao(
             session,
-            tipo="envio_falhado",
+            tipo="envio_falhado" if resultado == "falhado" else "envio_incerto",
             chave=f"envio:{lote.id}",
             banco_id=lote.banco_id,
             lote_id=lote.id,
-            ficheiro_id=ficheiro.id,
+            ficheiro_id=ficheiro_id,
             detalhe=erro,
         )
     await session.commit()
@@ -752,31 +811,42 @@ async def importar_retorno(session: AsyncSession, envelope: object) -> Resultado
     """`kixi.liquidacao.importar_retorno` (RF-LIQ-02, RF-LIQ-06, TC-09, TC-10). Tudo numa
     transação de BD por ficheiro; faz commit.
 
+    - Mensagem inválida (não decifra, expirou): `mensagem_recusada`, sem efeito.
     - SHA-256 já importado: nenhum efeito.
     - `valido: false`: grava o ficheiro e abre `ficheiro_rejeitado` contra o banco, sem
       reconciliar nada (o gateway já o arquivou).
+    - L4: com `lote_id` no cabeçalho, o lote tem de existir, ser do banco e (com `tipo`) do
+      mesmo tipo; cada registo tem de ser de uma instrução desse lote. Se não, abre
+      `retorno_divergente` e não lança nada (o ficheiro inteiro, ou só o registo).
     - Cada registo procura a instrução pela referência. Executado com o valor igual
       reconcilia (contribuição creditada, pagamento confirmado ou saída do FLG); recusado
       marca a falha. Uma referência desconhecida, de outro banco, revogada, ou um valor
       diferente abre uma exceção e não lança nada. Uma referência já reconciliada, mesmo
       noutro ficheiro, não tem efeito.
     """
-    dados = env.abrir(AAD_IMPORTAR_RETORNO, envelope, "sha256")
+    dados = await _abrir_mensagem(session, AAD_IMPORTAR_RETORNO, envelope, "sha256")
+    if dados is None:
+        return ResultadoRetorno(valido=False)
     sha256 = dados.get("sha256")
     if not isinstance(sha256, str) or not _SHA256.fullmatch(sha256):
-        raise env.EnvelopeInvalido("conteudo_invalido")
+        await registar_mensagem_recusada(
+            session, AAD_IMPORTAR_RETORNO, envelope, "conteudo_invalido"
+        )
+        return ResultadoRetorno(valido=False)
     banco = (
         await onboarding.banco_por_codigo(session, dados["banco"])
         if isinstance(dados.get("banco"), str)
         else None
     )
     registos = dados.get("registos") if isinstance(dados.get("registos"), list) else []
-    lote_id = None
+    lote_cabecalho: Lote | None = None
+    lote_declarado = dados.get("lote_id") not in (None, "")
     try:
-        lote_id = uuid.UUID(str(dados.get("lote_id")))
-        if await session.get(Lote, lote_id) is None:
-            lote_id = None
+        lote_id: uuid.UUID | None = uuid.UUID(str(dados.get("lote_id")))
+        lote_cabecalho = await session.get(Lote, lote_id)
     except ValueError:
+        lote_id = None
+    if lote_cabecalho is None:
         lote_id = None
     valido = dados.get("valido") is True and banco is not None
     erro = None if valido else _codigo(dados.get("erro"), "banco_desconhecido")
@@ -803,7 +873,7 @@ async def importar_retorno(session: AsyncSession, envelope: object) -> Resultado
     if inserido is None:
         await session.rollback()
         return ResultadoRetorno(ja_importado=True)
-    if not valido:
+    if not valido or banco is None:
         await abrir_excecao(
             session,
             tipo="ficheiro_rejeitado",
@@ -816,15 +886,37 @@ async def importar_retorno(session: AsyncSession, envelope: object) -> Resultado
         await session.commit()
         _log.error("retorno_rejeitado", extra={"ficheiro_id": str(ficheiro_id), "erro": erro})
         return ResultadoRetorno(valido=False, excecoes=1, ficheiro_id=ficheiro_id)
-    if banco is None:  # pragma: no cover - `valido` já o exige
-        raise env.EnvelopeInvalido("conteudo_invalido")
-    resultado = await _reconciliar(session, banco.id, ficheiro_id, registos)
+    tipo = dados.get("tipo")
+    divergente = None
+    if lote_declarado and lote_cabecalho is None:
+        divergente = "lote_desconhecido"
+    elif lote_cabecalho is not None and lote_cabecalho.banco_id != banco.id:
+        divergente = "lote_de_outro_banco"
+    elif lote_cabecalho is not None and isinstance(tipo, str) and tipo != lote_cabecalho.tipo:
+        divergente = "tipo_diferente_do_lote"
+    if divergente:
+        await abrir_excecao(
+            session,
+            tipo="retorno_divergente",
+            chave=f"retorno:{ficheiro_id}",
+            banco_id=banco.id,
+            ficheiro_id=ficheiro_id,
+            lote_id=lote_id,
+            detalhe=divergente,
+        )
+        await session.commit()
+        return ResultadoRetorno(valido=False, excecoes=1, ficheiro_id=ficheiro_id)
+    resultado = await _reconciliar(session, banco.id, ficheiro_id, registos, lote_id)
     await session.commit()
     return resultado
 
 
 async def _reconciliar(
-    session: AsyncSession, banco_id: uuid.UUID, ficheiro_id: uuid.UUID, registos: list[Any]
+    session: AsyncSession,
+    banco_id: uuid.UUID,
+    ficheiro_id: uuid.UUID,
+    registos: list[Any],
+    lote_do_cabecalho: uuid.UUID | None = None,
 ) -> ResultadoRetorno:
     validos = [
         r
@@ -891,6 +983,20 @@ async def _reconciliar(
                 banco_id=banco_id,
                 ficheiro_id=ficheiro_id,
                 detalhe="referencia_desconhecida",
+            )
+            excecoes += 1
+            continue
+        if lote_do_cabecalho is not None and instrucao.lote_id != lote_do_cabecalho:
+            # L4: o registo é de outro lote que não o do cabeçalho do ficheiro.
+            await abrir_excecao(
+                session,
+                tipo="retorno_divergente",
+                chave=f"retorno:{ficheiro_id}:{instrucao.id}",
+                banco_id=banco_id,
+                ficheiro_id=ficheiro_id,
+                lote_id=instrucao.lote_id,
+                instrucao_id=instrucao.id,
+                detalhe="registo_de_outro_lote",
             )
             excecoes += 1
             continue
@@ -1025,8 +1131,8 @@ async def _liquidar(
     session: AsyncSession, ciclo: Ciclo, kixikila: mercado.Kixikila
 ) -> _PorInstruir | None:
     """RF-LIQ-03: lança `liquidacao_do_ciclo` (com o IVA, uma só vez pela chave `liq:`) e
-    devolve a instrução de pagamento ao beneficiário. Confere antes que as contribuições
-    creditadas somam a cabeça e que a conta da kixikila as tem."""
+    devolve a instrução de pagamento ao beneficiário, para a conta do seu mandato. Confere
+    antes que as contribuições creditadas somam a cabeça e que a conta da kixikila as tem."""
     participacoes = await candidaturas.ativas_da_kixikila(session, kixikila.id)
     bancos = await onboarding.bancos_por_ids(
         session, {p.banco_id for p in participacoes} | {kixikila.banco_criador_id}
@@ -1053,11 +1159,8 @@ async def _liquidar(
         )
         return None
     beneficiario = next(p for p in participacoes if p.id == ciclo.beneficiario_id)
-    conta = await identidade.conta_do_participante(
-        session, beneficiario.utilizador_id, beneficiario.banco_id
-    )
-    if conta is None:
-        raise ErroNegocio("sem_conta", "Beneficiário sem conta no banco do mandato.", 409)
+    if beneficiario.conta_bancaria_id is None:
+        raise ErroNegocio("sem_conta", "Beneficiário sem a conta do mandato.", 409)
     async with com_acao(session, "liquidar_ciclo"):
         await razao.registar(
             session,
@@ -1076,7 +1179,7 @@ async def _liquidar(
         finalidade="pagamento",
         valor=liq.liquido_beneficiario,
         destino="participante",
-        conta_bancaria_id=conta,
+        conta_bancaria_id=beneficiario.conta_bancaria_id,
         ciclo_id=ciclo.id,
         chave=f"pag:{ciclo.id}",
     )
@@ -1101,18 +1204,15 @@ async def _pagamento_de_novo(
     beneficiario = (await candidaturas.participacoes_por_ids(session, {ciclo.beneficiario_id}))[
         ciclo.beneficiario_id
     ]
-    conta = await identidade.conta_do_participante(
-        session, beneficiario.utilizador_id, beneficiario.banco_id
-    )
     valor = await _valor_a_pagar(session, kixikila_id, ciclo)
-    if conta is None or valor <= 0:
+    if beneficiario.conta_bancaria_id is None or valor <= 0:
         raise ErroNegocio("pagamento_por_gerar", "Pagamento sem conta ou sem valor.", 409)
     return _PorInstruir(
         tipo="credito",
         finalidade="pagamento",
         valor=valor,
         destino="participante",
-        conta_bancaria_id=conta,
+        conta_bancaria_id=beneficiario.conta_bancaria_id,
         ciclo_id=ciclo.id,
         chave=chave,
     )
@@ -1284,7 +1384,9 @@ async def reparticao_mensal(session: AsyncSession, hoje: date | None = None) -> 
       à AGT fora da plataforma. A confirmar: quando esse pagamento à AGT for lançado no
       razão (D IVA a pagar), esta conta tem de passar a somar só os créditos.
 
-    A confirmação no retorno lança as saídas do FLG (secção 10.3). Faz commit."""
+    M3: um destino sem conta configurada não se instrui: abre `conta_destino_em_falta` e o
+    valor fica para o dia seguinte. A confirmação no retorno lança as saídas do FLG (secção
+    10.3). Faz commit."""
     hoje = hoje or mercado.hoje()
     if hoje < liquidacao.primeiro_dia_util(hoje.year, hoje.month):
         return ResultadoReparticao()
@@ -1295,31 +1397,53 @@ async def reparticao_mensal(session: AsyncSession, hoje: date | None = None) -> 
         _log.error("sem_banco_de_custodia")
         return ResultadoReparticao(periodo)
 
+    async def sem_conta(codigo: str, banco_id: uuid.UUID | None) -> None:
+        await abrir_excecao(
+            session,
+            tipo="conta_destino_em_falta",
+            chave=f"conta_destino:{codigo}",
+            banco_id=banco_id,
+            detalhe=f"destino={codigo}",
+        )
+
     balancete = await razao.balancete(session, corte)
-    comissoes = []
-    for conta in balancete.contas:
-        if conta.tipo != TipoConta.COMISSAO_A_PAGAR_BANCO.value or conta.dono is None:
-            continue
+    contas_bancos = [
+        c
+        for c in balancete.contas
+        if c.tipo == TipoConta.COMISSAO_A_PAGAR_BANCO.value and c.dono is not None
+    ]
+    ids = set()
+    for conta in contas_bancos:
         try:
-            banco_id = uuid.UUID(conta.dono)
+            ids.add(uuid.UUID(conta.dono or ""))
         except ValueError:
             _log.error("conta_de_comissao_sem_banco", extra={"conta": conta.codigo})
+    bancos = await onboarding.bancos_por_ids(session, ids)
+    comissoes = []
+    for conta in contas_bancos:
+        try:
+            banco_id = uuid.UUID(conta.dono or "")
+        except ValueError:
             continue
         chave = f"com:{periodo}:{banco_id}"
         if await _chaves_ativas(session, {chave}):
             continue
         valor = -conta.saldo - await _em_voo(session, "comissao", corte, banco_id)
-        if valor > 0:
-            comissoes.append(
-                _PorInstruir(
-                    tipo="credito",
-                    finalidade="comissao",
-                    valor=valor,
-                    destino="banco",
-                    banco_destino_id=banco_id,
-                    chave=chave,
-                )
+        if valor <= 0:
+            continue
+        if banco_id not in bancos or _conta_destino(bancos[banco_id].codigo) is None:
+            await sem_conta(bancos[banco_id].codigo if banco_id in bancos else "?", banco_id)
+            continue
+        comissoes.append(
+            _PorInstruir(
+                tipo="credito",
+                finalidade="comissao",
+                valor=valor,
+                destino="banco",
+                banco_destino_id=banco_id,
+                chave=chave,
             )
+        )
     lote_comissoes = None
     if comissoes:
         lote_comissoes = await _criar_lote(
@@ -1342,7 +1466,9 @@ async def reparticao_mensal(session: AsyncSession, hoje: date | None = None) -> 
             )
         )
         valor = -sum(saldos.values()) - int(transferido or 0)
-        if valor > 0:
+        if valor > 0 and _conta_destino(CONTA_KIXI) is None:
+            await sem_conta(CONTA_KIXI, None)
+        elif valor > 0:
             lote_receita = await _criar_lote(
                 session,
                 banco_id=custodia.id,
@@ -1370,17 +1496,13 @@ async def reparticao_mensal(session: AsyncSession, hoje: date | None = None) -> 
 # --- RF-LIQ-04, TC-12: aprovação dos lotes -----------------------------------------------------
 
 
-def _chave_aprovacao(operador_id: uuid.UUID, chave_idempotencia: str) -> str:
-    return hashlib.sha256(f"{operador_id}:{chave_idempotencia}".encode()).hexdigest()
-
-
 async def aprovacao_repetida(
     session: AsyncSession, lote_id: uuid.UUID, operador_id: uuid.UUID, chave_idempotencia: str
 ) -> Lote | None:
     """RNF-11: o mesmo pedido de aprovação (mesma Idempotency-Key) devolve o lote, sem
     voltar a pedir o código TOTP."""
     lote = await session.get(Lote, lote_id)
-    if lote is not None and lote.aprovacao_chave == _chave_aprovacao(
+    if lote is not None and lote.aprovacao_chave == _chave_operador(
         operador_id, chave_idempotencia
     ):
         return lote
@@ -1396,8 +1518,10 @@ async def aprovar_lote(
 ) -> Lote:
     """RF-LIQ-04: um Financeiro aprova (o TOTP novo é verificado antes, na API). Quem gerou
     o lote não o aprova (quatro olhos, também por CHECK); um lote gerado por um job basta
-    um Financeiro. Só depois do commit vai para a fila. Faz commit."""
-    chave = _chave_aprovacao(operador_id, chave_idempotencia)
+    um Financeiro. Pagamentos, comissões e receita exigem um extrato do FLG que confira
+    (A2). Também se aprovam os lotes de cobrança retidos (M2). Só depois do commit vai para
+    a fila. Faz commit."""
+    chave = _chave_operador(operador_id, chave_idempotencia)
     lote = await session.scalar(
         select(Lote)
         .where(Lote.id == lote_id)
@@ -1408,14 +1532,14 @@ async def aprovar_lote(
         raise _nao_encontrado("Lote")
     if lote.aprovacao_chave == chave:
         return lote
-    if lote.tipo not in TIPOS_COM_APROVACAO:
-        raise ErroNegocio("sem_aprovacao", "Este lote não precisa de aprovação.", 409)
     if lote.estado != "gerado":
         raise ErroNegocio("estado_invalido", "O lote já não está por aprovar.", 409)
     if lote.gerado_por_operador_id == operador_id:
         raise ErroNegocio(
             "quatro_olhos", "O lote tem de ser aprovado por outra pessoa (quatro olhos).", 403
         )
+    if lote.tipo in TIPOS_COM_APROVACAO:
+        await _exigir_extrato(session, lote)
     async with com_acao(session, "aprovar_lote"):
         lote.estado = "aprovado"
         lote.aprovado_por = operador_id
@@ -1427,14 +1551,20 @@ async def aprovar_lote(
 
 
 async def recusar_lote(
-    session: AsyncSession, lote_id: uuid.UUID, operador_id: uuid.UUID, motivo: str
+    session: AsyncSession,
+    lote_id: uuid.UUID,
+    operador_id: uuid.UUID,
+    motivo: str,
+    chave_idempotencia: str = "",
 ) -> Lote:
     """O Financeiro recusa, com motivo: as instruções são revogadas e o job seguinte gera um
-    lote novo, com referências novas (pagamentos em D0, repartição no dia seguinte). Faz
-    commit; repetir devolve o lote."""
+    lote novo, com referências novas (pagamentos em D0, repartição no dia seguinte,
+    cobranças por aprovar). A mesma Idempotency-Key devolve o lote; outra chave num lote já
+    recusado dá 409 (L3). Faz commit."""
     motivo = motivo.strip()
     if len(motivo) < 3:
         raise ErroNegocio("motivo_obrigatorio", "Indique o motivo da recusa.")
+    chave = _chave_operador(operador_id, chave_idempotencia)
     lote = await session.scalar(
         select(Lote)
         .where(Lote.id == lote_id)
@@ -1444,14 +1574,17 @@ async def recusar_lote(
     if lote is None:
         raise _nao_encontrado("Lote")
     if lote.estado == "recusado":
-        return lote
-    if lote.estado != "gerado" or lote.tipo not in TIPOS_COM_APROVACAO:
+        if lote.recusa_chave == chave:
+            return lote
+        raise ErroNegocio("ja_recusado", "O lote já foi recusado.", 409)
+    if lote.estado != "gerado":
         raise ErroNegocio("estado_invalido", "O lote já não está por aprovar.", 409)
     async with com_acao(session, "recusar_lote"):
         lote.estado = "recusado"
         lote.recusado_por = operador_id
         lote.recusado_em = _agora()
         lote.motivo_recusa = motivo[:500]
+        lote.recusa_chave = chave
         await session.flush()
         await _revogar_pendentes(session, lote.id)
     await session.commit()
@@ -1484,16 +1617,26 @@ async def _excecao_bloqueada(session: AsyncSession, excecao_id: uuid.UUID) -> Ex
 
 
 async def escalar_excecao(
-    session: AsyncSession, excecao_id: uuid.UUID, operador_id: uuid.UUID, nota: str
+    session: AsyncSession,
+    excecao_id: uuid.UUID,
+    operador_id: uuid.UUID,
+    nota: str,
+    chave_idempotencia: str | None = None,
 ) -> Excecao:
+    """Escala, com nota. Com Idempotency-Key, a mesma chave devolve a exceção e outra chave
+    numa exceção que já não está aberta dá 409 (L3). Faz commit."""
     nota = _nota(nota)
+    chave = _chave_operador(operador_id, chave_idempotencia) if chave_idempotencia else None
     excecao = await _excecao_bloqueada(session, excecao_id)
+    if chave is not None and excecao.escalada_chave == chave:
+        return excecao
     if excecao.estado != "aberta":
         raise ErroNegocio("estado_invalido", "Só se escala uma exceção aberta.", 409)
     async with com_acao(session, "escalar_excecao"):
         excecao.estado = "escalada"
         excecao.escalada_em = _agora()
         excecao.escalada_por = operador_id
+        excecao.escalada_chave = chave
         await session.flush()
         await _evento(session, excecao.id, "escalada", nota)
     await session.commit()
@@ -1501,39 +1644,90 @@ async def escalar_excecao(
 
 
 async def resolver_excecao(
-    session: AsyncSession, excecao_id: uuid.UUID, operador_id: uuid.UUID, nota: str
+    session: AsyncSession,
+    excecao_id: uuid.UUID,
+    operador_id: uuid.UUID,
+    nota: str,
+    chave_idempotencia: str = "",
+    decisao: str | None = None,
 ) -> Excecao:
     """Resolução manual, com nota (O07, "Registar crédito"). **Não lança dinheiro**: uma
     contribuição em falta só fica creditada com o retorno do banco (o ciclo continua
-    suspenso até lá). Num pagamento recusado pelo banco, revoga a instrução e gera um lote
-    de pagamento novo, gerado por quem resolve e por aprovar por outra pessoa (TC-12). Numa
-    comissão ou receita recusada, revoga a instrução: a repartição seguinte inclui o valor.
+    suspenso até lá).
+
+    - `envio_incerto` exige `decisao` (A1): `nao_chegou` rejeita o lote e revoga as
+      instruções (o job seguinte gera outro, com referências novas); `chegou` passa-o a
+      `enviado`.
+    - `pagamento_falhado` num pagamento: revoga a instrução e gera um lote novo, gerado por
+      quem resolve e por aprovar por outra pessoa (TC-12). Numa comissão ou receita, revoga
+      a instrução: a repartição seguinte inclui o valor.
+    - `incumprimento_reportado` desbloqueia o cliente: quatro olhos, quem resolve não pode
+      ser quem reportou nem quem escalou (L3; também por CHECK).
+
+    A mesma Idempotency-Key devolve a exceção; outra chave numa exceção já resolvida dá 409.
     Faz commit."""
     nota = _nota(nota)
+    chave = _chave_operador(operador_id, chave_idempotencia)
     alvo = await session.get(Excecao, excecao_id)
     if alvo is None:
         raise _nao_encontrado("Exceção")
-    # Bloqueios pela ordem de sempre: a kixikila do pagamento antes da exceção.
+    if alvo.estado == "resolvida":
+        if alvo.resolucao_chave == chave:
+            return alvo
+        raise ErroNegocio("ja_resolvida", "A exceção já está resolvida.", 409)
+    if alvo.tipo == "envio_incerto" and decisao not in ("nao_chegou", "chegou"):
+        raise ErroNegocio(
+            "decisao_obrigatoria", "Diga se o ficheiro chegou ou não chegou ao banco.", 422
+        )
+    # Bloqueios pela ordem de sempre: a kixikila do pagamento (ou o lote) antes da exceção.
     instrucao = await session.get(Instrucao, alvo.instrucao_id) if alvo.instrucao_id else None
-    kixikila_id = None
     if instrucao is not None and instrucao.ciclo_id is not None:
         kixikila_id = await session.scalar(
             select(Ciclo.kixikila_id).where(Ciclo.id == instrucao.ciclo_id)
         )
         if kixikila_id is not None:
             await mercado.bloquear(session, kixikila_id)
+    lote = None
+    if alvo.tipo == "envio_incerto" and alvo.lote_id is not None:
+        lote = await session.scalar(
+            select(Lote)
+            .where(Lote.id == alvo.lote_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
     excecao = await _excecao_bloqueada(session, excecao_id)
     if excecao.estado == "resolvida":
         raise ErroNegocio("ja_resolvida", "A exceção já está resolvida.", 409)
+    if excecao.tipo == "incumprimento_reportado" and operador_id in (
+        excecao.aberta_por,
+        excecao.escalada_por,
+    ):
+        raise ErroNegocio(
+            "quatro_olhos",
+            "O desbloqueio tem de ser feito por outra pessoa (quatro olhos).",
+            403,
+        )
     if excecao.tipo == "pagamento_falhado" and instrucao is not None:
         await _repor_pagamento(session, instrucao.id, operador_id)
+    if lote is not None and lote.estado == "envio_incerto":
+        async with com_acao(session, "decidir_envio_incerto"):
+            if decisao == "chegou":
+                if lote.ficheiro_id is None:  # pragma: no cover - o incerto grava o recibo
+                    raise ErroNegocio("sem_recibo", "O lote não tem o recibo do envio.", 409)
+                await _marcar_enviado(session, lote, lote.ficheiro_id, None)
+            else:
+                lote.estado = "rejeitado"
+                lote.erro_envio = "nao_chegou"
+                await session.flush()
+                await _revogar_pendentes(session, lote.id)
     async with com_acao(session, "resolver_excecao"):
         excecao.estado = "resolvida"
         excecao.resolvida_em = _agora()
         excecao.resolvida_por = operador_id
-        excecao.nota_resolucao = nota
+        excecao.nota_resolucao = nota if not decisao else f"[{decisao}] {nota}"[:500]
+        excecao.resolucao_chave = chave
         await session.flush()
-        await _evento(session, excecao.id, "resolvida", nota)
+        await _evento(session, excecao.id, "resolvida", excecao.nota_resolucao)
     await session.commit()
     return excecao
 
@@ -1580,13 +1774,21 @@ async def _repor_pagamento(
 
 
 async def reportar_incumprimento(
-    session: AsyncSession, banco_id: uuid.UUID, contribuicao_id: uuid.UUID
+    session: AsyncSession,
+    banco_id: uuid.UUID,
+    contribuicao_id: uuid.UUID,
+    operador_id: uuid.UUID | None = None,
 ) -> Excecao:
-    """Regra 6.5: o supervisor do banco reporta que o cliente não pagou a contribuição (que
-    o banco cobriu ou ainda vai cobrir). Abre `incumprimento_reportado`, que bloqueia novas
-    candidaturas do participante até ser resolvida. Só para os clientes do próprio banco
-    (TC-17: de outro banco, 404). Repetir devolve a mesma exceção. Faz commit. A confirmar
-    com o banco piloto: quem reporta e quando."""
+    """Regra 6.5: o supervisor do banco reporta que o cliente não pagou a contribuição. Abre
+    `incumprimento_reportado`, que bloqueia novas candidaturas do participante até ser
+    resolvida (por outra pessoa). Só para os clientes do próprio banco (TC-17: de outro
+    banco, 404). Repetir devolve a mesma exceção. Faz commit. A confirmar com o banco
+    piloto: quem reporta e quando.
+
+    **Aceita contribuições já creditadas, de propósito:** pelo convénio (regra 6.5, questão
+    1), o banco credita o FLG até D0 quer o cliente lhe pague quer não, e recupera o valor
+    fora da plataforma. Uma contribuição creditada cujo cliente não pagou ao banco é
+    exatamente o caso a reportar; recusá-la tornaria o bloqueio impossível."""
     contribuicao = await session.scalar(
         select(Contribuicao).where(
             Contribuicao.id == contribuicao_id, Contribuicao.banco_id == banco_id
@@ -1603,6 +1805,7 @@ async def reportar_incumprimento(
         contribuicao_id=contribuicao.id,
         utilizador_id=contribuicao.utilizador_id,
         detalhe="reportado_pelo_banco",
+        aberta_por=operador_id,
     )
     await session.commit()
     return excecao
@@ -1612,8 +1815,10 @@ async def reportar_incumprimento(
 
 
 async def verificar_balancete(session: AsyncSession) -> razao.Verificacao:
-    """Job de 5 em 5 minutos e diário: se o razão não fechar, abre `balancete_desequilibrado`
-    e regista um erro no log (TC-14). **Sem commit** (o job confirma)."""
+    """Job de 5 em 5 minutos e diário (RF-RAZ-05): se o razão não fechar, abre
+    `balancete_desequilibrado` e regista um erro no log (TC-14). Confere também o FLG com
+    o último extrato do banco de custódia (A2). Guarda o resultado em `verificacao_razao`,
+    que o painel O01 lê sem recalcular (L6). **Sem commit** (o job confirma)."""
     verificacao = await razao.verificar_equilibrio(session)
     if not verificacao.equilibrado:
         _log.error(
@@ -1634,4 +1839,347 @@ async def verificar_balancete(session: AsyncSession) -> razao.Verificacao:
             "contas_com_saldo_do_lado_errado",
             extra={"contas": len(verificacao.contas_com_natureza_errada)},
         )
+    conferencia = await conferir_flg(session)
+    if conferencia is not None and not conferencia.confere:
+        _log.error("flg_nao_confere", extra={"data": str(conferencia.extrato.data)})
+    session.add(
+        VerificacaoRazao(
+            equilibrado=verificacao.equilibrado,
+            total=verificacao.total,
+            transacoes_desequilibradas=len(verificacao.transacoes_desequilibradas),
+            contas_com_natureza_errada=len(verificacao.contas_com_natureza_errada),
+            flg_confere=conferencia.confere if conferencia else None,
+        )
+    )
+    await session.flush()
     return verificacao
+
+
+async def registar_mensagem_recusada(
+    session: AsyncSession, tarefa: str, envelope: object, motivo: str
+) -> Excecao:
+    """Contrato v1.1: uma mensagem que não decifra, expirou ou tem o id errado abre
+    `mensagem_recusada`, só com a tarefa, o id, o kid e o motivo (nunca o conteúdo). Não se
+    repete (repetir não a tornaria válida); os retornos perdidos reprocessam-se a partir do
+    arquivo do gateway. Faz commit."""
+    await session.rollback()
+    ident = _ID_SEGURO.sub("", env.id_do_envelope(envelope) or "")[:80] or "-"
+    kid = _ID_SEGURO.sub("", env.kid_do_envelope(envelope) or "")[:16] or "-"
+    motivo = _codigo(motivo, "invalida")
+    excecao = await abrir_excecao(
+        session,
+        tipo="mensagem_recusada",
+        chave=f"msg:{tarefa}:{ident}:{motivo}",
+        detalhe=f"tarefa={tarefa};id={ident};kid={kid};motivo={motivo}",
+    )
+    await session.commit()
+    _log.error("mensagem_recusada", extra={"tarefa": tarefa, "id": ident, "motivo": motivo})
+    return excecao
+
+
+async def _abrir_mensagem(
+    session: AsyncSession, tarefa: str, envelope: object, campo_id: str
+) -> dict[str, Any] | None:
+    try:
+        return env.abrir(tarefa, envelope, campo_id)
+    except env.EnvelopeInvalido as erro:
+        await registar_mensagem_recusada(session, tarefa, envelope, str(erro))
+        return None
+
+
+async def contas_destino_em_falta(session: AsyncSession) -> list[str]:
+    """M3: os códigos dos bancos ativos e `KIXI` sem conta de destino configurada. Verificado
+    no arranque da API fora de dev e antes de gerar a repartição."""
+    codigos = [b.codigo for b in await onboarding.listar_bancos_ativos(session)]
+    return [c for c in [CONTA_KIXI, *codigos] if _conta_destino(c) is None]
+
+
+async def _problemas_cobranca(
+    session: AsyncSession, banco_id: uuid.UUID, instrucoes: list[_PorInstruir], hoje: date
+) -> list[str]:
+    """M2: invariantes de um lote de cobrança antes de sair sem aprovação. Qualquer falha
+    deixa o lote por aprovar, com a exceção `cobranca_fora_do_padrao`."""
+    p = parametros_liquidacao()
+    problemas: set[str] = set()
+    total = sum(i.valor for i in instrucoes)
+    if any(i.recobranca for i in instrucoes):
+        problemas.add("recobranca")
+    if total > p.cobranca_max_por_lote:
+        problemas.add("acima_do_limite_do_lote")
+    hoje_total = await session.scalar(
+        select(func.coalesce(func.sum(Lote.total), 0)).where(
+            Lote.banco_id == banco_id,
+            Lote.tipo == "contribuicoes",
+            Lote.data_valor == hoje,
+            Lote.estado.not_in(("recusado", "rejeitado")),
+        )
+    )
+    if int(hoje_total or 0) + total > p.cobranca_max_diaria_por_banco:
+        problemas.add("acima_do_limite_diario")
+    ciclos = {
+        c.id: c
+        for c in await session.scalars(
+            select(Ciclo).where(Ciclo.id.in_({i.ciclo_id for i in instrucoes if i.ciclo_id}))
+        )
+    }
+    kixikilas = await mercado.por_ids(session, {c.kixikila_id for c in ciclos.values()})
+    participacoes = await candidaturas.participacoes_por_ids(
+        session, {i.participacao_id for i in instrucoes if i.participacao_id}
+    )
+    contribuicoes = {
+        c.id: c
+        for c in await session.scalars(
+            select(Contribuicao).where(
+                Contribuicao.id.in_({i.contribuicao_id for i in instrucoes if i.contribuicao_id})
+            )
+        )
+    }
+    ja_ativas = await _chaves_ativas(session, {i.chave for i in instrucoes})
+    vistos: set[tuple[uuid.UUID | None, uuid.UUID | None]] = set()
+    for i in instrucoes:
+        ciclo = ciclos.get(i.ciclo_id) if i.ciclo_id else None
+        participacao = participacoes.get(i.participacao_id) if i.participacao_id else None
+        contribuicao = contribuicoes.get(i.contribuicao_id) if i.contribuicao_id else None
+        if ciclo is None or contribuicao is None or participacao is None:
+            problemas.add("instrucao_sem_origem")
+            continue
+        if i.valor != kixikilas[ciclo.kixikila_id].contribuicao_mensal or i.valor != (
+            contribuicao.valor
+        ):
+            problemas.add("valor_diferente_da_contribuicao")
+        if participacao.estado != "ativa" or participacao.mandato_aceite_em is None:
+            problemas.add("participacao_sem_mandato")
+        if participacao.conta_bancaria_id != i.conta_bancaria_id:
+            problemas.add("conta_diferente_do_mandato")
+        if (
+            contribuicao.participacao_id != participacao.id
+            or contribuicao.ciclo_id != ciclo.id
+            or contribuicao.banco_id != banco_id
+        ):
+            problemas.add("contribuicao_incoerente")
+        chave = (participacao.id, ciclo.id)
+        if chave in vistos or i.chave in ja_ativas:
+            problemas.add("debito_duplicado")
+        vistos.add(chave)
+    return sorted(problemas)
+
+
+async def _ficheiro_de_envio(
+    session: AsyncSession, lote: Lote, dados: dict[str, Any], valido: bool, erro: str | None
+) -> uuid.UUID:
+    """Grava o recibo do envio (idempotente pelo SHA-256 quando o ficheiro existe)."""
+    sha256 = dados.get("sha256")
+    sha256 = sha256 if isinstance(sha256, str) and _SHA256.fullmatch(sha256) else None
+    valores = {
+        "banco_id": lote.banco_id,
+        "lote_id": lote.id,
+        "direcao": "envio",
+        "nome": _texto(dados.get("nome"), 200),
+        "sha256": sha256,
+        "valido": valido,
+        "erro": erro,
+        "caminho_objeto": _texto(dados.get("caminho_objeto"), 500),
+        "registos": lote.registos,
+        "em": _instante(dados.get("enviado_em")),
+    }
+    if sha256 is None:
+        ficheiro = FicheiroBancario(**valores)
+        session.add(ficheiro)
+        await session.flush()
+        return ficheiro.id
+    await session.execute(
+        pg_insert(FicheiroBancario)
+        .values(id=uuid7(), **valores)
+        .on_conflict_do_nothing(index_elements=["sha256"])
+    )
+    ficheiro_id = await session.scalar(
+        select(FicheiroBancario.id).where(FicheiroBancario.sha256 == sha256)
+    )
+    if ficheiro_id is None:  # pragma: no cover - só se a BD falhar
+        raise RuntimeError("ficheiro de envio por gravar")
+    return ficheiro_id
+
+
+def _resultado_do_envio(dados: dict[str, Any]) -> str:
+    """Contrato v1.1: `enviado`, `falhado` ou `incerto`. Uma mensagem sem `resultado` com
+    `ok: false` conta como incerta (não se sabe se o banco tem o ficheiro): nunca se gera
+    outro lote por causa dela sem uma pessoa decidir (A1)."""
+    resultado = dados.get("resultado")
+    if resultado in ("enviado", "falhado", "incerto"):
+        if resultado == "enviado" and dados.get("ok") is not True:
+            return "incerto"
+        return str(resultado)
+    return "enviado" if dados.get("ok") is True else "incerto"
+
+
+async def _marcar_enviado(
+    session: AsyncSession, lote: Lote, ficheiro_id: uuid.UUID, enviado_em: datetime | None
+) -> None:
+    lote.estado = "enviado"
+    lote.enviado_em = enviado_em or _agora()
+    if lote.ficheiro_id is None:
+        lote.ficheiro_id = ficheiro_id
+    await session.flush()
+    await session.execute(
+        update(Instrucao)
+        .where(Instrucao.lote_id == lote.id, Instrucao.estado == "pendente")
+        .values(estado="enviada")
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class ResultadoExtrato:
+    ja_importado: bool = False
+    valido: bool = True
+    confere: bool | None = None
+    saldo_razao: int | None = None
+
+
+async def importar_extrato(session: AsyncSession, envelope: object) -> ResultadoExtrato:
+    """`kixi.liquidacao.importar_extrato` (contrato v1.1, A2): o extrato da conta FLG enviado
+    pelo banco de custódia. Idempotente pelo SHA-256; só de acrescento. Um extrato inválido,
+    de outro banco, ou cujo saldo inicial mais os movimentos não dá o saldo final, fica
+    gravado como inválido e abre `ficheiro_rejeitado`. Faz commit."""
+    dados = await _abrir_mensagem(session, AAD_IMPORTAR_EXTRATO, envelope, "sha256")
+    if dados is None:
+        return ResultadoExtrato(valido=False)
+    sha256 = dados.get("sha256")
+    if not isinstance(sha256, str) or not _SHA256.fullmatch(sha256):
+        await registar_mensagem_recusada(
+            session, AAD_IMPORTAR_EXTRATO, envelope, "conteudo_invalido"
+        )
+        return ResultadoExtrato(valido=False)
+    banco = (
+        await onboarding.banco_por_codigo(session, dados["banco"])
+        if isinstance(dados.get("banco"), str)
+        else None
+    )
+    custodia = await onboarding.banco_custodia(session)
+    movimentos = dados.get("movimentos") if isinstance(dados.get("movimentos"), list) else []
+    saldo_inicial, saldo_final = dados.get("saldo_inicial"), dados.get("saldo_final")
+    try:
+        dia: date | None = date.fromisoformat(str(dados.get("data")))
+    except ValueError:
+        dia = None
+    erro = None
+    if dados.get("valido") is not True:
+        erro = _codigo(dados.get("erro"), "extrato_invalido")
+    elif banco is None or custodia is None or banco.id != custodia.id:
+        erro = "banco_nao_e_de_custodia"
+    elif dia is None or type(saldo_inicial) is not int or type(saldo_final) is not int:
+        erro = "extrato_incompleto"
+    elif not all(isinstance(m, dict) and type(m.get("valor")) is int for m in movimentos) or (
+        saldo_inicial + sum(m["valor"] for m in movimentos) != saldo_final
+    ):
+        erro = "extrato_incoerente"
+    valido = erro is None
+    saldo_razao = await razao.saldo(session, lancamentos.FLG, dia) if valido and dia else None
+    extrato_id = uuid7()
+    async with com_acao(session, "importar_extrato"):
+        inserido = await session.scalar(
+            pg_insert(ExtratoFlg)
+            .values(
+                id=extrato_id,
+                banco_id=banco.id if banco else None,
+                sha256=sha256,
+                nome=_texto(dados.get("nome"), 200),
+                caminho_objeto=_texto(dados.get("caminho_objeto"), 500),
+                valido=valido,
+                erro=erro,
+                data=dia if valido else None,
+                saldo_inicial=saldo_inicial if valido else None,
+                saldo_final=saldo_final if valido else None,
+                movimentos=len(movimentos),
+                recebido_em=_instante(dados.get("recebido_em")),
+                saldo_razao_na_importacao=saldo_razao,
+            )
+            .on_conflict_do_nothing(index_elements=["sha256"])
+            .returning(ExtratoFlg.id)
+        )
+    if inserido is None:
+        await session.rollback()
+        return ResultadoExtrato(ja_importado=True)
+    if not valido:
+        await abrir_excecao(
+            session,
+            tipo="ficheiro_rejeitado",
+            chave=f"extrato:{extrato_id}",
+            banco_id=banco.id if banco else None,
+            detalhe=f"extrato:{erro}",
+        )
+        await session.commit()
+        return ResultadoExtrato(valido=False)
+    await session.commit()
+    confere = saldo_razao == saldo_final
+    if not confere:
+        _log.error("flg_nao_confere", extra={"extrato_id": str(extrato_id), "data": str(dia)})
+    return ResultadoExtrato(confere=confere, saldo_razao=saldo_razao)
+
+
+@dataclass(frozen=True, slots=True)
+class ConferenciaFlg:
+    extrato: ExtratoFlg
+    saldo_razao: int
+
+    @property
+    def confere(self) -> bool:
+        return self.extrato.saldo_final == self.saldo_razao
+
+
+async def conferir_flg(
+    session: AsyncSession, *, desde: date | None = None, ate: date | None = None
+) -> ConferenciaFlg | None:
+    """O extrato válido mais recente do banco de custódia (com data ≥ `desde` ou ≤ `ate`)
+    e o saldo do FLG no razão nessa data, calculado agora."""
+    custodia = await onboarding.banco_custodia(session)
+    if custodia is None:
+        return None
+    consulta = select(ExtratoFlg).where(
+        ExtratoFlg.valido.is_(True), ExtratoFlg.banco_id == custodia.id
+    )
+    if desde is not None:
+        consulta = consulta.where(ExtratoFlg.data >= desde)
+    if ate is not None:
+        consulta = consulta.where(ExtratoFlg.data <= ate)
+    extrato = await session.scalar(
+        consulta.order_by(ExtratoFlg.data.desc(), ExtratoFlg.criado_em.desc()).limit(1)
+    )
+    if extrato is None or extrato.data is None:
+        return None
+    return ConferenciaFlg(extrato, await razao.saldo(session, lancamentos.FLG, extrato.data))
+
+
+def _chave_operador(operador_id: uuid.UUID, chave_idempotencia: str) -> str:
+    return hashlib.sha256(f"{operador_id}:{chave_idempotencia}".encode()).hexdigest()
+
+
+async def _exigir_extrato(session: AsyncSession, lote: Lote) -> None:
+    """A2: um lote que tira dinheiro do FLG só se aprova com um extrato do banco de custódia
+    com data ≥ à data-valor do lote e cujo saldo confira com o razão nessa data. Assim um
+    retorno `executado` falso de um banco (que credita o FLG só no razão) não chega para
+    pagar. A confirmar: a idade máxima do extrato e se há extratos intradiários."""
+    conferencia = await conferir_flg(session, desde=lote.data_valor)
+    if conferencia is None:
+        raise ErroNegocio(
+            "extrato_em_falta",
+            "Falta o extrato da conta FLG do banco de custódia com data igual ou posterior à "
+            "do lote.",
+            409,
+        )
+    if not conferencia.confere:
+        raise ErroNegocio(
+            "flg_nao_confere",
+            "O saldo do extrato da conta FLG não confere com o razão: não se aprovam saídas.",
+            409,
+            extra={
+                "data": conferencia.extrato.data.isoformat() if conferencia.extrato.data else None,
+                "saldo_final": conferencia.extrato.saldo_final,
+                "saldo_razao": conferencia.saldo_razao,
+            },
+        )
+
+
+async def ultima_verificacao(session: AsyncSession) -> VerificacaoRazao | None:
+    return await session.scalar(
+        select(VerificacaoRazao).order_by(VerificacaoRazao.em.desc(), VerificacaoRazao.id.desc())
+    )

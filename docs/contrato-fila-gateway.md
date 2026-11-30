@@ -101,3 +101,52 @@ O AAD é `importar_retorno|<sha256>`.
   e abre a exceção `ficheiro_rejeitado` (RF-BAN-03, TC-10). Mesmo assim, o gateway arquiva-o.
 - **Idempotência:** o backend identifica o ficheiro pelo `sha256`. Um `sha256` já importado não tem
   efeito (TC-09), e uma referência já reconciliada também não, mesmo noutro ficheiro.
+
+## Versão 1.1: correções da revisão de segurança do S4
+
+### Envelope
+- O envelope passa a ter um `kid`, além dos campos atuais:
+  `{"v": 1, "kid": "<8 hex>", "id": "…", "nonce": "…", "dados": "…"}`.
+  - O `kid` são os primeiros 8 caracteres hexadecimais do SHA-256 da chave.
+  - O recetor aceita a chave atual e, se estiver definida, a anterior (`KIXI_CHAVE_FILA_GATEWAY_ANTERIOR`
+    e `GATEWAY_CHAVE_FILA_ANTERIOR`), para se poder rodar a chave.
+- O conteúdo cifrado ganha `emitido_em` e `expira_em`, em ISO 8601 com fuso.
+  - O recetor recusa uma mensagem expirada (`expirada`) ou com `emitido_em` mais de 5 min no futuro.
+  - O `gateway.enviar_lote` expira 2 h depois de emitido. As mensagens para o backend expiram 7 dias depois.
+  - Uma mensagem recusada no backend (não decifra, expirou, `id` divergente) abre a exceção
+    `mensagem_recusada`. A exceção guarda só a tarefa, o `id`, o `kid` e o motivo, nunca o conteúdo.
+    - Os retornos perdidos reprocessam-se a partir do arquivo (`simulador`/CLI do gateway, `reprocessar`).
+
+### `registar_envio`: resultado terminal
+- A mensagem ganha `"resultado": "enviado" | "falhado" | "incerto"`, e `ok` só é `true` quando o resultado é `enviado`.
+  - `falhado`: o ficheiro final não chegou a existir no servidor, porque falhou antes do rename ou o
+    `stat` do nome final confirmou que não está lá.
+  - `incerto`: não se sabe se o banco tem o ficheiro.
+- O gateway grava o recibo terminal (`falhado` ou `incerto`) no arquivo **antes** de publicar. Um
+  `enviar_lote` posterior com o mesmo `lote_id` não volta a enviar nada e só republica o mesmo recibo.
+- No backend:
+  - `falhado`: o lote fica `rejeitado`, as instruções são revogadas e o job seguinte pode gerar outro lote.
+  - `incerto`: o lote fica `envio_incerto` e abre-se a exceção `envio_incerto`. Não se gera outro
+    lote até um Financeiro resolver a exceção com `decisao`:
+    - `nao_chegou`: o lote é revogado e pode ser gerado outro;
+    - `chegou`: o lote fica `enviado`.
+
+### Nova tarefa `kixi.liquidacao.importar_extrato` (gateway → backend)
+O AAD é `importar_extrato|<sha256>`. É o extrato da conta FLG enviado pelo banco de custódia, que
+o gateway recolhe na mesma pasta dos retornos. O formato v1 tem `tipo=extrato` no cabeçalho, e no
+corpo uma linha por movimento com `referencia;valor` (com sinal, em cêntimos).
+
+```json
+{"banco": "BAI", "nome": "EXT_….csv.pgp", "sha256": "…", "caminho_objeto": "retorno/BAI/…",
+ "recebido_em": "…", "emitido_em": "…", "expira_em": "…",
+ "valido": true, "erro": null,
+ "data": "2026-12-04",               // data do extrato (fim do dia ou intradiário)
+ "saldo_inicial": 0, "saldo_final": 150000000,
+ "movimentos": [{"referencia": "…", "valor": 25000000}]}
+```
+
+- O backend guarda o extrato (idempotente pelo `sha256`) e compara o `saldo_final` com o saldo da
+  conta FLG no razão nessa data. Esta é a verificação "FLG = extrato" (`flg_confere`) do balancete.
+- Para aprovar um lote de pagamentos, comissões ou receita, é preciso um extrato com data ≥ à data
+  do lote cujo saldo confira com o razão. Sem ele, a aprovação dá 409 `extrato_em_falta` ou
+  `flg_nao_confere` (`# a confirmar`: idade máxima do extrato e se o banco envia extratos intradiários).

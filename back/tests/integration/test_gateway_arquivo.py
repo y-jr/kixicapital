@@ -18,7 +18,11 @@ pytestmark = pytest.mark.integration
 
 # A imagem minio/minio deixou de estar disponível no Docker Hub; usa-se a da Chainguard
 # (o mesmo servidor MinIO). Pode trocar-se com GATEWAY_TESTE_IMAGEM_S3.
-IMAGEM_MINIO = os.environ.get("GATEWAY_TESTE_IMAGEM_S3", "cgr.dev/chainguard/minio:latest")
+IMAGEM_MINIO = os.environ.get(
+    "GATEWAY_TESTE_IMAGEM_S3",
+    "cgr.dev/chainguard/minio:latest"
+    "@sha256:fdbc0d5b977a24ad86a8525f49c6bec64fe869742f92b9009957e67f80729ae4",
+)
 
 
 @pytest.fixture(scope="module")

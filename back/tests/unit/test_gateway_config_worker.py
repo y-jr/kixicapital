@@ -90,20 +90,53 @@ def test_config_invalida(alteracao: dict[str, str], mensagem: str) -> None:
         carregar_config(_env(**alteracao))
 
 
+def _producao(**extra: str) -> dict[str, str]:
+    """Um ambiente de produção válido, para depois estragar um campo de cada vez."""
+    valores = {
+        "GATEWAY_AMBIENTE": "producao",
+        "GATEWAY_CHAVE_FILA": base64.b64encode(os.urandom(32)).decode(),
+        "GATEWAY_BANCO_BAI_CHAVE_SSH": "-----BEGIN OPENSSH-----",
+        "GATEWAY_REDIS_URL": "redis://gateway:" + "Q" * 24 + "@redis:6379/0",
+        "GATEWAY_S3_TLS": "true",
+        "GATEWAY_S3_ACESSO": "gw-arquivo-acesso",
+        "GATEWAY_S3_SEGREDO": "Zr8w2KqP4nVx7tY1mB6cH3sL",
+    }
+    return _env(**{**valores, **extra})
+
+
+def test_producao_valida() -> None:
+    config = carregar_config(_producao())
+    assert config.ambiente == "producao" and config.s3.tls
+
+
 def test_fora_de_dev_recusa_chave_de_exemplo_e_senha_sftp() -> None:
     with pytest.raises(ErroConfiguracao, match="exemplo"):
-        carregar_config(_env(GATEWAY_AMBIENTE="producao"))
-    chave = base64.b64encode(os.urandom(32)).decode()
+        carregar_config(_producao(GATEWAY_CHAVE_FILA=CHAVE_FILA_DEV))
+    env = _producao()
+    del env["GATEWAY_BANCO_BAI_CHAVE_SSH"]
     with pytest.raises(ErroConfiguracao, match="CHAVE_SSH"):
-        carregar_config(_env(GATEWAY_AMBIENTE="producao", GATEWAY_CHAVE_FILA=chave))
-    config = carregar_config(
-        _env(
-            GATEWAY_AMBIENTE="staging",
-            GATEWAY_CHAVE_FILA=chave,
-            GATEWAY_BANCO_BAI_CHAVE_SSH="-----BEGIN OPENSSH-----",
-        )
-    )
-    assert config.ambiente == "staging"
+        carregar_config(env)
+
+
+@pytest.mark.parametrize(
+    ("alteracao", "mensagem"),
+    [
+        ({"GATEWAY_S3_TLS": "false"}, "GATEWAY_S3_TLS"),
+        ({"GATEWAY_S3_ACESSO": "kixi"}, "GATEWAY_S3_ACESSO"),
+        ({"GATEWAY_S3_ACESSO": "minioadmin"}, "GATEWAY_S3_ACESSO"),
+        ({"GATEWAY_S3_SEGREDO": "kixi-dev-123"}, "GATEWAY_S3_SEGREDO"),
+        ({"GATEWAY_S3_SEGREDO": "minioadmin"}, "GATEWAY_S3_SEGREDO"),
+        ({"GATEWAY_S3_SEGREDO": "trocar-por-um-segredo-forte"}, "GATEWAY_S3_SEGREDO"),
+        ({"GATEWAY_S3_SEGREDO": "curto-mas-aleatorio"}, "GATEWAY_S3_SEGREDO"),
+        ({"GATEWAY_REDIS_URL": "redis://redis:6379/0"}, "GATEWAY_REDIS_URL"),
+    ],
+)
+def test_l1_fora_de_dev_s3_com_tls_e_sem_credenciais_de_exemplo(
+    alteracao: dict[str, str], mensagem: str
+) -> None:
+    with pytest.raises(ErroConfiguracao, match=mensagem):
+        carregar_config(_producao(**alteracao))
+    carregar_config(_env(**alteracao))  # em dev aceita-se (docker-compose)
 
 
 # --- adaptadores --------------------------------------------------------------------------------
@@ -223,4 +256,63 @@ def test_tarefa_enviar_lote_e_so_uma_casca(monkeypatch: pytest.MonkeyPatch) -> N
 
     [(nome, args, fila)] = enviadas
     assert (nome, fila) == ("kixi.liquidacao.registar_envio", "kixi")
-    assert abrir(CHAVE_FILA, "registar_envio", args[0], lote.lote_id)["ok"] is True
+    resposta = abrir(CHAVE_FILA, "registar_envio", args[0], lote.lote_id)
+    assert resposta["ok"] is True and resposta["resultado"] == "enviado"
+
+
+def test_m1_publicacao_repete_com_recuo(monkeypatch: pytest.MonkeyPatch) -> None:
+    from kixi_bank_gateway import worker
+
+    chamadas: list[dict[str, Any]] = []
+    monkeypatch.setattr(
+        worker.celery_app, "send_task", lambda nome, **kw: chamadas.append({"nome": nome, **kw})
+    )
+    worker._enviar_tarefa("kixi.liquidacao.importar_retorno", ["envelope"], "kixi")
+    [chamada] = chamadas
+    assert chamada["queue"] == "kixi" and chamada["retry"] is True
+    politica = chamada["retry_policy"]
+    assert politica["max_retries"] >= 3 and politica["interval_step"] > 0
+
+
+def test_m1_recolha_tem_autoretry_com_backoff() -> None:
+    from kombu.exceptions import OperationalError
+
+    from kixi_bank_gateway import worker
+
+    tarefa = worker.recolher_retornos
+    assert OperationalError in tarefa.autoretry_for
+    assert tarefa.retry_backoff and tarefa.max_retries >= 3
+
+
+def test_m1_cli_reprocessar(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from kixi_bank_gateway import cli, servico, worker
+
+    pedidos: list[dict[str, Any]] = []
+
+    def reprocessar_falso(ctx: object, **kw: Any) -> dict[str, Any]:
+        pedidos.append(kw)
+        return {
+            "tarefa": "kixi.liquidacao.importar_retorno",
+            "sha256": "ab",
+            "valido": True,
+            "caminho_objeto": "retorno/BAI/2026/12/R",
+            "erro": None,
+            "registos": [{"referencia": "KX1"}],
+        }
+
+    monkeypatch.setattr(worker, "contexto", lambda: object())
+    monkeypatch.setattr(cli, "reprocessar", reprocessar_falso)
+    cli.main(["reprocessar", "--sha256", "ab"])
+    assert pedidos == [{"resumo": "ab", "caminho": None}]
+    saida = capsys.readouterr().out
+    assert '"tarefa": "kixi.liquidacao.importar_retorno"' in saida and "KX1" not in saida
+    assert servico.reprocessar is not None
+
+    def inexistente(ctx: object, **kw: Any) -> dict[str, Any]:
+        raise ValueError("sha256 desconhecido no arquivo")
+
+    monkeypatch.setattr(cli, "reprocessar", inexistente)
+    with pytest.raises(SystemExit, match="desconhecido"):
+        cli.main(["reprocessar", "--caminho", "retorno/BAI/2026/12/X"])

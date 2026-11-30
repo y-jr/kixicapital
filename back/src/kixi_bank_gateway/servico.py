@@ -1,9 +1,13 @@
-"""Lógica do gateway, sem Celery (o `worker.py` é só uma casca fina).
+"""Lógica do gateway, sem Celery (o `worker.py` é só uma casca fina). Contrato da fila v1.1.
 
 - `tratar_enviar_lote`: decifra o pedido, gera o ficheiro, assina e cifra, arquiva, envia e
-  responde com `kixi.liquidacao.registar_envio`. Idempotente por `lote_id` (contrato da fila).
+  responde com `kixi.liquidacao.registar_envio` (`resultado`: enviado | falhado | incerto).
+  - Idempotente por `lote_id`: o recibo terminal (também `falhado` e `incerto`) é gravado no
+    arquivo ANTES de publicar; uma reentrega do mesmo lote não envia nada e republica o recibo.
 - `recolher_retornos`: por cada ficheiro novo do banco, arquiva-o tal como chegou, valida-o
-  (PGP + esquema) e publica `kixi.liquidacao.importar_retorno` com `valido` verdadeiro ou falso.
+  (PGP + esquema) e publica `importar_retorno` ou, se for o extrato da conta FLG,
+  `importar_extrato`, com `valido` verdadeiro ou falso.
+- `reprocessar`: publica outra vez um ficheiro do arquivo (mensagem perdida na fila, M1).
 
 Os logs levam só códigos, o banco, o lote e o sha256 — nunca n.º de conta nem o conteúdo.
 """
@@ -17,12 +21,22 @@ from collections.abc import Callable, Iterator, Mapping
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from datetime import date, datetime
-from typing import Any
+from typing import Any, Literal
 
-from .adaptadores import AdaptadorBanco, ErroTransporte, nome_valido
+from .adaptadores import AdaptadorBanco, EnvioFalhado, ErroTransporte, nome_valido
 from .arquivo import Arquivo, ErroArquivo, ObjetoJaExiste, chave_objeto
-from .envelope import EnvelopeInvalido, abrir, id_do_envelope, selar
+from .envelope import (
+    VALIDADE_ENVIAR_LOTE,
+    VALIDADE_PARA_O_BACKEND,
+    AnelChaves,
+    EnvelopeInvalido,
+    abrir,
+    id_do_envelope,
+    kid_do_envelope,
+    selar,
+)
 from .formato import (
+    RE_BANCO,
     RE_DATA,
     RE_LOTE_ID,
     CodigoErro,
@@ -41,10 +55,13 @@ log = logging.getLogger("kixi_bank_gateway")
 FILA_KIXI = "kixi"
 TAREFA_REGISTAR_ENVIO = "kixi.liquidacao.registar_envio"
 TAREFA_IMPORTAR_RETORNO = "kixi.liquidacao.importar_retorno"
+TAREFA_IMPORTAR_EXTRATO = "kixi.liquidacao.importar_extrato"
 AAD_ENVIAR_LOTE = "enviar_lote"
 AAD_REGISTAR_ENVIO = "registar_envio"
 AAD_IMPORTAR_RETORNO = "importar_retorno"
+AAD_IMPORTAR_EXTRATO = "importar_extrato"
 
+Resultado = Literal["enviado", "falhado", "incerto"]
 EnviarTarefa = Callable[[str, list[Any], str], None]  # (nome, args, fila)
 Trinco = Callable[[str], AbstractContextManager[bool]]
 
@@ -68,7 +85,7 @@ class LigacaoBanco:
 
 @dataclass
 class Contexto:
-    chave_fila: bytes = field(repr=False)
+    chave_fila: AnelChaves = field(repr=False)
     arquivo: Arquivo
     pgp: Pgp
     bancos: Mapping[str, LigacaoBanco]
@@ -76,6 +93,13 @@ class Contexto:
     relogio: Callable[[], datetime]
     trinco: Trinco = sem_trinco
     tamanho_max_retorno: int = 64 * 1024 * 1024
+
+
+def _publicar(ctx: Contexto, tarefa: str, aad: str, id_: str, dados: Mapping[str, Any]) -> None:
+    envelope = selar(
+        ctx.chave_fila, aad, id_, dados, validade=VALIDADE_PARA_O_BACKEND, agora=ctx.relogio()
+    )
+    ctx.enviar_tarefa(tarefa, [envelope], FILA_KIXI)
 
 
 # --- envio --------------------------------------------------------------------------------------
@@ -127,22 +151,38 @@ def lote_da_mensagem(dados: Mapping[str, Any]) -> Lote:
     return lote
 
 
-def _responder_envio(ctx: Contexto, resultado: Mapping[str, Any]) -> None:
-    envelope = selar(ctx.chave_fila, AAD_REGISTAR_ENVIO, str(resultado["lote_id"]), resultado)
-    ctx.enviar_tarefa(TAREFA_REGISTAR_ENVIO, [envelope], FILA_KIXI)
-
-
-def _falha(lote_id: str, banco: str | None, erro: str, **extra: Any) -> dict[str, Any]:
+def _mensagem_envio(
+    lote_id: str, banco: str | None, resultado: Resultado, erro: str | None = None, **extra: Any
+) -> dict[str, Any]:
     return {
         "lote_id": lote_id,
         "banco": banco,
-        "ok": False,
+        "resultado": resultado,
+        "ok": resultado == "enviado",
         "erro": erro,
         "nome": extra.get("nome"),
         "sha256": extra.get("sha256"),
         "caminho_objeto": extra.get("caminho_objeto"),
-        "enviado_em": None,
+        "enviado_em": extra.get("enviado_em"),
     }
+
+
+def _gravar_recibo(ctx: Contexto, mensagem: Mapping[str, Any], impressao: str) -> dict[str, Any]:
+    """Grava o recibo terminal ANTES de publicar (A1). Se já existir, vale o que lá está."""
+    lote_id = str(mensagem["lote_id"])
+    corpo = json.dumps({"resultado": mensagem, "impressao": impressao}, separators=(",", ":"))
+    try:
+        ctx.arquivo.guardar(chave_recibo(lote_id), corpo.encode("utf-8"), "application/json")
+    except ObjetoJaExiste:
+        existente = ctx.arquivo.ler(chave_recibo(lote_id))
+        if existente is not None:
+            return dict(json.loads(existente)["resultado"])
+    except ErroArquivo:
+        # Sem recibo gravado não se publica nada: um resultado não terminal deixaria o backend
+        # gerar outro lote e uma reentrega deste enviar o ficheiro antigo.
+        log.error("recibo_nao_gravado", extra={"lote_id": lote_id})
+        raise
+    return dict(mensagem)
 
 
 def tratar_enviar_lote(
@@ -150,11 +190,18 @@ def tratar_enviar_lote(
 ) -> dict[str, Any] | None:
     """Trata `gateway.enviar_lote`. Devolve o resultado publicado (ou None se recusado).
 
-    Com `ultima_tentativa=False`, uma falha transitória (SFTP, arquivo) propaga a exceção
-    para a tarefa repetir; na última tentativa responde `ok: false`.
+    Com `ultima_tentativa=False`, uma falha CONFIRMADA (`EnvioFalhado`, arquivo indisponível)
+    propaga a exceção para a tarefa repetir. Um envio `incerto` nunca se repete.
     """
     try:
-        dados = abrir(ctx.chave_fila, AAD_ENVIAR_LOTE, envelope, id_)
+        dados = abrir(
+            ctx.chave_fila,
+            AAD_ENVIAR_LOTE,
+            envelope,
+            id_,
+            agora=ctx.relogio(),
+            idade_maxima=VALIDADE_ENVIAR_LOTE,
+        )
     except EnvelopeInvalido as exc:
         log.warning(
             "envelope_recusado",
@@ -162,6 +209,7 @@ def tratar_enviar_lote(
                 "tarefa": AAD_ENVIAR_LOTE,
                 "codigo": str(exc),
                 "id": id_ or id_do_envelope(envelope),
+                "kid": kid_do_envelope(envelope),
             },
         )
         return None
@@ -171,42 +219,51 @@ def tratar_enviar_lote(
             "envelope_recusado", extra={"tarefa": AAD_ENVIAR_LOTE, "codigo": "id_divergente"}
         )
         return None
-    banco = dados.get("banco") if isinstance(dados.get("banco"), str) else None
-
-    try:
-        lote = lote_da_mensagem(dados)
-    except LoteInvalido as exc:
-        log.error("lote_invalido", extra={"lote_id": lote_id, "codigo": exc.codigo})
-        resultado = _falha(lote_id, banco, exc.codigo)
-        _responder_envio(ctx, resultado)
-        return resultado
-    ligacao = ctx.bancos.get(lote.banco)
-    if ligacao is None:
-        resultado = _falha(lote_id, lote.banco, "banco_desconhecido")
-        log.error("lote_invalido", extra={"lote_id": lote_id, "codigo": "banco_desconhecido"})
-        _responder_envio(ctx, resultado)
-        return resultado
+    banco = dados.get("banco")
+    banco = banco if isinstance(banco, str) and RE_BANCO.fullmatch(banco) else None
+    impressao = _impressao_lote(dados)
 
     with ctx.trinco(f"envio:{lote_id}") as obtido:
         if not obtido:
             raise Ocupado(lote_id)
-        resultado = _enviar(
-            ctx, ligacao, lote, _impressao_lote(dados), ultima_tentativa=ultima_tentativa
-        )
-    _responder_envio(ctx, resultado)
-    return resultado
+        recibo_bruto = ctx.arquivo.ler(chave_recibo(lote_id))
+        if recibo_bruto is not None:
+            recibo = json.loads(recibo_bruto)
+            if recibo.get("impressao") != impressao:
+                log.warning("reenvio_com_conteudo_diferente", extra={"lote_id": lote_id})
+            log.info(
+                "reentrega_idempotente",
+                extra={"lote_id": lote_id, "resultado": recibo["resultado"]["resultado"]},
+            )
+            mensagem = dict(recibo["resultado"])
+        else:
+            mensagem = _gravar_recibo(
+                ctx,
+                _enviar(ctx, dados, lote_id, banco, ultima_tentativa=ultima_tentativa),
+                impressao,
+            )
+    _publicar(ctx, TAREFA_REGISTAR_ENVIO, AAD_REGISTAR_ENVIO, lote_id, mensagem)
+    return mensagem
 
 
 def _enviar(
-    ctx: Contexto, ligacao: LigacaoBanco, lote: Lote, impressao: str, *, ultima_tentativa: bool
+    ctx: Contexto,
+    dados: Mapping[str, Any],
+    lote_id: str,
+    banco: str | None,
+    *,
+    ultima_tentativa: bool,
 ) -> dict[str, Any]:
-    recibo_bruto = ctx.arquivo.ler(chave_recibo(lote.lote_id))
-    if recibo_bruto is not None:
-        recibo = json.loads(recibo_bruto)
-        if recibo.get("impressao") != impressao:
-            log.warning("reenvio_com_conteudo_diferente", extra={"lote_id": lote.lote_id})
-        log.info("reenvio_idempotente", extra={"lote_id": lote.lote_id})
-        return dict(recibo["resultado"])
+    """Devolve a mensagem terminal (ainda por gravar). Só levanta para a tarefa repetir."""
+    try:
+        lote = lote_da_mensagem(dados)
+    except LoteInvalido as exc:
+        log.error("lote_invalido", extra={"lote_id": lote_id, "codigo": exc.codigo})
+        return _mensagem_envio(lote_id, banco, "falhado", exc.codigo)
+    ligacao = ctx.bancos.get(lote.banco)
+    if ligacao is None:
+        log.error("lote_invalido", extra={"lote_id": lote_id, "codigo": "banco_desconhecido"})
+        return _mensagem_envio(lote_id, banco, "falhado", "banco_desconhecido")
 
     nome = nome_ficheiro_lote(lote, ligacao.formato)
     caminho = chave_objeto("envio", lote.banco, lote.data, nome)
@@ -218,100 +275,148 @@ def _enviar(
             conteudo = ctx.pgp.assinar_e_cifrar(claro, ligacao.fingerprint_pgp)
             ctx.arquivo.guardar(caminho, conteudo)
     except LoteInvalido as exc:
-        log.error("lote_invalido", extra={"lote_id": lote.lote_id, "codigo": exc.codigo})
-        return _falha(lote.lote_id, lote.banco, exc.codigo)
+        log.error("lote_invalido", extra={"lote_id": lote_id, "codigo": exc.codigo})
+        return _mensagem_envio(lote_id, lote.banco, "falhado", exc.codigo)
     except ErroPgp:
-        log.error("pgp_falhou", extra={"lote_id": lote.lote_id})
-        return _falha(lote.lote_id, lote.banco, "pgp_falhou")
+        log.error("pgp_falhou", extra={"lote_id": lote_id})
+        return _mensagem_envio(lote_id, lote.banco, "falhado", "pgp_falhou")
     except ErroArquivo as exc:
         if not ultima_tentativa:
             raise
-        log.error("arquivo_falhou", extra={"lote_id": lote.lote_id, "codigo": str(exc)})
-        return _falha(lote.lote_id, lote.banco, str(exc))
-    resumo = sha256(conteudo)
-    conhecido = {"nome": nome, "sha256": resumo, "caminho_objeto": caminho}
+        log.error("arquivo_falhou", extra={"lote_id": lote_id, "codigo": str(exc)})
+        return _mensagem_envio(lote_id, lote.banco, "falhado", str(exc))
+    conhecido = {"nome": nome, "sha256": sha256(conteudo), "caminho_objeto": caminho}
 
     adaptador = ligacao.abrir_adaptador()
     try:
         adaptador.enviar(nome, conteudo)
-    except ErroTransporte as exc:
+    except EnvioFalhado as exc:
         if not ultima_tentativa:
             raise
-        log.error("envio_falhou", extra={"lote_id": lote.lote_id, "codigo": str(exc)})
-        return _falha(lote.lote_id, lote.banco, str(exc), **conhecido)
+        log.error("envio_falhou", extra={"lote_id": lote_id, "codigo": str(exc)})
+        return _mensagem_envio(lote_id, lote.banco, "falhado", str(exc), **conhecido)
+    except ErroTransporte as exc:
+        # Pode estar no banco: não se repete; um Financeiro decide (exceção envio_incerto).
+        log.error("envio_incerto", extra={"lote_id": lote_id, "codigo": str(exc)})
+        return _mensagem_envio(lote_id, lote.banco, "incerto", str(exc), **conhecido)
     finally:
         adaptador.fechar()
 
-    resultado = {
-        "lote_id": lote.lote_id,
-        "banco": lote.banco,
-        "ok": True,
-        "erro": None,
+    log.info(
+        "lote_enviado",
+        extra={"lote_id": lote_id, "banco": lote.banco, "sha256": conhecido["sha256"]},
+    )
+    return _mensagem_envio(
+        lote_id,
+        lote.banco,
+        "enviado",
+        None,
         **conhecido,
-        "enviado_em": ctx.relogio().isoformat(timespec="seconds"),
-    }
-    recibo_json = json.dumps(
-        {"resultado": resultado, "impressao": impressao}, separators=(",", ":")
-    ).encode("utf-8")
-    # Numa corrida com outra tentativa, o recibo que ficou vale (o ficheiro é o mesmo).
-    with contextlib.suppress(ObjetoJaExiste):
-        ctx.arquivo.guardar(chave_recibo(lote.lote_id), recibo_json, "application/json")
-    log.info("lote_enviado", extra={"lote_id": lote.lote_id, "banco": lote.banco, "sha256": resumo})
-    return resultado
+        enviado_em=ctx.relogio().isoformat(timespec="seconds"),
+    )
 
 
-# --- retornos -----------------------------------------------------------------------------------
+# --- retornos e extratos ------------------------------------------------------------------------
 
 
-def _arquivar_retorno(ctx: Contexto, banco: str, quando: date, nome: str, conteudo: bytes) -> str:
-    caminho = chave_objeto("retorno", banco, quando, nome)
+def chave_indice(resumo: str) -> str:
+    return f"indice/sha256/{resumo}.json"
+
+
+def _arquivar_recebido(
+    ctx: Contexto, banco: str, recebido: datetime, nome: str, conteudo: bytes
+) -> str:
+    resumo = sha256(conteudo)
+    caminho = chave_objeto("retorno", banco, recebido.date(), nome)
     try:
         ctx.arquivo.guardar(caminho, conteudo)
     except ObjetoJaExiste:
         # O banco repetiu o nome com outro conteúdo: guarda-se ao lado, nunca por cima.
-        caminho = chave_objeto("retorno", banco, quando, f"{sha256(conteudo)[:16]}_{nome}")
+        caminho = chave_objeto("retorno", banco, recebido.date(), f"{resumo[:16]}_{nome}")
         ctx.arquivo.guardar(caminho, conteudo)
+    # Índice pelo sha256, para o `reprocessar`. O primeiro ganha (escrita única).
+    indice = {
+        "caminho": caminho,
+        "banco": banco,
+        "nome": nome,
+        "recebido_em": recebido.isoformat(timespec="seconds"),
+    }
+    with contextlib.suppress(ObjetoJaExiste):
+        ctx.arquivo.guardar(chave_indice(resumo), json.dumps(indice).encode(), "application/json")
     return caminho
 
 
-def processar_retorno(
-    ctx: Contexto, ligacao: LigacaoBanco, nome: str, conteudo: bytes
-) -> dict[str, Any]:
-    """Arquiva, valida e devolve o conteúdo de `importar_retorno` (ainda por selar)."""
+def avaliar_recebido(
+    ctx: Contexto,
+    ligacao: LigacaoBanco,
+    nome: str,
+    conteudo: bytes,
+    caminho: str,
+    recebido_em: str,
+) -> tuple[str, str, dict[str, Any]]:
+    """Valida um ficheiro já arquivado. Devolve (tarefa, aad, mensagem por selar).
+
+    Só se confia no cabeçalho (lote, tipo extrato) de um ficheiro com assinatura válida; um
+    ficheiro ilegível ou mal assinado vai como `importar_retorno` com `valido: false`.
+    """
     resumo = sha256(conteudo)
-    recebido = ctx.relogio()
-    caminho = _arquivar_retorno(ctx, ligacao.codigo, recebido.date(), nome, conteudo)
-    mensagem: dict[str, Any] = {
+    base: dict[str, Any] = {
         "banco": ligacao.codigo,
         "nome": nome,
         "sha256": resumo,
         "caminho_objeto": caminho,
-        "recebido_em": recebido.isoformat(timespec="seconds"),
-        "valido": True,
-        "erro": None,
-        "lote_id": None,
-        "registos": [],
+        "recebido_em": recebido_em,
     }
     claro: bytes | None = None
     try:
         if len(conteudo) > ctx.tamanho_max_retorno:
             raise FicheiroInvalido(CodigoErro.FICHEIRO_GRANDE)
         claro = ctx.pgp.decifrar_e_verificar(conteudo, ligacao.fingerprint_pgp)
+    except FicheiroInvalido as exc:
+        return _retorno_invalido(ligacao, base, exc, None)
+
+    if ligacao.formato.e_extrato(claro):
+        try:
+            extrato = ligacao.formato.ler_extrato(claro, ligacao.codigo)
+        except FicheiroInvalido as exc:
+            log.error(
+                "extrato_rejeitado",
+                extra={"banco": ligacao.codigo, "sha256": resumo, "codigo": exc.codigo.value},
+            )
+            return (
+                TAREFA_IMPORTAR_EXTRATO,
+                AAD_IMPORTAR_EXTRATO,
+                {
+                    **base,
+                    "valido": False,
+                    "erro": exc.codigo.value,
+                    "data": None,
+                    "saldo_inicial": None,
+                    "saldo_final": None,
+                    "movimentos": [],
+                },
+            )
+        log.info("extrato_valido", extra={"banco": ligacao.codigo, "sha256": resumo})
+        return (
+            TAREFA_IMPORTAR_EXTRATO,
+            AAD_IMPORTAR_EXTRATO,
+            {
+                **base,
+                "valido": True,
+                "erro": None,
+                "data": extrato.data.isoformat(),
+                "saldo_inicial": extrato.saldo_inicial,
+                "saldo_final": extrato.saldo_final,
+                "movimentos": [
+                    {"referencia": m.referencia, "valor": m.valor} for m in extrato.movimentos
+                ],
+            },
+        )
+
+    try:
         retorno = ligacao.formato.ler_retorno(claro, ligacao.codigo)
     except FicheiroInvalido as exc:
-        # Só se confia no cabeçalho de um ficheiro com assinatura válida.
-        lote_id = ligacao.formato.lote_do_retorno(claro) if claro is not None else None
-        mensagem.update(valido=False, erro=exc.codigo.value, lote_id=lote_id)
-        log.error(
-            "retorno_rejeitado",
-            extra={"banco": ligacao.codigo, "sha256": resumo, "codigo": exc.codigo.value},
-        )
-        return mensagem
-    mensagem["lote_id"] = retorno.lote_id
-    mensagem["registos"] = [
-        {"referencia": r.referencia, "estado": r.estado, "valor": r.valor, "motivo": r.motivo}
-        for r in retorno.registos
-    ]
+        return _retorno_invalido(ligacao, base, exc, ligacao.formato.lote_do_retorno(claro))
     log.info(
         "retorno_valido",
         extra={
@@ -321,12 +426,50 @@ def processar_retorno(
             "registos": len(retorno.registos),
         },
     )
-    return mensagem
+    return (
+        TAREFA_IMPORTAR_RETORNO,
+        AAD_IMPORTAR_RETORNO,
+        {
+            **base,
+            "valido": True,
+            "erro": None,
+            "lote_id": retorno.lote_id,
+            "registos": [
+                {
+                    "referencia": r.referencia,
+                    "estado": r.estado,
+                    "valor": r.valor,
+                    "motivo": r.motivo,
+                }
+                for r in retorno.registos
+            ],
+        },
+    )
 
 
-def publicar_retorno(ctx: Contexto, mensagem: Mapping[str, Any]) -> None:
-    envelope = selar(ctx.chave_fila, AAD_IMPORTAR_RETORNO, str(mensagem["sha256"]), mensagem)
-    ctx.enviar_tarefa(TAREFA_IMPORTAR_RETORNO, [envelope], FILA_KIXI)
+def _retorno_invalido(
+    ligacao: LigacaoBanco, base: dict[str, Any], exc: FicheiroInvalido, lote_id: str | None
+) -> tuple[str, str, dict[str, Any]]:
+    log.error(
+        "retorno_rejeitado",
+        extra={"banco": ligacao.codigo, "sha256": base["sha256"], "codigo": exc.codigo.value},
+    )
+    return (
+        TAREFA_IMPORTAR_RETORNO,
+        AAD_IMPORTAR_RETORNO,
+        {**base, "valido": False, "erro": exc.codigo.value, "lote_id": lote_id, "registos": []},
+    )
+
+
+def processar_retorno(
+    ctx: Contexto, ligacao: LigacaoBanco, nome: str, conteudo: bytes
+) -> tuple[str, str, dict[str, Any]]:
+    """Arquiva tal como chegou e valida. Devolve (tarefa, aad, mensagem por selar)."""
+    recebido = ctx.relogio()
+    caminho = _arquivar_recebido(ctx, ligacao.codigo, recebido, nome, conteudo)
+    return avaliar_recebido(
+        ctx, ligacao, nome, conteudo, caminho, recebido.isoformat(timespec="seconds")
+    )
 
 
 def recolher_retornos(ctx: Contexto, banco: str) -> list[dict[str, Any]]:
@@ -352,8 +495,8 @@ def recolher_retornos(ctx: Contexto, banco: str) -> list[dict[str, Any]]:
                     # Fica no servidor para tratamento manual; não se descarrega nem arquiva.
                     log.error("retorno_demasiado_grande", extra={"banco": banco})
                     continue
-                mensagem = processar_retorno(ctx, ligacao, nome, conteudo)
-                publicar_retorno(ctx, mensagem)
+                tarefa, aad, mensagem = processar_retorno(ctx, ligacao, nome, conteudo)
+                _publicar(ctx, tarefa, aad, str(mensagem["sha256"]), mensagem)
                 # Só depois de arquivado e publicado: se cair antes, volta a ser trazido e o
                 # backend ignora-o pelo sha256 (TC-09).
                 adaptador.marcar_processado(nome)
@@ -361,3 +504,43 @@ def recolher_retornos(ctx: Contexto, banco: str) -> list[dict[str, Any]]:
         finally:
             adaptador.fechar()
     return publicadas
+
+
+def reprocessar(
+    ctx: Contexto, *, resumo: str | None = None, caminho: str | None = None
+) -> dict[str, Any]:
+    """Publica outra vez um ficheiro recebido, a partir do arquivo (M1).
+
+    O backend é idempotente pelo sha256: se a primeira mensagem tiver chegado, esta não tem
+    efeito. Levanta `ValueError` se o ficheiro não estiver no arquivo.
+    """
+    if (resumo is None) == (caminho is None):
+        raise ValueError("indicar o sha256 ou o caminho, não os dois")
+    if resumo is not None:
+        indice = ctx.arquivo.ler(chave_indice(resumo.lower()))
+        if indice is None:
+            raise ValueError("sha256 desconhecido no arquivo")
+        caminho = str(json.loads(indice)["caminho"])
+    if caminho is None:  # só para o verificador de tipos
+        raise ValueError("caminho em falta")
+    partes = caminho.split("/")
+    if len(partes) != 5 or partes[0] != "retorno" or partes[1] not in ctx.bancos:
+        raise ValueError("caminho tem de ser retorno/<banco>/<aaaa>/<mm>/<nome>")
+    conteudo = ctx.arquivo.ler(caminho)
+    if conteudo is None:
+        raise ValueError("ficheiro inexistente no arquivo")
+    resumo_real = sha256(conteudo)
+    if resumo is not None and resumo_real != resumo.lower():
+        raise ValueError("o conteúdo arquivado não tem o sha256 pedido")
+    indice = ctx.arquivo.ler(chave_indice(resumo_real))
+    dados_indice = json.loads(indice) if indice is not None else {}
+    nome = str(dados_indice.get("nome") or partes[4])
+    recebido_em = str(
+        dados_indice.get("recebido_em") or ctx.relogio().isoformat(timespec="seconds")
+    )
+    tarefa, aad, mensagem = avaliar_recebido(
+        ctx, ctx.bancos[partes[1]], nome, conteudo, caminho, recebido_em
+    )
+    _publicar(ctx, tarefa, aad, resumo_real, mensagem)
+    log.info("reprocessado", extra={"sha256": resumo_real, "tarefa": tarefa})
+    return {"tarefa": tarefa, **mensagem}
