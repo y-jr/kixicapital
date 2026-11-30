@@ -7,6 +7,7 @@
 | `0003_autenticacao` | S0 | campos de verificação, consentimentos e bloqueio; tabela `sessao` (RNF-08) |
 | `0004_validacao_bancaria` | S1 | `validacao_bancaria`: uma pendente por participante, CHECKs de aprovação/rejeição, decisão imutável (RF-ONB) |
 | `0005_mercado_e_candidaturas` | S2 | `kixikila` (sequência das referências, quatro olhos), `participacao` (uma viva por pessoa e kixikila), `reserva_capacidade` (FK composta para o dono) |
+| `0006_ordem_de_recebimento` | S3 | `ciclo` (calendário); compromisso e segredo cifrado do sorteio, ordem, prazo dos mandatos e ativação na `kixikila`; decisão e mandato (versão e SHA-256 do texto) na `participacao`; CHECKs por estado; triggers `kixikila_sorteio_imutavel` (compromisso, semente, calendário e estado sem recuo), `participacao_ordem_imutavel` (dono, preferências, posição, mandato) e `ciclo_imutavel` (datas e beneficiário; não se apaga) |
 
 ## Regras que a BD garante (0001)
 

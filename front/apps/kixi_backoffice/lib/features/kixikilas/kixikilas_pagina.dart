@@ -151,7 +151,7 @@ class _Tabela extends ConsumerWidget {
     WidgetRef ref,
     KixikilaAdmin k,
   ) async {
-    final datas = await showDialog<(DateTime, DateTime)>(
+    final datas = await showDialog<(DateTime, DateTime, String)>(
       context: context,
       builder: (_) => DialogoAdiar(kixikila: k),
     );
@@ -160,8 +160,12 @@ class _Tabela extends ConsumerWidget {
     await _acao(
       context,
       ref,
-      () =>
-          servico.adiar(k.id, dataInicio: datas.$1, candidaturasAte: datas.$2),
+      () => servico.adiar(
+        k.id,
+        dataInicio: datas.$1,
+        candidaturasAte: datas.$2,
+        motivo: datas.$3,
+      ),
       '${k.referencia} adiada para ${formatarData(datas.$1)}.',
     );
   }
@@ -254,11 +258,8 @@ class _Tabela extends ConsumerWidget {
                             onPressed: () => _adiar(context, ref, k),
                             child: const Text('Adiar'),
                           ),
-                        if (const [
-                          'rascunho',
-                          'publicada',
-                          'completa',
-                        ].contains(k.estado))
+                        // Antes da ordem, ou com os mandatos fora do prazo.
+                        if (k.cancelavel)
                           TextButton(
                             onPressed: () => _cancelar(context, ref, k),
                             child: const Text('Cancelar'),
@@ -340,23 +341,26 @@ class DialogoAdiar extends StatefulWidget {
 class _DialogoAdiarState extends State<DialogoAdiar> {
   final _inicio = TextEditingController();
   final _prazo = TextEditingController();
+  final _motivo = TextEditingController();
 
   @override
   void dispose() {
     _inicio.dispose();
     _prazo.dispose();
+    _motivo.dispose();
     super.dispose();
   }
 
-  (DateTime, DateTime)? get _datas {
+  (DateTime, DateTime, String)? get _datas {
     final inicio = lerData(_inicio.text);
     final prazo = lerData(_prazo.text);
-    if (inicio == null || prazo == null) return null;
+    final motivo = _motivo.text.trim();
+    if (inicio == null || prazo == null || motivo.length < 3) return null;
     if (!prazo.isBefore(inicio) ||
         !inicio.isAfter(widget.kixikila.dataInicio)) {
       return null;
     }
-    return (inicio, prazo);
+    return (inicio, prazo, motivo);
   }
 
   @override
@@ -385,6 +389,13 @@ class _DialogoAdiarState extends State<DialogoAdiar> {
               rotulo: 'Candidaturas até',
               controlador: _prazo,
               aoMudar: () => setState(() {}),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _motivo,
+              maxLength: 500,
+              onChanged: (_) => setState(() {}),
+              decoration: const InputDecoration(labelText: 'Motivo'),
             ),
           ],
         ),

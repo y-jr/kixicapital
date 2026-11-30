@@ -62,6 +62,8 @@ void main() {
       ),
     ]);
     var assinado = false;
+    servidor.respostas['/candidaturas/c-1/mandato/codigo'] = (_) =>
+        json(200, {'desafio_id': 'd-m', 'reenviar_em_segundos': 60});
     servidor.respostas['/candidaturas/c-1/mandato'] = (dados) {
       if (dados.isNotEmpty) assinado = true;
       return json(
@@ -92,9 +94,14 @@ void main() {
       200,
       scrollable: find.byType(Scrollable).first,
     );
+    expect(find.text('Assina até 07/12/2026.'), findsOneWidget);
     await tester.tap(find.byType(CheckboxListTile));
     await tester.pump();
+    // Confirmação reforçada: pede o código SMS e assina com ele.
     await tester.tap(assinar);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('código por SMS'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), '482713');
     await tester.pumpAndSettle();
 
     expect(
@@ -103,7 +110,12 @@ void main() {
             (p) => p.$1 == '/candidaturas/c-1/mandato' && p.$2.isNotEmpty,
           )
           .$2,
-      {'aceito': true, 'versao_texto': '1.0'},
+      {
+        'aceito': true,
+        'versao_texto': '1.0',
+        'desafio_id': 'd-m',
+        'codigo': '482713',
+      },
     );
     // Ecrã 13: o próprio mês e só as posições dos outros.
     expect(find.text('K-1045 · calendário'), findsOneWidget);

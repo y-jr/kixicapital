@@ -18,7 +18,8 @@ class Ciclo(ComId, ComDatas, Base):
         CheckConstraint("numero BETWEEN 1 AND 12", name="numero"),
         CheckConstraint("data_instrucao < data_liquidacao", name="datas"),
         CheckConstraint(
-            "estado IN ('agendado', 'em_cobranca', 'reconciliado', 'suspenso', 'pago', 'fechado')",
+            "estado IN ('agendado', 'em_cobranca', 'reconciliado', 'suspenso', 'pago',"
+            " 'fechado', 'cancelado')",
             name="estado_valido",
         ),
     )
@@ -28,7 +29,7 @@ class Ciclo(ComId, ComDatas, Base):
     data_instrucao: Mapped[date]  # D-5
     data_liquidacao: Mapped[date]  # D0 (já ajustada a dia útil)
     beneficiario_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("participacao.id"))
-    # agendado | em_cobranca | reconciliado | suspenso | pago | fechado
+    # agendado | em_cobranca | reconciliado | suspenso | pago | fechado | cancelado
     estado: Mapped[str] = mapped_column(String(20), default="agendado")
 
 

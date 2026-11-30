@@ -234,7 +234,9 @@ class Mandato {
     required this.escolha,
     required this.recebeEm,
     required this.recebes,
+    required this.texto,
     required this.versaoTexto,
+    required this.assinarAte,
     required this.aceiteEm,
     required this.calendario,
   });
@@ -255,7 +257,9 @@ class Mandato {
     escolha: json['escolha'] as int?,
     recebeEm: _data(json['recebe_em']),
     recebes: json['recebes'] as int,
+    texto: json['texto'] as String,
     versaoTexto: json['versao_texto'] as String,
+    assinarAte: _dataOuNull(json['assinar_ate']),
     aceiteEm: _dataOuNull(json['aceite_em']),
     calendario: [
       for (final c in json['calendario'] as List)
@@ -281,8 +285,14 @@ class Mandato {
   final DateTime recebeEm;
   final int recebes;
 
+  /// O texto que se autoriza, vindo do servidor (que grava o seu SHA-256 ao aceitar).
+  final String texto;
+
   /// Volta ao servidor com a aceitação: a versão do texto que o participante leu.
   final String versaoTexto;
+
+  /// Prazo para assinar; depois, o operador pode cancelar a kixikila.
+  final DateTime? assinarAte;
   final DateTime? aceiteEm;
   final List<CicloDoCalendario> calendario;
 }
@@ -304,6 +314,7 @@ class KixikilaAdmin {
     required this.criadaPor,
     this.publicadaPor,
     this.precisaDecisao = false,
+    this.mandatosAte,
   });
 
   factory KixikilaAdmin.deJson(Map<String, dynamic> json) => KixikilaAdmin(
@@ -321,6 +332,7 @@ class KixikilaAdmin {
     criadaPor: json['criada_por'] as String,
     publicadaPor: json['publicada_por'] as String?,
     precisaDecisao: json['precisa_decisao'] as bool? ?? false,
+    mandatosAte: _dataOuNull(json['mandatos_ate']),
   );
 
   final String id;
@@ -337,8 +349,15 @@ class KixikilaAdmin {
   final String criadaPor;
   final String? publicadaPor;
 
-  /// RF-ORD-04: o prazo das candidaturas passou sem encher; o operador adia ou cancela.
+  /// RF-ORD-04: o prazo das candidaturas passou sem encher (ou encheu tarde demais para o
+  /// primeiro débito), ou o prazo dos mandatos passou: o operador adia ou cancela.
   final bool precisaDecisao;
+  final DateTime? mandatosAte;
+
+  /// Pode cancelar: antes da ordem, ou com a ordem e os mandatos fora do prazo.
+  bool get cancelavel =>
+      const {'rascunho', 'publicada', 'completa'}.contains(estado) ||
+      (estado == 'ordem_definida' && precisaDecisao);
 
   /// Com a ordem sorteada (O04).
   bool get temOrdem => const {
@@ -387,6 +406,8 @@ class OrdemKixikila {
   const OrdemKixikila({
     required this.kixikila,
     required this.fechadaEm,
+    required this.compromisso,
+    required this.segredo,
     required this.semente,
     required this.ordemSorteio,
     required this.linhas,
@@ -398,6 +419,8 @@ class OrdemKixikila {
   factory OrdemKixikila.deJson(Map<String, dynamic> json) => OrdemKixikila(
     kixikila: KixikilaAdmin.deJson(json['kixikila'] as Map<String, dynamic>),
     fechadaEm: _data(json['fechada_em']),
+    compromisso: json['compromisso'] as String,
+    segredo: json['segredo'] as String,
     semente: json['semente'] as String,
     ordemSorteio: [for (final n in json['ordem_sorteio'] as List) n as String],
     linhas: [
@@ -414,6 +437,12 @@ class OrdemKixikila {
 
   final KixikilaAdmin kixikila;
   final DateTime fechadaEm;
+
+  /// Regra 6.4: SHA-256 do segredo, publicado antes do sorteio.
+  final String compromisso;
+
+  /// Revelado depois do sorteio: semente = SHA-256(referência | fecho | segredo).
+  final String segredo;
   final String semente;
   final List<String> ordemSorteio;
   final List<LinhaDaOrdem> linhas;
@@ -493,14 +522,29 @@ class ServicoMercado {
   Future<Mandato> mandato(String candidaturaId) async =>
       Mandato.deJson(await _api.obter('/candidaturas/$candidaturaId/mandato'));
 
-  /// RF-CAN-07: "Li e autorizo". Repetir não muda nada (RNF-11).
+  /// Código SMS para assinar o mandato (confirmação reforçada). Devolve o desafio.
+  Future<String> pedirCodigoMandato(String candidaturaId) async {
+    final r = await _api.enviar<Map<String, dynamic>>(
+      '/candidaturas/$candidaturaId/mandato/codigo',
+    );
+    return r['desafio_id'] as String;
+  }
+
+  /// RF-CAN-07: "Li e autorizo", com o código SMS. Repetir não muda nada (RNF-11).
   Future<Mandato> assinarMandato(
-    String candidaturaId,
-    String versaoTexto,
-  ) async => Mandato.deJson(
+    String candidaturaId, {
+    required String versaoTexto,
+    required String desafioId,
+    required String codigo,
+  }) async => Mandato.deJson(
     await _api.enviar(
       '/candidaturas/$candidaturaId/mandato',
-      corpo: {'aceito': true, 'versao_texto': versaoTexto},
+      corpo: {
+        'aceito': true,
+        'versao_texto': versaoTexto,
+        'desafio_id': desafioId,
+        'codigo': codigo,
+      },
     ),
   );
 
@@ -562,12 +606,14 @@ class ServicoMercado {
     String id, {
     required DateTime dataInicio,
     required DateTime candidaturasAte,
+    required String motivo,
   }) async => KixikilaAdmin.deJson(
     await _api.enviar(
       '/admin/kixikilas/$id/adiar',
       corpo: {
         'data_inicio': _iso(dataInicio),
         'candidaturas_ate': _iso(candidaturasAte),
+        'motivo': motivo,
       },
     ),
   );

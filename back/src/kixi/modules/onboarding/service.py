@@ -357,9 +357,11 @@ async def _decisao_vigente(
 
 
 async def salarios_vigentes(
-    session: AsyncSession, utilizador_ids: set[uuid.UUID]
+    session: AsyncSession, utilizador_ids: set[uuid.UUID], banco_id: uuid.UUID
 ) -> dict[uuid.UUID, int]:
-    """`salario_validado_vigente` de vários participantes numa só consulta (fila B05)."""
+    """`salario_validado_vigente` de vários participantes numa só consulta (fila B05), só
+    quando a decisão em vigor é do próprio banco: um banco não vê o salário validado por
+    outro (revisão S3, TC-17, Lei 22/11)."""
     if not utilizador_ids:
         return {}
     decisoes = await session.scalars(
@@ -379,7 +381,9 @@ async def salarios_vigentes(
     return {
         d.utilizador_id: d.salario_validado
         for d in decisoes
-        if d.salario_validado is not None and estado_efetivo(d, agora) == "aprovada"
+        if d.salario_validado is not None
+        and d.banco_id == banco_id
+        and estado_efetivo(d, agora) == "aprovada"
     }
 
 

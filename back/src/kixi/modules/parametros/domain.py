@@ -128,10 +128,21 @@ class ParametrosOrdem:
         "outro",
     )
     mensagem_max: int = 500  # "Mensagem para o cliente" (B06); a confirmar
-    # Versão do texto do mandato (ecrã 14) gravada com a aceitação, como os Termos
-    # (RF-AUT-06). Muda quando o texto mudar. A confirmar o texto com o jurídico.
+    # Versão do texto do mandato (ecrã 14) gravada com a aceitação e o SHA-256 do texto,
+    # como os Termos (RF-AUT-06). Muda quando o texto mudar. A confirmar com o jurídico.
     versao_texto_mandato: str = "1.0"
+    texto_mandato: str = (
+        "Autorizo o {banco} a debitar da conta {conta} {valor} por mês, em {debitos} "
+        "débitos ({periodo}; quando o dia calha num fim de semana ou feriado, passa para o "
+        "dia útil seguinte), para a kixikila {referencia}. Aceito o calendário e a posição "
+        "{posicao}, em que recebo {recebes}. Se uma contribuição falhar, o pagamento do "
+        "grupo nesse mês é suspenso."
+    )
+    # Depois do sorteio, os participantes têm este prazo para assinar o mandato; passado o
+    # prazo, o operador pode cancelar a kixikila. A confirmar.
+    prazo_mandato_dias_uteis: int = 5
     decisoes_por_minuto: int = 60  # por operador do banco (RNF-09); a confirmar
+    mandatos_por_hora: int = 10  # pedidos de código e assinaturas por pessoa; a confirmar
 
 
 PARAMETROS_ORDEM_PADRAO = ParametrosOrdem()

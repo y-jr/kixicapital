@@ -234,9 +234,7 @@ class _SorteioState extends ConsumerState<_Sorteio> {
   Widget build(BuildContext context) {
     final o = widget.o;
     final tema = Theme.of(context);
-    final semente = o.semente.length > 16
-        ? '${o.semente.substring(0, 8)}…${o.semente.substring(o.semente.length - 8)}'
-        : o.semente;
+    final semente = _curto(o.semente);
     final nas2 = o.linhas
         .where((l) => l.escolha != null && l.escolha! <= 2)
         .length;
@@ -255,6 +253,18 @@ class _SorteioState extends ConsumerState<_Sorteio> {
             ),
             const SizedBox(height: 12),
             _Dado('Fecho', formatarData(o.fechadaEm)),
+            _Dado(
+              'Compromisso',
+              _curto(o.compromisso),
+              mono: true,
+              completo: o.compromisso,
+            ),
+            _Dado(
+              'Segredo',
+              _curto(o.segredo),
+              mono: true,
+              completo: o.segredo,
+            ),
             _Dado('Semente', semente, mono: true, completo: o.semente),
             _Dado(
               'Ordem',
@@ -286,6 +296,10 @@ class _SorteioState extends ConsumerState<_Sorteio> {
     );
   }
 }
+
+String _curto(String hex) => hex.length > 16
+    ? '${hex.substring(0, 8)}…${hex.substring(hex.length - 8)}'
+    : hex;
 
 class _Dado extends StatelessWidget {
   const _Dado(this.rotulo, this.valor, {this.mono = false, this.completo});

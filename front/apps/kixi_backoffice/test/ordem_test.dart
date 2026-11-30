@@ -7,6 +7,9 @@ import 'app_test.dart' show kixikila;
 Map<String, dynamic> ordem() => {
   'kixikila': kixikila(estado: 'ordem_definida'),
   'fechada_em': '2026-11-20',
+  'compromisso': '5b1e0c33${'0' * 48}77aa21f0',
+  'segredo': 'c0ffee11${'0' * 48}deadbeef',
+  'assinar_ate': '2026-11-27',
   'semente': '9f2c7a41${'0' * 48}08be41a3',
   'ordem_sorteio': ['Rui Quintas', 'Teresa Neto', 'Joana Tchikuteni'],
   'linhas': [
@@ -71,6 +74,8 @@ void main() {
     expect(find.textContaining('(2.ª escolha)'), findsNWidgets(2));
     expect(find.text('Por assinar'), findsOneWidget);
     expect(find.text('9f2c7a41…08be41a3'), findsOneWidget);
+    expect(find.text('5b1e0c33…77aa21f0'), findsOneWidget); // compromisso
+    expect(find.text('c0ffee11…deadbeef'), findsOneWidget); // segredo revelado
     expect(find.text('Quintas, Neto, Tchikuteni'), findsOneWidget);
     expect(find.text('3 de 3 na 1.ª ou 2.ª escolha'), findsOneWidget);
     expect(find.text('BPC (criador)'), findsOneWidget);
@@ -85,6 +90,25 @@ void main() {
       contains('/admin/kixikilas/k-1/ordem/reproducao'),
     );
     expect(find.textContaining('o resultado coincide'), findsOneWidget);
+  });
+
+  testWidgets('O02: mandatos fora do prazo, pode cancelar com ordem', (
+    tester,
+  ) async {
+    await abrir(
+      tester,
+      papel: 'kixi_operador',
+      respostas: {
+        '/admin/kixikilas': () => json(200, [
+          kixikila(estado: 'ordem_definida', precisaDecisao: true),
+          kixikila(id: 'k-2', estado: 'ordem_definida'),
+        ]),
+      },
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Por decidir'), findsOneWidget);
+    expect(find.widgetWithText(TextButton, 'Cancelar'), findsOneWidget);
+    expect(find.widgetWithText(TextButton, 'Ver ordem'), findsNWidgets(2));
   });
 
   testWidgets('O02: por decidir, adiar com novas datas (RF-ORD-04)', (
@@ -125,6 +149,15 @@ void main() {
       '05022027',
     );
     await tester.pump();
+    expect(
+      tester.widget<FilledButton>(confirmar).onPressed,
+      isNull,
+    ); // falta o motivo
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Motivo'),
+      'Sem candidatos suficientes.',
+    );
+    await tester.pump();
     await tester.tap(confirmar);
     await tester.pumpAndSettle();
 
@@ -134,6 +167,7 @@ void main() {
     expect(pedido.$2, {
       'data_inicio': '2027-02-05',
       'candidaturas_ate': '2026-12-20',
+      'motivo': 'Sem candidatos suficientes.',
     });
     expect(find.text('K-1053 adiada para 05/02/2027.'), findsOneWidget);
   });

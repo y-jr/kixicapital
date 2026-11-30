@@ -9,6 +9,8 @@ Este módulo não conhece as candidaturas (é o módulo candidaturas que depende
 e a compatibilidade são juntadas na API.
 """
 
+import hashlib
+import secrets
 import uuid
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -18,11 +20,17 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from kixi.config import get_settings
+from kixi.core.cifra import cifrar, decifrar
 from kixi.core.excecoes import ErroNegocio
 from kixi.modules.auditoria.service import com_acao
+from kixi.modules.liquidacao.service import calendario, somar_dias_uteis
 from kixi.modules.mercado.models import Kixikila
 from kixi.modules.onboarding.service import banco_ativo
-from kixi.modules.parametros.service import NivelMercado, parametros_financeiros
+from kixi.modules.parametros.service import (
+    NivelMercado,
+    parametros_financeiros,
+    parametros_ordem,
+)
 
 __all__ = [
     "ESTADOS_COM_ORDEM",
@@ -43,10 +51,13 @@ __all__ = [
     "obter_para_candidatura",
     "por_ids",
     "publicar",
+    "segredo_do_sorteio",
 ]
 
 # Antes da ordem de recebimento, a kixikila ainda pode ser cancelada (RF-MKT-06, secção 4).
+# Com a ordem definida, só depois de passar o prazo dos mandatos (revisão de segurança S3).
 ESTADOS_CANCELAVEIS = ("rascunho", "publicada", "completa")
+_CAMPO_SEGREDO = "kixikila.segredo_sorteio"
 # Com a ordem sorteada (RF-ORD-01): posições e calendário fixos.
 ESTADOS_COM_ORDEM = ("ordem_definida", "ativa", "suspensa", "concluida")
 
@@ -83,6 +94,34 @@ class DadosKixikila:
     dia_liquidacao: int
 
 
+def segredo_do_sorteio(kixikila: Kixikila) -> str:
+    """O segredo do compromisso (regra 6.4): para o sorteio e, depois dele, para o O04."""
+    if kixikila.segredo_sorteio_cifrado is None:
+        raise ErroNegocio("sem_compromisso", "A kixikila não tem compromisso de sorteio.", 409)
+    return decifrar(kixikila.segredo_sorteio_cifrado, _CAMPO_SEGREDO)
+
+
+def _validar_datas(candidaturas_ate: date, data_inicio: date, dia_liquidacao: int) -> None:
+    """O prazo das candidaturas é a partir de hoje e antes do início, e até ao primeiro D−5
+    tem de haver tempo para a análise do banco e para os mandatos (revisão S3)."""
+    if not _hoje() <= candidaturas_ate < data_inicio:
+        raise ErroNegocio(
+            "datas_invalidas",
+            "O prazo das candidaturas tem de ser a partir de hoje e antes do início.",
+        )
+    folga = (
+        parametros_financeiros().prazo_resposta_banco_dias_uteis
+        + parametros_ordem().prazo_mandato_dias_uteis
+    )
+    primeiro_d5 = calendario(data_inicio, dia_liquidacao, 1)[0].data_instrucao
+    if somar_dias_uteis(candidaturas_ate, folga) >= primeiro_d5:
+        raise ErroNegocio(
+            "datas_invalidas",
+            f"Entre o fim das candidaturas e o primeiro débito ({primeiro_d5:%d/%m/%Y}) "
+            f"têm de caber {folga} dias úteis para a análise do banco e para os mandatos.",
+        )
+
+
 # --- RF-MKT-01, 02, 06: backoffice ----------------------------------------------------------
 
 
@@ -100,11 +139,7 @@ async def criar(session: AsyncSession, operador_id: uuid.UUID, dados: DadosKixik
         raise ErroNegocio("contribuicao_invalida", "A contribuição tem de ser positiva.")
     if not 1 <= dados.dia_liquidacao <= 28:
         raise ErroNegocio("dia_invalido", "O dia de liquidação tem de ser de 1 a 28.")
-    if not _hoje() <= dados.candidaturas_ate < dados.data_inicio:
-        raise ErroNegocio(
-            "datas_invalidas",
-            "O prazo das candidaturas tem de ser a partir de hoje e antes do início.",
-        )
+    _validar_datas(dados.candidaturas_ate, dados.data_inicio, dados.dia_liquidacao)
     if not await banco_ativo(session, dados.banco_criador_id):
         raise ErroNegocio("banco_invalido", "Escolha um banco ativo.")
 
@@ -153,9 +188,16 @@ async def publicar(
         )
     if kixikila.candidaturas_ate < _hoje():
         raise ErroNegocio("prazo_passado", "O prazo das candidaturas já passou.", status=409)
+    _validar_datas(kixikila.candidaturas_ate, kixikila.data_inicio, kixikila.dia_liquidacao)
+    # Regra 6.4 com compromisso e revelação: o segredo fica cifrado (fora da auditoria, que
+    # omite bytea) e só o SHA-256 é público. Verificado no sorteio por
+    # candidaturas.ordem.compromisso_de.
+    segredo = secrets.token_hex(32)
     async with com_acao(session, "publicar_kixikila"):
         kixikila.estado = "publicada"
         kixikila.publicada_por = operador_id
+        kixikila.compromisso_sorteio = hashlib.sha256(bytes.fromhex(segredo)).hexdigest()
+        kixikila.segredo_sorteio_cifrado = cifrar(segredo, _CAMPO_SEGREDO)
     await session.commit()
     return kixikila
 
@@ -163,7 +205,9 @@ async def publicar(
 async def cancelar(
     session: AsyncSession, kixikila_id: uuid.UUID, operador_id: uuid.UUID, motivo: str
 ) -> Kixikila:
-    """RF-MKT-06: antes de a ordem estar definida. **Não faz commit**: quem chama liberta as
+    """RF-MKT-06: antes de a ordem estar definida, ou com a ordem definida depois de passar
+    o prazo dos mandatos sem estarem todos (revisão S3: sem isto, quem não assina prendia a
+    capacidade dos outros para sempre). **Não faz commit**: quem chama liberta as
     candidaturas na mesma transação (candidaturas.service) e só depois confirma."""
     motivo = motivo.strip()
     if not motivo:
@@ -173,10 +217,15 @@ async def cancelar(
     )
     if kixikila is None:
         raise _nao_encontrada()
-    if kixikila.estado not in ESTADOS_CANCELAVEIS:
+    mandatos_por_assinar = (
+        kixikila.estado == "ordem_definida"
+        and kixikila.mandatos_ate is not None
+        and kixikila.mandatos_ate < _hoje()
+    )
+    if kixikila.estado not in ESTADOS_CANCELAVEIS and not mandatos_por_assinar:
         raise ErroNegocio(
             "estado_invalido",
-            "Depois de definida a ordem, a kixikila já não se cancela.",
+            "Com a ordem definida, só se cancela depois de passar o prazo dos mandatos.",
             status=409,
         )
     async with com_acao(session, "cancelar_kixikila"):
@@ -192,27 +241,29 @@ async def adiar(
     *,
     data_inicio: date,
     candidaturas_ate: date,
+    motivo: str,
 ) -> Kixikila:
-    """RF-ORD-04: a kixikila não encheu e o operador dá-lhe mais tempo. Só enquanto está
-    publicada (antes do sorteio). As candidaturas e as reservas mantêm-se, e os prazos de
-    análise do banco não mudam. A confirmar: quatro olhos, limite de adiamentos e se os
-    candidatos podem desistir sem custo. Faz commit."""
+    """RF-ORD-04: a kixikila não encheu (ou encheu tarde demais para o primeiro D−5) e o
+    operador dá-lhe mais tempo. Só enquanto está publicada (antes do sorteio). As
+    candidaturas e as reservas mantêm-se; o motivo fica gravado. A confirmar: quatro olhos,
+    limite de adiamentos e o aviso aos candidatos (RF-NOT, S5). **Não faz commit**: quem
+    chama tenta o sorteio na mesma transação (candidaturas.adiar_kixikila)."""
+    motivo = motivo.strip()
+    if len(motivo) < 3:
+        raise ErroNegocio("motivo_obrigatorio", "Indique o motivo do adiamento.")
     kixikila = await bloquear(session, kixikila_id)
     if kixikila.estado != "publicada":
         raise ErroNegocio(
             "estado_invalido", "Só se adia uma kixikila publicada e por encher.", status=409
         )
-    if not _hoje() <= candidaturas_ate < data_inicio:
-        raise ErroNegocio(
-            "datas_invalidas",
-            "O prazo das candidaturas tem de ser a partir de hoje e antes do início.",
-        )
     if data_inicio <= kixikila.data_inicio:
         raise ErroNegocio("datas_invalidas", "A nova data de início tem de ser posterior.")
+    _validar_datas(candidaturas_ate, data_inicio, kixikila.dia_liquidacao)
     async with com_acao(session, "adiar_kixikila"):
         kixikila.data_inicio = data_inicio
         kixikila.candidaturas_ate = candidaturas_ate
-    await session.commit()
+        kixikila.motivo_adiamento = motivo[:500]
+        await session.flush()
     return kixikila
 
 
@@ -223,6 +274,7 @@ async def definir_ordem(
     fechada_em: date,
     semente: str,
     ordem_sorteio: list[uuid.UUID],
+    mandatos_ate: date,
 ) -> None:
     """RF-ORD-01: publicada → completa → ordem_definida, com a semente e a ordem do
     sorteio. A kixikila tem de vir bloqueada (`bloquear`). **Sem commit** (na transação da
@@ -237,6 +289,7 @@ async def definir_ordem(
         kixikila.estado = "ordem_definida"
         kixikila.semente_sorteio = semente
         kixikila.ordem_sorteio = ordem_sorteio
+        kixikila.mandatos_ate = mandatos_ate
         kixikila.ordem_definida_em = datetime.now(ZoneInfo(get_settings().fuso_horario))
         await session.flush()
 

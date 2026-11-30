@@ -10,7 +10,7 @@ import hashlib
 import re
 import uuid
 from dataclasses import dataclass
-from datetime import UTC, datetime, time
+from datetime import UTC, date, datetime, time
 from typing import Literal
 from zoneinfo import ZoneInfo
 
@@ -22,7 +22,7 @@ from kixi.core.excecoes import ErroNegocio
 from kixi.core.money import formatar_kz
 from kixi.modules.auditoria.service import com_acao
 from kixi.modules.candidaturas.models import ESTADOS_VIVOS, Participacao, ReservaCapacidade
-from kixi.modules.candidaturas.ordem import atribuir_posicoes
+from kixi.modules.candidaturas.ordem import atribuir_posicoes, compromisso_de
 from kixi.modules.elegibilidade.service import MotivoRecusa, verificar_candidatura
 from kixi.modules.liquidacao import service as liquidacao
 from kixi.modules.liquidacao.service import somar_dias_uteis
@@ -38,6 +38,7 @@ __all__ = [
     "ESTADOS_VIVOS",
     "Participacao",
     "aceitar_mandato",
+    "adiar_kixikila",
     "cancelar_kixikila",
     "candidatar",
     "compromisso_global",
@@ -321,6 +322,28 @@ async def cancelar_kixikila(
     return kixikila
 
 
+async def adiar_kixikila(
+    session: AsyncSession,
+    kixikila_id: uuid.UUID,
+    *,
+    data_inicio: date,
+    candidaturas_ate: date,
+    motivo: str,
+) -> mercado.Kixikila:
+    """RF-ORD-04: adia e, se as vagas já estiverem todas aprovadas, sorteia a ordem na mesma
+    transação (o sorteio tinha ficado à espera por falta de tempo até ao D−5). Faz commit."""
+    kixikila = await mercado.adiar(
+        session,
+        kixikila_id,
+        data_inicio=data_inicio,
+        candidaturas_ate=candidaturas_ate,
+        motivo=motivo,
+    )
+    await _sortear_se_completa(session, kixikila)
+    await session.commit()
+    return kixikila
+
+
 async def libertar_por_cancelamento(session: AsyncSession, kixikila_id: uuid.UUID) -> int:
     """As candidaturas vivas passam a canceladas e as reservas são libertadas. **Sem
     commit** (na transação do cancelamento). Devolve quantas."""
@@ -340,6 +363,8 @@ async def libertar_por_cancelamento(session: AsyncSession, kixikila_id: uuid.UUI
         for participacao in vivas:
             participacao.estado = "cancelada"
         await _libertar(session, [p.id for p in vivas])
+        # Cancelada com a ordem definida (mandatos em falta): os ciclos ficam cancelados.
+        await liquidacao.cancelar_ciclos(session, kixikila_id)
     return len(vivas)
 
 
@@ -360,7 +385,13 @@ async def minhas_participacoes(
 
 # --- RF-CAN-04, RF-BKO-01: decisão do banco ---------------------------------------------------
 
-_CONTROLO = re.compile("[\x00-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2066-\u2069]")
+_CONTROLO = re.compile("[\x00-\x1f\x7f\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]")
+# A mensagem do banco vai para a app e para a auditoria: sem números de documentos, contas
+# ou telefones (9 ou mais algarismos), sem e-mails e sem ligações (regra 7; phishing).
+_DADOS_NA_MENSAGEM = re.compile(
+    r"\d(?:[\s.\-/]?\d){8,}|@|https?:|www\.|\b[\w-]+\.(?:ao|com|net|org|io)\b",
+    re.IGNORECASE,
+)
 _DECIDIDAS = ("aprovada", "rejeitada", "expirada", "mandato_aceite", "ativa", "concluida")
 _POR_PAGINA = 100
 
@@ -415,7 +446,18 @@ async def contagens_do_banco(session: AsyncSession, banco_id: uuid.UUID) -> tupl
 
 def _mensagem(texto: str | None) -> str | None:
     texto = _CONTROLO.sub("", texto or "").strip()
-    return texto[: parametros_ordem().mensagem_max] or None
+    if len(texto) > parametros_ordem().mensagem_max:
+        raise ErroNegocio(
+            "mensagem_longa",
+            f"A mensagem tem no máximo {parametros_ordem().mensagem_max} caracteres.",
+        )
+    if _DADOS_NA_MENSAGEM.search(texto):
+        raise ErroNegocio(
+            "mensagem_com_dados",
+            "A mensagem não pode ter números de documentos, contas ou telefones, e-mails "
+            "nem ligações.",
+        )
+    return texto or None
 
 
 async def _bloquear_do_banco(
@@ -457,10 +499,15 @@ async def decidir(
     agora = _agora()
 
     if participacao.estado != "em_analise":
-        if participacao.decidido_por is not None and aprovado == (
-            participacao.estado != "rejeitada"
-        ):
-            return participacao  # a mesma decisão outra vez
+        # A mesma decisão outra vez devolve o resultado (RNF-11), só se o estado ainda for
+        # o que essa decisão deixou.
+        mesmo = (
+            participacao.estado in ("aprovada", "mandato_aceite", "ativa", "concluida")
+            if aprovado
+            else participacao.estado == "rejeitada"
+        )
+        if mesmo:
+            return participacao
         raise ErroNegocio("ja_decidida", "Esta candidatura já não está em análise.", 409)
     if participacao.analise_ate < agora:
         await _expirar_bloqueadas(session, [participacao])
@@ -549,8 +596,21 @@ async def _sortear_se_completa(session: AsyncSession, kixikila: mercado.Kixikila
     if len(aprovadas) < kixikila.participantes:
         return
     fecho = mercado.hoje()
+    mandatos_ate = somar_dias_uteis(fecho, parametros_ordem().prazo_mandato_dias_uteis)
+    primeiro_d5 = liquidacao.calendario(kixikila.data_inicio, kixikila.dia_liquidacao, 1)[0]
+    if mandatos_ate >= primeiro_d5.data_instrucao:
+        # Revisão S3: tarde demais para os mandatos antes do primeiro D−5. Fica publicada,
+        # com as vagas aprovadas e assinalada no O02; o operador adia (RF-ORD-04) e o
+        # sorteio corre aí.
+        return
+    segredo = mercado.segredo_do_sorteio(kixikila)
+    if compromisso_de(segredo) != kixikila.compromisso_sorteio:
+        raise ErroNegocio("compromisso_invalido", "O segredo não confere com o compromisso.")
     resultado = atribuir_posicoes(
-        kixikila.referencia, fecho, {str(p.id): list(p.preferencias) for p in aprovadas}
+        kixikila.referencia,
+        fecho,
+        segredo,
+        {str(p.id): list(p.preferencias) for p in aprovadas},
     )
     async with com_acao(session, "sortear_ordem"):
         for p in aprovadas:
@@ -562,6 +622,7 @@ async def _sortear_se_completa(session: AsyncSession, kixikila: mercado.Kixikila
         fechada_em=fecho,
         semente=resultado.semente,
         ordem_sorteio=[uuid.UUID(c) for c in resultado.ordem_sorteio],
+        mandatos_ate=mandatos_ate,
     )
     por_posicao = sorted(aprovadas, key=lambda p: p.posicao or 0)
     async with com_acao(session, "gerar_calendario"):
@@ -637,6 +698,7 @@ async def aceitar_mandato(
     utilizador_id: uuid.UUID,
     participacao_id: uuid.UUID,
     versao_texto: str,
+    texto_sha256: str,
 ) -> Participacao:
     """RF-CAN-07 (ecrã 14): com a ordem sorteada, o participante autoriza os débitos e
     aceita o calendário. Grava a data e a versão do texto (como os Termos, RF-AUT-06). Com
@@ -661,6 +723,12 @@ async def aceitar_mandato(
             "O mandato só se assina depois de aprovada a candidatura e sorteada a ordem.",
             status=409,
         )
+    if kixikila.mandatos_ate is not None and kixikila.mandatos_ate < mercado.hoje():
+        raise ErroNegocio(
+            "prazo_mandato_esgotado",
+            "O prazo para assinar o mandato terminou.",
+            status=409,
+        )
     if versao_texto != parametros_ordem().versao_texto_mandato:
         raise ErroNegocio(
             "versao_desatualizada",
@@ -671,6 +739,7 @@ async def aceitar_mandato(
         participacao.estado = "mandato_aceite"
         participacao.mandato_aceite_em = _agora()
         participacao.mandato_versao = versao_texto
+        participacao.mandato_texto_sha256 = texto_sha256
         await session.flush()
 
     da_kixikila = list(
@@ -720,6 +789,7 @@ async def ordenadas_da_kixikila(
 class Reproducao:
     coincide: bool
     semente: str
+    segredo: str  # revelado depois do sorteio (regra 6.4)
 
 
 async def reproduzir_ordem(session: AsyncSession, kixikila: mercado.Kixikila) -> Reproducao:
@@ -728,18 +798,21 @@ async def reproduzir_ordem(session: AsyncSession, kixikila: mercado.Kixikila) ->
     if kixikila.fechada_em is None or kixikila.semente_sorteio is None:
         raise ErroNegocio("sem_ordem", "Esta kixikila ainda não tem ordem.", status=409)
     participacoes = await ordenadas_da_kixikila(session, kixikila.id)
+    segredo = mercado.segredo_do_sorteio(kixikila)
     resultado = atribuir_posicoes(
         kixikila.referencia,
         kixikila.fechada_em,
+        segredo,
         {str(p.id): list(p.preferencias) for p in participacoes},
     )
     gravadas = {str(p.id): p.posicao for p in participacoes}
     coincide = (
-        resultado.semente == kixikila.semente_sorteio
+        compromisso_de(segredo) == kixikila.compromisso_sorteio
+        and resultado.semente == kixikila.semente_sorteio
         and resultado.posicoes == gravadas
         and [uuid.UUID(c) for c in resultado.ordem_sorteio] == list(kixikila.ordem_sorteio or [])
     )
-    return Reproducao(coincide=coincide, semente=resultado.semente)
+    return Reproducao(coincide=coincide, semente=resultado.semente, segredo=segredo)
 
 
 def escolha_satisfeita(participacao: Participacao) -> int | None:

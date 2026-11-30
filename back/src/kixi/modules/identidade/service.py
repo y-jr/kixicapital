@@ -58,12 +58,14 @@ __all__ = [
     "ResumoParticipante",
     "concluir_login",
     "concluir_recuperacao",
+    "confirmar",
     "conta_principal_mascarada",
     "criar_operador",
     "dados_completos",
     "iniciar_login",
     "login_operador",
     "nomes_dos_participantes",
+    "pedir_confirmacao",
     "pedir_recuperacao",
     "reenviar_codigo",
     "registar",
@@ -81,7 +83,8 @@ _log = logging.getLogger("kixi.identidade")
 OTP_TELEFONE = "verificar_telefone"
 OTP_LOGIN = "login_2fa"
 OTP_RECUPERAR = "recuperar_palavra_passe"
-_FINALIDADES_SMS = frozenset({OTP_TELEFONE, OTP_LOGIN, OTP_RECUPERAR})
+OTP_CONFIRMAR = "confirmar_operacao"  # step-up: assinar o mandato (revisão S3)
+_FINALIDADES_SMS = frozenset({OTP_TELEFONE, OTP_LOGIN, OTP_RECUPERAR, OTP_CONFIRMAR})
 
 
 def _agora() -> datetime:
@@ -272,6 +275,34 @@ async def reenviar_codigo(
     if utilizador is not None:
         await _enviar_sem_falhar(mensageiro, _sms_codigo(utilizador.telefone, emitido.codigo, p))
     return p.otp_reenvio_segundos
+
+
+# --- Confirmação de operações sensíveis (step-up, ASVS V4.3) --------------------------------
+
+
+async def pedir_confirmacao(
+    session: AsyncSession, redis: Redis, mensageiro: Mensageiro, utilizador_id: uuid.UUID
+) -> tuple[uuid.UUID, int]:
+    """Código SMS para confirmar uma operação já com sessão (o mandato de débito, RF-CAN-07).
+    Devolve (desafio, segundos até poder reenviar). Mesmas quotas e tentativas do 2FA."""
+    p = parametros_autenticacao()
+    utilizador = await session.get(Utilizador, utilizador_id)
+    if utilizador is None:
+        raise ErroNegocio("nao_encontrado", "Utilizador não encontrado.", status=404)
+    emitido = await otp.emitir(redis, OTP_CONFIRMAR, str(utilizador.id), p)
+    await _enviar_sem_falhar(mensageiro, _sms_codigo(utilizador.telefone, emitido.codigo, p))
+    return uuid.UUID(emitido.desafio_id), p.otp_reenvio_segundos
+
+
+async def confirmar(
+    redis: Redis, utilizador_id: uuid.UUID, desafio_id: uuid.UUID, codigo: str
+) -> None:
+    """Consome o código; o desafio tem de ser do próprio utilizador."""
+    sujeito = await otp.verificar(
+        redis, str(desafio_id), OTP_CONFIRMAR, codigo, parametros_autenticacao()
+    )
+    if sujeito != str(utilizador_id):
+        raise ErroNegocio("codigo_invalido", "Código inválido ou expirado.", status=400)
 
 
 async def _garantir_pedido_validacao(session: AsyncSession, utilizador_id: uuid.UUID) -> None:

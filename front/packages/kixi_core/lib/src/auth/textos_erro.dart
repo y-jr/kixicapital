@@ -42,6 +42,12 @@ String textoErro(Object erro) {
     'versao_desatualizada' =>
       'O texto do mandato mudou. Volta a abrir o mandato e lê-o outra vez.',
     'sem_ordem' => 'Esta kixikila ainda não tem ordem.',
+    'mensagem_com_dados' =>
+      'A mensagem não pode ter números de documentos, contas ou telefones, '
+          'e-mails nem ligações.',
+    'mensagem_longa' => 'A mensagem tem no máximo 500 caracteres.',
+    'prazo_mandato_esgotado' => 'O prazo para assinar o mandato terminou.',
+    'ja_assinado' => 'O mandato já foi assinado.',
     'ja_pendente' => 'Este cliente já tem uma validação em curso.',
     'salario_obrigatorio' => 'Indique o salário mensal líquido.',
     'verificacoes_incompletas' =>

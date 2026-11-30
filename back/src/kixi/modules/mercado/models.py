@@ -6,6 +6,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    LargeBinary,
     SmallInteger,
     String,
     Uuid,
@@ -48,8 +49,15 @@ class Kixikila(ComId, ComDatas, Base):
         CheckConstraint(
             "estado NOT IN ('ordem_definida', 'ativa', 'suspensa', 'concluida')"
             " OR (semente_sorteio IS NOT NULL AND fechada_em IS NOT NULL"
-            " AND ordem_sorteio IS NOT NULL AND ordem_definida_em IS NOT NULL)",
+            " AND ordem_sorteio IS NOT NULL AND ordem_definida_em IS NOT NULL"
+            " AND mandatos_ate IS NOT NULL)",
             name="ordem_com_sorteio",
+        ),
+        # Publicada sempre com o compromisso do segredo do sorteio (regra 6.4).
+        CheckConstraint(
+            "estado IN ('rascunho', 'cancelada')"
+            " OR (compromisso_sorteio IS NOT NULL AND segredo_sorteio_cifrado IS NOT NULL)",
+            name="publicada_com_compromisso",
         ),
         CheckConstraint(
             "estado NOT IN ('ativa', 'suspensa', 'concluida') OR ativada_em IS NOT NULL",
@@ -78,11 +86,18 @@ class Kixikila(ComId, ComDatas, Base):
     publicada_por: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("operador.id"))
     cancelada_por: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("operador.id"))
     motivo_cancelamento: Mapped[str | None] = mapped_column(String(500))
-    # Regra 6.4: semente = SHA-256(referência | data de fecho). A data de fecho é o dia em
-    # que a última vaga é aprovada (a confirmar).
+    # Regra 6.4 com compromisso e revelação (revisão de segurança S3; a confirmar): na
+    # publicação gera-se um segredo aleatório e publica-se o seu SHA-256 (o compromisso).
+    # A semente é SHA-256(referência | data de fecho | segredo) e o segredo só é revelado
+    # depois do sorteio, no O04. Assim ninguém prevê o sorteio, e todos o podem verificar.
+    compromisso_sorteio: Mapped[str | None] = mapped_column(String(64))
+    segredo_sorteio_cifrado: Mapped[bytes | None] = mapped_column(LargeBinary)
     semente_sorteio: Mapped[str | None] = mapped_column(String(64))
     fechada_em: Mapped[date | None]
     # Ids das participações pela ordem do sorteio (O04, "Reproduzir sorteio").
     ordem_sorteio: Mapped[list[uuid.UUID] | None] = mapped_column(ARRAY(Uuid))
     ordem_definida_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Prazo para os mandatos (RF-CAN-07); passado, o operador pode cancelar.
+    mandatos_ate: Mapped[date | None]
+    motivo_adiamento: Mapped[str | None] = mapped_column(String(500))  # RF-ORD-04
     ativada_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

@@ -433,7 +433,10 @@ class _DialogoRejeitarState extends ConsumerState<DialogoRejeitar> {
                 onChanged: (_) => setState(() {}),
                 decoration: const InputDecoration(
                   labelText: 'Mensagem para o cliente',
-                  helperText: 'Visível na app do cliente. Não inclua dados de terceiros.',
+                  helperText:
+                      'Visível na app do cliente. Sem números de documentos, '
+                      'contas ou telefones, e-mails nem ligações.',
+                  helperMaxLines: 2,
                 ),
               ),
               if (_erro != null) ...[

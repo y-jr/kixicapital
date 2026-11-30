@@ -136,6 +136,12 @@ async def validar(
 KZ = 100  # cêntimos
 
 
+def _primeiro_dia_depois(dia: date) -> date:
+    """Início no dia 1 (como no O03): o primeiro D0 fica depois do início e há folga para a
+    análise e os mandatos antes do primeiro D−5."""
+    return date(dia.year + dia.month // 12, dia.month % 12 + 1, 1)
+
+
 def kixikila_nova(banco_id: uuid.UUID, **alteracoes: Any) -> dict[str, Any]:
     hoje = date.today()
     dados = {
@@ -143,7 +149,7 @@ def kixikila_nova(banco_id: uuid.UUID, **alteracoes: Any) -> dict[str, Any]:
         "nivel": "terciario",
         "contribuicao_mensal": 100_000 * KZ,
         "participantes": 4,
-        "data_inicio": (hoje + timedelta(days=40)).isoformat(),
+        "data_inicio": _primeiro_dia_depois(hoje + timedelta(days=40)).isoformat(),
         "candidaturas_ate": (hoje + timedelta(days=20)).isoformat(),
         "dia_liquidacao": 25,
     }

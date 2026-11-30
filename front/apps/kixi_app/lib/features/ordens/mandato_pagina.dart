@@ -31,6 +31,33 @@ class _MandatoPaginaState extends ConsumerState<MandatoPagina> {
   bool _aEnviar = false;
   String? _erro;
 
+  /// Confirmação reforçada: o mandato assina-se com um código SMS (revisão S3).
+  String? _desafio;
+  final _codigo = TextEditingController();
+
+  @override
+  void dispose() {
+    _codigo.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pedirCodigo(Mandato m) async {
+    setState(() {
+      _aEnviar = true;
+      _erro = null;
+    });
+    try {
+      final desafio = await ref
+          .read(mercadoProvider)
+          .pedirCodigoMandato(m.candidaturaId);
+      if (mounted) setState(() => _desafio = desafio);
+    } on Object catch (e) {
+      if (mounted) setState(() => _erro = textoErro(e));
+    } finally {
+      if (mounted) setState(() => _aEnviar = false);
+    }
+  }
+
   Future<void> _assinar(Mandato m) async {
     setState(() {
       _aEnviar = true;
@@ -39,7 +66,12 @@ class _MandatoPaginaState extends ConsumerState<MandatoPagina> {
     try {
       await ref
           .read(mercadoProvider)
-          .assinarMandato(m.candidaturaId, m.versaoTexto);
+          .assinarMandato(
+            m.candidaturaId,
+            versaoTexto: m.versaoTexto,
+            desafioId: _desafio!,
+            codigo: _codigo.text,
+          );
       ref
         ..invalidate(minhasParticipacoesProvider)
         ..invalidate(mandatoProvider(widget.id));
@@ -49,7 +81,14 @@ class _MandatoPaginaState extends ConsumerState<MandatoPagina> {
         context.go('/participacao/${widget.id}/calendario');
       }
     } on Object catch (e) {
-      if (mounted) setState(() => _erro = textoErro(e));
+      // Código errado ou expirado: pede-se outro.
+      if (mounted) {
+        setState(() {
+          _erro = textoErro(e);
+          _desafio = null;
+          _codigo.clear();
+        });
+      }
     } finally {
       if (mounted) setState(() => _aEnviar = false);
     }
@@ -190,17 +229,56 @@ class _MandatoPaginaState extends ConsumerState<MandatoPagina> {
                       texto:
                           'Assinaste o mandato a ${formatarData(m.aceiteEm!.toLocal())}.',
                     )
-                  else
+                  else ...[
+                    // O texto que se autoriza vem do servidor, que grava o seu SHA-256.
+                    Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: tema.colorScheme.surfaceContainerHighest,
+                        borderRadius: const BorderRadius.all(
+                          Radius.circular(12),
+                        ),
+                      ),
+                      child: Text(m.texto, style: const TextStyle(height: 1.4)),
+                    ),
+                    if (m.assinarAte != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: Text(
+                          'Assina até ${formatarData(m.assinarAte!)}.',
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                      ),
                     CheckboxListTile(
                       value: _autorizo,
-                      onChanged: (v) => setState(() => _autorizo = v ?? false),
+                      onChanged: _desafio != null
+                          ? null
+                          : (v) => setState(() => _autorizo = v ?? false),
                       controlAffinity: ListTileControlAffinity.leading,
                       contentPadding: EdgeInsets.zero,
                       title: Text(
-                        'Li e autorizo o ${m.banco} a debitar as contribuições nas '
-                        'datas indicadas.',
+                        'Li e autorizo o ${m.banco} a debitar as contribuições '
+                        'nas datas indicadas.',
                       ),
                     ),
+                    if (_desafio != null) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        'Enviámos um código por SMS para confirmar a assinatura.',
+                        style: TextStyle(
+                          color: tema.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      KixiCampoCodigo(
+                        controlador: _codigo,
+                        aoCompletar: (_) {
+                          setState(() {});
+                          if (!_aEnviar) _assinar(m);
+                        },
+                      ),
+                    ],
+                  ],
                   const SizedBox(height: 10),
                   // O mockup diz "depois de assinares, a ordem fica fixa", mas a ordem
                   // já é fixa desde o sorteio (RF-ORD-03, TC-20).
@@ -220,10 +298,21 @@ class _MandatoPaginaState extends ConsumerState<MandatoPagina> {
             if (!assinado)
               Padding(
                 padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
-                child: FilledButton(
-                  onPressed: _autorizo && !_aEnviar ? () => _assinar(m) : null,
-                  child: Text(_aEnviar ? 'A assinar…' : 'Assinar mandato'),
-                ),
+                child: _desafio == null
+                    ? FilledButton(
+                        onPressed: _autorizo && !_aEnviar
+                            ? () => _pedirCodigo(m)
+                            : null,
+                        child: Text(_aEnviar ? 'A enviar…' : 'Assinar mandato'),
+                      )
+                    : FilledButton(
+                        onPressed: _codigo.text.length == 6 && !_aEnviar
+                            ? () => _assinar(m)
+                            : null,
+                        child: Text(
+                          _aEnviar ? 'A assinar…' : 'Confirmar com o código',
+                        ),
+                      ),
               ),
           ],
         ),

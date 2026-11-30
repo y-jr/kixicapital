@@ -205,7 +205,11 @@ Map<String, dynamic> mandatoJson({String? aceiteEm}) => {
   'escolha': 2,
   'recebe_em': '2027-02-25',
   'recebes': 59400000,
+  'texto':
+      'Autorizo o BAI a debitar da conta 0040 •••• 8901 100.000,00 Kz por mês, '
+      'em 6 débitos.',
   'versao_texto': '1.0',
+  'assinar_ate': '2026-12-07',
   'aceite_em': aceiteEm,
   'calendario': [
     for (final (i, d) in const [

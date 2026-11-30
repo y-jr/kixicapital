@@ -1,5 +1,6 @@
 """Candidaturas, mandato e ordem de recebimento (RF-CAN, RF-ORD)."""
 
+import hashlib
 import uuid
 from datetime import UTC, date, datetime
 from typing import Annotated, Any, Literal
@@ -14,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from kixi.config import get_settings
 from kixi.core.db import get_session
 from kixi.core.excecoes import ErroNegocio
+from kixi.core.money import formatar_kz
 from kixi.core.redis_cliente import get_redis, limitar
 from kixi.core.security import Papel, chave_idempotencia, exige_papel
 from kixi.modules.candidaturas import service
@@ -21,6 +23,7 @@ from kixi.modules.elegibilidade.service import capacidade_por_nivel
 from kixi.modules.identidade import service as identidade
 from kixi.modules.liquidacao import service as liquidacao
 from kixi.modules.mercado import service as mercado
+from kixi.modules.notificacoes.service import Mensageiro, get_mensageiro
 from kixi.modules.onboarding.service import (
     nomes_dos_bancos,
     salarios_vigentes,
@@ -46,7 +49,7 @@ class NovaCandidatura(BaseModel):
 class DecisaoCandidatura(BaseModel):
     aprovado: bool
     motivo_codigo: str | None = Field(default=None, max_length=40)  # B06
-    mensagem: str | None = Field(default=None, max_length=1000)  # visível na app
+    mensagem: str | None = Field(default=None, max_length=1000)  # visível na app; até 500
 
 
 class Candidatura(BaseModel):
@@ -187,7 +190,11 @@ class Mandato(BaseModel):
     escolha: int | None  # 1 = 1.ª escolha (ecrã 14: "a tua 2.ª escolha")
     recebe_em: date
     recebes: int
-    versao_texto: str  # a enviar de volta ao aceitar
+    # O texto que se autoriza vem do servidor; ao aceitar grava-se o seu SHA-256 (prova do
+    # que foi mostrado) e a versão, que a app envia de volta.
+    texto: str
+    versao_texto: str
+    assinar_ate: date | None  # prazo dos mandatos (revisão S3; a confirmar)
     aceite_em: datetime | None
     calendario: list[CicloDoCalendario]
 
@@ -195,6 +202,35 @@ class Mandato(BaseModel):
 class AceitarMandato(BaseModel):
     aceito: Literal[True]  # "Li e autorizo" (ecrã 14)
     versao_texto: str = Field(min_length=1, max_length=20)
+    # Step-up (ASVS V4.3): o código SMS pedido em .../mandato/codigo.
+    desafio_id: UUID
+    codigo: str = Field(min_length=4, max_length=10)
+
+
+class CodigoConfirmacao(BaseModel):
+    desafio_id: UUID
+    reenviar_em_segundos: int
+
+
+def _texto_do_mandato(
+    k: mercado.Kixikila,
+    banco: str,
+    conta: str | None,
+    ciclos: list[liquidacao.Ciclo],
+    posicao: int,
+    recebes: int,
+) -> str:
+    return parametros_ordem().texto_mandato.format(
+        banco=banco,
+        conta=conta or "principal",
+        valor=formatar_kz(k.contribuicao_mensal),
+        debitos=k.participantes,
+        periodo=f"dia {k.dia_liquidacao}, de {ciclos[0].data_liquidacao:%m/%Y} "
+        f"a {ciclos[-1].data_liquidacao:%m/%Y}",
+        referencia=k.referencia,
+        posicao=posicao,
+        recebes=formatar_kz(recebes),
+    )
 
 
 async def _mandato(session: AsyncSession, participacao: service.Participacao) -> Mandato:
@@ -206,14 +242,15 @@ async def _mandato(session: AsyncSession, participacao: service.Participacao) ->
     ciclos = await liquidacao.ciclos_da_kixikila(session, k.id)
     bancos = await nomes_dos_bancos(session, {participacao.banco_id, k.banco_criador_id})
     meu = next(c for c in ciclos if c.beneficiario_id == participacao.id)
+    conta = await identidade.conta_principal_mascarada(session, participacao.utilizador_id)
+    recebes = liquidacao.liquido_do_beneficiario(k.contribuicao_mensal, k.participantes)
+    banco = bancos.get(participacao.banco_id, "")
     return Mandato(
         candidatura_id=participacao.id,
         referencia=k.referencia,
         banco_criador=bancos.get(k.banco_criador_id, ""),
-        banco=bancos.get(participacao.banco_id, ""),
-        conta_mascarada=await identidade.conta_principal_mascarada(
-            session, participacao.utilizador_id
-        ),
+        banco=banco,
+        conta_mascarada=conta,
         contribuicao_mensal=k.contribuicao_mensal,
         debitos=k.participantes,
         total=k.contribuicao_mensal * k.participantes,
@@ -223,8 +260,10 @@ async def _mandato(session: AsyncSession, participacao: service.Participacao) ->
         posicao=participacao.posicao,
         escolha=service.escolha_satisfeita(participacao),
         recebe_em=meu.data_liquidacao,
-        recebes=liquidacao.liquido_do_beneficiario(k.contribuicao_mensal, k.participantes),
+        recebes=recebes,
+        texto=_texto_do_mandato(k, banco, conta, ciclos, participacao.posicao, recebes),
         versao_texto=parametros_ordem().versao_texto_mandato,
+        assinar_ate=k.mandatos_ate,
         aceite_em=participacao.mandato_aceite_em,
         calendario=[
             CicloDoCalendario(
@@ -248,6 +287,31 @@ async def ver_mandato(
     return await _mandato(session, participacao)
 
 
+async def _limitar_mandato(redis: Redis, utilizador: str) -> None:
+    """Limite próprio (revisão S3): candidaturas e desistências não gastam o do mandato."""
+    await limitar(redis, f"mandato:{utilizador}", parametros_ordem().mandatos_por_hora, 3600)
+
+
+@router.post("/candidaturas/{candidatura_id}/mandato/codigo")
+async def pedir_codigo_mandato(
+    candidatura_id: UUID,
+    user: Annotated[dict[str, Any], Depends(_participante)],
+    session: Sessao,
+    redis: RedisDep,
+    mensageiro: Annotated[Mensageiro, Depends(get_mensageiro)],
+) -> CodigoConfirmacao:
+    """RF-CAN-07, step-up: código SMS para assinar o mandato (ASVS V4.3). Só se o mandato
+    estiver por assinar. Caminho novo."""
+    await _limitar_mandato(redis, user["sub"])
+    utilizador = uuid.UUID(user["sub"])
+    participacao = await service.minha_participacao(session, utilizador, candidatura_id)
+    mandato = await _mandato(session, participacao)
+    if mandato.aceite_em is not None:
+        raise ErroNegocio("ja_assinado", "O mandato já foi assinado.", status=409)
+    desafio, reenviar = await identidade.pedir_confirmacao(session, redis, mensageiro, utilizador)
+    return CodigoConfirmacao(desafio_id=desafio, reenviar_em_segundos=reenviar)
+
+
 @router.post("/candidaturas/{candidatura_id}/mandato")
 async def aceitar_mandato(
     candidatura_id: UUID,
@@ -256,11 +320,22 @@ async def aceitar_mandato(
     session: Sessao,
     redis: RedisDep,
 ) -> Mandato:
-    """RF-CAN-07: assina o mandato de débito e aceita o calendário. Com todos os mandatos,
-    a kixikila fica ativa. Repetir não muda nada (RNF-11)."""
-    await _limitar(redis, user["sub"])
+    """RF-CAN-07: assina o mandato de débito e aceita o calendário, com o código SMS. Grava
+    a versão e o SHA-256 do texto mostrado. Com todos os mandatos, a kixikila fica ativa.
+    Repetir depois de assinado devolve o mandato (RNF-11)."""
+    await _limitar_mandato(redis, user["sub"])
+    utilizador = uuid.UUID(user["sub"])
+    participacao = await service.minha_participacao(session, utilizador, candidatura_id)
+    if participacao.mandato_aceite_em is not None:
+        return await _mandato(session, participacao)
+    mostrado = await _mandato(session, participacao)  # o texto em vigor, para o SHA-256
+    await identidade.confirmar(redis, utilizador, pedido.desafio_id, pedido.codigo)
     participacao = await service.aceitar_mandato(
-        session, uuid.UUID(user["sub"]), candidatura_id, pedido.versao_texto
+        session,
+        utilizador,
+        candidatura_id,
+        pedido.versao_texto,
+        hashlib.sha256(mostrado.texto.encode()).hexdigest(),
     )
     return await _mandato(session, participacao)
 
@@ -297,11 +372,11 @@ class CandidaturaNaFila(BaseModel):
 
 
 async def _fila(
-    session: AsyncSession, participacoes: list[service.Participacao]
+    session: AsyncSession, banco_id: uuid.UUID, participacoes: list[service.Participacao]
 ) -> list[CandidaturaNaFila]:
     utilizadores = {p.utilizador_id for p in participacoes}
     nomes = await identidade.nomes_dos_participantes(session, utilizadores)
-    salarios = await salarios_vigentes(session, utilizadores)
+    salarios = await salarios_vigentes(session, utilizadores, banco_id)
     compromissos = await service.compromissos_globais(session, utilizadores)
     kixikilas = await mercado.por_ids(session, {p.kixikila_id for p in participacoes})
     bancos = await nomes_dos_bancos(session, {k.banco_criador_id for k in kixikilas.values()})
@@ -341,8 +416,9 @@ async def fila_candidaturas(
     pagina: Annotated[int, Query(ge=0, le=1000)] = 0,
 ) -> list[CandidaturaNaFila]:
     """RF-BKO-01, B05: só os clientes do banco do operador (TC-17), pendentes pelo prazo."""
+    banco = _banco_do(user)
     return await _fila(
-        session, await service.listar_para_banco(session, _banco_do(user), filtro, pagina)
+        session, banco, await service.listar_para_banco(session, banco, filtro, pagina)
     )
 
 
@@ -356,16 +432,17 @@ async def decidir_candidatura(
 ) -> CandidaturaNaFila:
     """RF-CAN-04, B05 e B06. A última vaga aprovada sorteia a ordem (RF-ORD-01)."""
     await limitar(redis, f"decisoes:{user['sub']}", parametros_ordem().decisoes_por_minuto, 60)
+    banco = _banco_do(user)
     participacao = await service.decidir(
         session,
-        banco_id=_banco_do(user),
+        banco_id=banco,
         operador_id=uuid.UUID(user["sub"]),
         participacao_id=candidatura_id,
         aprovado=decisao.aprovado,
         motivo_codigo=decisao.motivo_codigo,
         mensagem=decisao.mensagem,
     )
-    [linha] = await _fila(session, [participacao])
+    [linha] = await _fila(session, banco, [participacao])
     return linha
 
 

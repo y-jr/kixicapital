@@ -11,7 +11,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from kixi.core.money import Centimos, percentagem
@@ -24,6 +24,7 @@ __all__ = [
     "DatasCiclo",
     "SimulacaoCiclo",
     "calendario",
+    "cancelar_ciclos",
     "ciclos_da_kixikila",
     "ciclos_dos_beneficiarios",
     "gerar_ciclos",
@@ -138,3 +139,13 @@ async def ciclos_dos_beneficiarios(
         select(Ciclo).where(Ciclo.beneficiario_id.in_(list(participacao_ids)))
     )
     return {c.beneficiario_id: c for c in ciclos}
+
+
+async def cancelar_ciclos(session: AsyncSession, kixikila_id: uuid.UUID) -> None:
+    """A kixikila foi cancelada antes de ativar: os ciclos agendados ficam cancelados (as
+    datas e o beneficiário não mudam). **Sem commit**."""
+    await session.execute(
+        update(Ciclo)
+        .where(Ciclo.kixikila_id == kixikila_id, Ciclo.estado == "agendado")
+        .values(estado="cancelado")
+    )

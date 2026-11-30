@@ -48,6 +48,8 @@ class KixikilaResumo(BaseModel):
     capacidade_disponivel: int  # no nível da kixikila, antes de te candidatares
     minha_candidatura: UUID | None = None
     minha_candidatura_estado: str | None = None
+    # Regra 6.4: SHA-256 do segredo do sorteio, publicado antes do sorteio (revisão S3).
+    compromisso_sorteio: str | None = None
 
 
 async def _resumos(
@@ -88,6 +90,7 @@ async def _resumos(
                 capacidade_disponivel=resultado.capacidade_disponivel,
                 minha_candidatura=minha.id if minha else None,
                 minha_candidatura_estado=minha.estado if minha else None,
+                compromisso_sorteio=k.compromisso_sorteio,
             )
         )
     return resumos
@@ -152,9 +155,11 @@ class KixikilaAdmin(BaseModel):
     publicada_por: UUID | None
     criado_em: datetime
     motivo_cancelamento: str | None
-    # RF-ORD-04: publicada, com o prazo das candidaturas passado e sem encher: o operador
-    # adia ou cancela.
+    # RF-ORD-04: publicada com o prazo das candidaturas passado (sem encher, ou cheia tarde
+    # demais para o primeiro D−5), ou com a ordem definida e o prazo dos mandatos passado:
+    # o operador adia ou cancela.
     precisa_decisao: bool
+    mandatos_ate: date | None
 
 
 async def _admin(session: AsyncSession, kixikilas: list[service.Kixikila]) -> list[KixikilaAdmin]:
@@ -179,7 +184,13 @@ async def _admin(session: AsyncSession, kixikilas: list[service.Kixikila]) -> li
             publicada_por=k.publicada_por,
             criado_em=k.criado_em,
             motivo_cancelamento=k.motivo_cancelamento,
-            precisa_decisao=k.estado == "publicada" and k.candidaturas_ate < hoje,
+            precisa_decisao=(k.estado == "publicada" and k.candidaturas_ate < hoje)
+            or (
+                k.estado == "ordem_definida"
+                and k.mandatos_ate is not None
+                and k.mandatos_ate < hoje
+            ),
+            mandatos_ate=k.mandatos_ate,
         )
         for k in kixikilas
     ]
@@ -260,6 +271,7 @@ async def cancelar(
 class Adiamento(BaseModel):
     data_inicio: date
     candidaturas_ate: date
+    motivo: str = Field(min_length=3, max_length=500)
 
 
 @router.post("/admin/kixikilas/{kixikila_id}/adiar")
@@ -268,11 +280,12 @@ async def adiar(
 ) -> KixikilaAdmin:
     """RF-ORD-04: a kixikila não encheu e o operador dá-lhe mais tempo (a alternativa é
     cancelar). Caminho novo (a secção 11 não tem nenhum para adiar)."""
-    kixikila = await service.adiar(
+    kixikila = await candidaturas.adiar_kixikila(
         session,
         kixikila_id,
         data_inicio=pedido.data_inicio,
         candidaturas_ate=pedido.candidaturas_ate,
+        motivo=pedido.motivo,
     )
     [admin] = await _admin(session, [kixikila])
     return admin
@@ -294,7 +307,12 @@ class LinhaDaOrdem(BaseModel):
 class OrdemKixikila(BaseModel):
     kixikila: KixikilaAdmin
     fechada_em: date
+    # Regra 6.4: o compromisso publicado antes, o segredo revelado agora e a semente
+    # SHA-256(referência | fecho | segredo); qualquer pessoa pode verificar.
+    compromisso: str
+    segredo: str
     semente: str
+    assinar_ate: date | None  # prazo dos mandatos
     ordem_sorteio: list[str]  # nomes, pela ordem do sorteio
     linhas: list[LinhaDaOrdem]
     mandatos_aceites: int
@@ -320,7 +338,10 @@ async def ordem(kixikila_id: UUID, user: OperadorKixi, session: Sessao) -> Ordem
     return OrdemKixikila(
         kixikila=admin,
         fechada_em=kixikila.fechada_em,
+        compromisso=kixikila.compromisso_sorteio or "",
+        segredo=service.segredo_do_sorteio(kixikila),
         semente=kixikila.semente_sorteio,
+        assinar_ate=kixikila.mandatos_ate,
         ordem_sorteio=[
             nomes.get(por_id[i].utilizador_id, "") for i in kixikila.ordem_sorteio or []
         ],
@@ -347,6 +368,7 @@ async def ordem(kixikila_id: UUID, user: OperadorKixi, session: Sessao) -> Ordem
 class Reproducao(BaseModel):
     coincide: bool
     semente: str
+    segredo: str
 
 
 @router.get("/admin/kixikilas/{kixikila_id}/ordem/reproducao")
@@ -356,4 +378,6 @@ async def reproduzir(kixikila_id: UUID, user: OperadorKixi, session: Sessao) -> 
     resultado = await candidaturas.reproduzir_ordem(
         session, await service.obter(session, kixikila_id)
     )
-    return Reproducao(coincide=resultado.coincide, semente=resultado.semente)
+    return Reproducao(
+        coincide=resultado.coincide, semente=resultado.semente, segredo=resultado.segredo
+    )

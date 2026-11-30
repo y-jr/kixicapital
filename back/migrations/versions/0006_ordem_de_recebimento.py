@@ -4,13 +4,15 @@ Revision ID: 0006
 Revises: 0005
 Create Date: 2026-11-30
 
-- `participacao`: quem decidiu e quando, código do motivo (B06), versão do texto do
-  mandato; CHECKs de coerência por estado. Preferências, dono e (depois do sorteio) a
+- `participacao`: quem decidiu e quando, código do motivo (B06), versão e SHA-256 do texto
+  do mandato aceite; CHECKs de coerência por estado. Preferências, dono e (depois do sorteio) a
   posição são imutáveis por trigger (RF-ORD-03).
-- `kixikila`: data de fecho, ordem do sorteio e datas da ordem e da ativação. A partir do
-  sorteio, a semente e os dados que definem o calendário são imutáveis por trigger.
+- `kixikila`: compromisso e segredo (cifrado) do sorteio, criados na publicação; data de
+  fecho, ordem do sorteio, prazo dos mandatos e datas da ordem e da ativação; motivo do
+  adiamento. A partir do sorteio, a semente e os dados que definem o calendário são
+  imutáveis e o estado não volta atrás (trigger).
 - `ciclo`: o calendário (RF-ORD-02), gerado com a ordem. Datas e beneficiário imutáveis;
-  só o estado muda (S4). Não se apaga.
+  só o estado muda (S4, ou `cancelado` com a kixikila). Não se apaga.
 - Auditoria no `ciclo` (ver 0002).
 """
 
@@ -28,7 +30,12 @@ _CHECKS_KIXIKILA = {
     "ordem_com_sorteio": (
         "estado NOT IN ('ordem_definida', 'ativa', 'suspensa', 'concluida')"
         " OR (semente_sorteio IS NOT NULL AND fechada_em IS NOT NULL"
-        " AND ordem_sorteio IS NOT NULL AND ordem_definida_em IS NOT NULL)"
+        " AND ordem_sorteio IS NOT NULL AND ordem_definida_em IS NOT NULL"
+        " AND mandatos_ate IS NOT NULL)"
+    ),
+    "publicada_com_compromisso": (
+        "estado IN ('rascunho', 'cancelada')"
+        " OR (compromisso_sorteio IS NOT NULL AND segredo_sorteio_cifrado IS NOT NULL)"
     ),
     "ativa_com_data": (
         "estado NOT IN ('ativa', 'suspensa', 'concluida') OR ativada_em IS NOT NULL"
@@ -47,9 +54,27 @@ _CHECKS_PARTICIPACAO = {
     "mandato_completo": (
         "estado NOT IN ('mandato_aceite', 'ativa', 'concluida')"
         " OR (mandato_aceite_em IS NOT NULL AND mandato_versao IS NOT NULL"
-        " AND posicao IS NOT NULL)"
+        " AND mandato_texto_sha256 IS NOT NULL AND posicao IS NOT NULL)"
     ),
 }
+
+
+def _colunas() -> list[tuple[str, sa.Column]]:  # type: ignore[type-arg]
+    # Objetos novos a cada chamada: um Column só pode pertencer a uma tabela.
+    return [
+        ("kixikila", sa.Column("compromisso_sorteio", sa.String(length=64), nullable=True)),
+        ("kixikila", sa.Column("segredo_sorteio_cifrado", sa.LargeBinary(), nullable=True)),
+        ("kixikila", sa.Column("fechada_em", sa.Date(), nullable=True)),
+        ("kixikila", sa.Column("ordem_sorteio", sa.ARRAY(sa.Uuid()), nullable=True)),
+        ("kixikila", sa.Column("ordem_definida_em", sa.DateTime(timezone=True), nullable=True)),
+        ("kixikila", sa.Column("mandatos_ate", sa.Date(), nullable=True)),
+        ("kixikila", sa.Column("motivo_adiamento", sa.String(length=500), nullable=True)),
+        ("kixikila", sa.Column("ativada_em", sa.DateTime(timezone=True), nullable=True)),
+        ("participacao", sa.Column("decidido_em", sa.DateTime(timezone=True), nullable=True)),
+        ("participacao", sa.Column("motivo_codigo", sa.String(length=40), nullable=True)),
+        ("participacao", sa.Column("mandato_versao", sa.String(length=20), nullable=True)),
+        ("participacao", sa.Column("mandato_texto_sha256", sa.String(length=64), nullable=True)),
+    ]
 
 
 def upgrade() -> None:
@@ -72,7 +97,8 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.CheckConstraint(
-            "estado IN ('agendado', 'em_cobranca', 'reconciliado', 'suspenso', 'pago', 'fechado')",
+            "estado IN ('agendado', 'em_cobranca', 'reconciliado', 'suspenso', 'pago',"
+            " 'fechado', 'cancelado')",
             name=op.f("ck_ciclo_estado_valido"),
         ),
         sa.CheckConstraint("data_instrucao < data_liquidacao", name=op.f("ck_ciclo_datas")),
@@ -93,17 +119,8 @@ def upgrade() -> None:
     )
     op.create_index(op.f("ix_ciclo_kixikila_id"), "ciclo", ["kixikila_id"], unique=False)
 
-    op.add_column("kixikila", sa.Column("fechada_em", sa.Date(), nullable=True))
-    op.add_column("kixikila", sa.Column("ordem_sorteio", sa.ARRAY(sa.Uuid()), nullable=True))
-    op.add_column(
-        "kixikila", sa.Column("ordem_definida_em", sa.DateTime(timezone=True), nullable=True)
-    )
-    op.add_column("kixikila", sa.Column("ativada_em", sa.DateTime(timezone=True), nullable=True))
-    op.add_column(
-        "participacao", sa.Column("decidido_em", sa.DateTime(timezone=True), nullable=True)
-    )
-    op.add_column("participacao", sa.Column("motivo_codigo", sa.String(length=40), nullable=True))
-    op.add_column("participacao", sa.Column("mandato_versao", sa.String(length=20), nullable=True))
+    for tabela, coluna in _colunas():
+        op.add_column(tabela, coluna)
     for nome, condicao in _CHECKS_KIXIKILA.items():
         op.create_check_constraint(op.f(f"ck_kixikila_{nome}"), "kixikila", condicao)
     for nome, condicao in _CHECKS_PARTICIPACAO.items():
@@ -113,16 +130,29 @@ def upgrade() -> None:
     op.execute(f"""
         CREATE FUNCTION kixikila_sorteio_imutavel() RETURNS trigger {_CABECALHO}
         BEGIN
+            -- O compromisso do sorteio, uma vez publicado, não muda (regra 6.4).
+            IF OLD.compromisso_sorteio IS NOT NULL AND
+               (NEW.compromisso_sorteio, NEW.segredo_sorteio_cifrado)
+                IS DISTINCT FROM (OLD.compromisso_sorteio, OLD.segredo_sorteio_cifrado) THEN
+                RAISE EXCEPTION 'o compromisso do sorteio da kixikila % é imutável', OLD.id
+                    USING ERRCODE = 'integrity_constraint_violation';
+            END IF;
             IF OLD.semente_sorteio IS NOT NULL AND (
                 NEW.semente_sorteio, NEW.fechada_em, NEW.ordem_sorteio, NEW.referencia,
                 NEW.data_inicio, NEW.dia_liquidacao, NEW.participantes,
-                NEW.contribuicao_mensal, NEW.ordem_definida_em
+                NEW.contribuicao_mensal, NEW.ordem_definida_em, NEW.mandatos_ate
             ) IS DISTINCT FROM (
                 OLD.semente_sorteio, OLD.fechada_em, OLD.ordem_sorteio, OLD.referencia,
                 OLD.data_inicio, OLD.dia_liquidacao, OLD.participantes,
-                OLD.contribuicao_mensal, OLD.ordem_definida_em
+                OLD.contribuicao_mensal, OLD.ordem_definida_em, OLD.mandatos_ate
             ) THEN
                 RAISE EXCEPTION 'a ordem da kixikila % já foi sorteada e é imutável', OLD.id
+                    USING ERRCODE = 'integrity_constraint_violation';
+            END IF;
+            -- Depois do sorteio, o estado não volta atrás (revisão de segurança S3).
+            IF OLD.semente_sorteio IS NOT NULL AND NEW.estado NOT IN
+               ('ordem_definida', 'ativa', 'suspensa', 'concluida', 'cancelada') THEN
+                RAISE EXCEPTION 'a kixikila % já tem ordem: o estado não volta atrás', OLD.id
                     USING ERRCODE = 'integrity_constraint_violation';
             END IF;
             RETURN NEW;
@@ -141,8 +171,10 @@ def upgrade() -> None:
                 RAISE EXCEPTION 'a posição da participação % é imutável', OLD.id
                     USING ERRCODE = 'integrity_constraint_violation';
             END IF;
-            IF OLD.mandato_aceite_em IS NOT NULL AND (NEW.mandato_aceite_em, NEW.mandato_versao)
-                IS DISTINCT FROM (OLD.mandato_aceite_em, OLD.mandato_versao) THEN
+            IF OLD.mandato_aceite_em IS NOT NULL AND
+               (NEW.mandato_aceite_em, NEW.mandato_versao, NEW.mandato_texto_sha256)
+                IS DISTINCT FROM
+               (OLD.mandato_aceite_em, OLD.mandato_versao, OLD.mandato_texto_sha256) THEN
                 RAISE EXCEPTION 'o mandato da participação % já foi aceite', OLD.id
                     USING ERRCODE = 'integrity_constraint_violation';
             END IF;
@@ -202,10 +234,5 @@ def downgrade() -> None:
         op.drop_constraint(op.f(f"ck_participacao_{nome}"), "participacao", type_="check")
     for nome in _CHECKS_KIXIKILA:
         op.drop_constraint(op.f(f"ck_kixikila_{nome}"), "kixikila", type_="check")
-    op.drop_column("participacao", "mandato_versao")
-    op.drop_column("participacao", "motivo_codigo")
-    op.drop_column("participacao", "decidido_em")
-    op.drop_column("kixikila", "ativada_em")
-    op.drop_column("kixikila", "ordem_definida_em")
-    op.drop_column("kixikila", "ordem_sorteio")
-    op.drop_column("kixikila", "fechada_em")
+    for tabela, coluna in reversed(_colunas()):
+        op.drop_column(tabela, coluna.name)
