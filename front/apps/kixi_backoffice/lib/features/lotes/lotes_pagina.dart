@@ -26,6 +26,7 @@ const _filtrosEstado = [
   (EstadoLote.gerado, 'Por aprovar'),
   (EstadoLote.aprovado, 'Aprovados'),
   (EstadoLote.enviado, 'Enviados'),
+  (EstadoLote.envioIncerto, 'Envio incerto'),
   (EstadoLote.concluido, 'Concluídos'),
   (EstadoLote.recusado, 'Recusados'),
   (EstadoLote.rejeitado, 'Rejeitados'),

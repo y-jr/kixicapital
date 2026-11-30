@@ -141,9 +141,22 @@ class _LotePaginaState extends ConsumerState<LotePagina> {
                   ),
                   const SizedBox(height: 16),
                 ],
+                if (l.estado == 'envio_incerto') ...[
+                  const KixiCaixa(
+                    tipo: KixiCaixaTipo.aviso,
+                    texto:
+                        'Não se sabe se o banco recebeu o ficheiro. Confirme com o '
+                        'banco e resolva a exceção "Envio incerto" nas Exceções.',
+                  ),
+                  const SizedBox(height: 16),
+                ],
                 _Instrucoes(detalhe: d),
                 const SizedBox(height: 16),
                 CaixaRazao(razao: d.razao),
+                if (d.extrato != null || l.precisaExtrato) ...[
+                  const SizedBox(height: 16),
+                  CartaoExtrato(detalhe: d),
+                ],
                 if (l.porAprovar) ...[
                   const SizedBox(height: 20),
                   if (!l.podeAprovar) ...[
@@ -181,6 +194,81 @@ class _LotePaginaState extends ConsumerState<LotePagina> {
           },
         ),
       ],
+    );
+  }
+}
+
+/// "Extrato do banco de custódia" (O06): o último extrato da conta FLG com data igual ou
+/// posterior à data-valor, contra o saldo do FLG no razão. Num lote que tira dinheiro do
+/// FLG, sem extrato ou sem conferir, a API não deixa aprovar.
+class CartaoExtrato extends StatelessWidget {
+  const CartaoExtrato({super.key, required this.detalhe});
+
+  final LoteDetalhe detalhe;
+
+  @override
+  Widget build(BuildContext context) {
+    final tema = Theme.of(context);
+    final esquema = tema.colorScheme;
+    final x = detalhe.extrato;
+    Widget linha(String rotulo, String valor, {Color? cor}) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              rotulo,
+              style: TextStyle(color: esquema.onSurfaceVariant),
+            ),
+          ),
+          Flexible(
+            child: Text(
+              valor,
+              textAlign: TextAlign.right,
+              style: TextStyle(fontWeight: FontWeight.w700, color: cor),
+            ),
+          ),
+        ],
+      ),
+    );
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'Extrato do banco de custódia',
+              style: tema.textTheme.titleMedium,
+            ),
+            const SizedBox(height: 8),
+            if (x == null)
+              const Text('Ainda não há extrato da conta FLG para este lote.')
+            else ...[
+              linha('Data do extrato', formatarData(x.data)),
+              linha('Saldo do extrato', formatarKz(x.saldoFinal)),
+              linha('Saldo do FLG no razão', formatarKz(x.saldoRazao)),
+              linha(
+                'Confere',
+                x.confere ? 'Sim' : 'Não',
+                cor: x.confere ? esquema.primary : esquema.error,
+              ),
+            ],
+            if (detalhe.extratoPorConferir) ...[
+              const SizedBox(height: 12),
+              KixiCaixa(
+                tipo: KixiCaixaTipo.aviso,
+                texto: x == null
+                    ? 'Falta o extrato do banco de custódia com data igual ou '
+                          'posterior à data-valor. Este lote tira dinheiro do FLG e só '
+                          'se aprova com o extrato a conferir com o razão.'
+                    : 'O extrato não confere com o razão. Este lote tira dinheiro do '
+                          'FLG e só se aprova depois de a diferença ser explicada.',
+              ),
+            ],
+          ],
+        ),
+      ),
     );
   }
 }
@@ -359,7 +447,7 @@ class _DialogoAprovarLoteState extends ConsumerState<DialogoAprovarLote> {
     } on Object catch (e) {
       if (mounted) {
         setState(() {
-          _erro = textoErroLote(e);
+          _erro = textoErroLote(e, kz: formatarKz);
           _aEnviar = false;
           _codigo.clear();
         });
@@ -475,7 +563,7 @@ class _DialogoRecusarLoteState extends ConsumerState<DialogoRecusarLote> {
     } on Object catch (e) {
       if (mounted) {
         setState(() {
-          _erro = textoErroLote(e);
+          _erro = textoErroLote(e, kz: formatarKz);
           _aEnviar = false;
         });
       }

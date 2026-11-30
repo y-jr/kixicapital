@@ -76,15 +76,22 @@ class PainelPagina extends ConsumerWidget {
                           ? Icons.check_circle_outline
                           : Icons.error_outline,
                       valor: b.equilibrado ? 'Equilibrado' : 'Desequilibrado',
+                      // A hora do último job de verificação, não a do pedido.
                       rotulo:
-                          'Balancete · verificado às '
-                          '${formatarDiaHora(b.verificadoEm).split(' · ').last}',
-                      positivo: b.equilibrado,
-                      alerta: !b.equilibrado,
-                      nota: b.equilibrado
-                          ? null
-                          : '${b.transacoesDesequilibradas} transações · '
-                                '${b.contasComNaturezaErrada} contas',
+                          'Balancete · última verificação '
+                          '${formatarDiaHora(b.verificadoEm)}',
+                      positivo: b.equilibrado && b.flgConfere != false,
+                      alerta: !b.equilibrado || b.flgConfere == false,
+                      nota: [
+                        if (!b.equilibrado)
+                          '${b.transacoesDesequilibradas} transações · '
+                              '${b.contasComNaturezaErrada} contas',
+                        switch (b.flgConfere) {
+                          true => 'FLG = extrato do banco de custódia',
+                          false => 'FLG não confere com o extrato',
+                          null => 'Sem extrato do banco de custódia',
+                        },
+                      ].join('\n'),
                       aoTocar: () => context.go('/razao'),
                     ),
                   ],

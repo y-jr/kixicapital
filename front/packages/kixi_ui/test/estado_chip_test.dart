@@ -12,6 +12,7 @@ void main() {
       'gerado': 'Por aprovar',
       'aprovado': 'Aprovado',
       'enviado': 'Enviado',
+      'envio_incerto': 'Envio incerto',
       'retorno_recebido': 'Retorno recebido',
       'recusado': 'Recusado',
       'rejeitado': 'Rejeitado',
@@ -37,7 +38,11 @@ void main() {
         theme: tema,
         home: const Scaffold(
           body: Column(
-            children: [KixiEstadoChip('falha'), KixiEstadoChip('creditada')],
+            children: [
+              KixiEstadoChip('falha'),
+              KixiEstadoChip('creditada'),
+              KixiEstadoChip('envio_incerto'),
+            ],
           ),
         ),
       ),
@@ -45,5 +50,6 @@ void main() {
     final chips = tester.widgetList<Chip>(find.byType(Chip)).toList();
     expect(chips[0].backgroundColor, tema.colorScheme.errorContainer);
     expect(chips[1].backgroundColor, tema.colorScheme.secondaryContainer);
+    expect(chips[2].backgroundColor, KixiCores.avisoClaro); // envio incerto
   });
 }

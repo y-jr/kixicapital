@@ -113,7 +113,7 @@ Os mockups estão em `docs/mockups/src/`. Cada ecrã novo deve seguir o mockup c
 
 ## 5. Próximos passos
 
-O plano tem 7 sprints de 2 semanas (secção 15). O **S0** (infraestrutura, CI/CD e login), o **S1** (validação bancária), o **S2** (mercado, candidaturas e limites) e o **S3** (portal do banco e ordem de recebimento) estão feitos; segue-se o **S4** (razão, CLKC e gateway).
+O plano tem 7 sprints de 2 semanas (secção 15). O **S0** (infraestrutura, CI/CD e login), o **S1** (validação bancária), o **S2** (mercado, candidaturas e limites), o **S3** (portal do banco e ordem de recebimento) e o **S4** (razão, CLKC e gateway) estão feitos; segue-se o **S5** (carteira, notificações e taxa anual).
 
 1. ~~**Persistência base**~~ — **feito a 29/11/2026**:
    - migração `0001_esquema_inicial` com `identidade`, `parametros`, `auditoria`, `razao` e `banco` (dependência de FK);
@@ -251,6 +251,52 @@ O plano tem 7 sprints de 2 semanas (secção 15). O **S0** (infraestrutura, CI/C
   - notificação "sorteio feito, assina o mandato" (ecrã 15; o RF-NOT é do S5);
   - IDs de TC para RF-CAN-04, RF-CAN-07 e RF-ORD-02 a 04.
 - **Para o S4:** os ciclos já existem (tabela `ciclo`, estado `agendado`); os lotes de D−5 partem deles. O B02 ganha as contribuições e o próximo ciclo (RF-BKO-02).
+
+7. ~~**S4: razão, CLKC e gateway**~~ — **feito a 30/11/2026** (ramo `s4/razao-clkc-gateway`):
+   - **Correções da secção 16:**
+     - D0 = D-salário do banco criador + 2 dias úteis, e o primeiro D0 ≥ data de início (o campo `dia_salario` substitui o `dia_liquidacao`, e o mandato passa à versão 1.1);
+     - min(L) e as faixas de contribuição por nível (TC-03 reescrito);
+     - os cêntimos sobrantes vão para o banco com mais participantes;
+     - o IVA é 14/114 da parte Kixi, com a conta `iva_a_pagar`.
+   - **Backend:**
+     - migrações 0007 e 0008;
+     - `liquidacao/clkc.py`, que é o caso de uso: D−5, envio, retorno, extrato, D0, repartição mensal, aprovação com TOTP e quatro olhos, exceções e balancete;
+     - `liquidacao/portal.py` (B07, B08, O01, O05, O07) e `razao/service.py` (registar, saldo, balancete, equilíbrio);
+     - os jobs em `workers/tarefas.py`.
+   - **Gateway (`kixi_bank_gateway`):**
+     - formato v1 (CSV com cabeçalho e trailer; extratos);
+     - PGP (assinatura e cifra, com a fingerprint fixa) e SFTP (chave de host fixa, rename atómico, recibo terminal);
+     - arquivo de 10 anos no MinIO com object lock;
+     - CLI `reprocessar` e simulador de banco.
+     - O contrato entre o backend e o gateway está em `docs/contrato-fila-gateway.md` (v1.1: envelope AES-256-GCM com `kid` e validade).
+   - **Flutter:**
+     - `kixi_banco`: B07, B08 e B02 com o próximo ciclo;
+     - `kixi_backoffice`: O01 (página inicial), O05 e O06 (aprovação com TOTP e extrato), O07 (exceções, decisão do envio incerto) e O08 (balancete);
+     - O03 sem o dia de liquidação, com o IVA.
+   - **Revisão de segurança aplicada** (2 altos, 4 médios, 7 baixos; nenhum crítico):
+     - um envio falhado ou incerto é terminal no gateway, e o incerto só se resolve com uma decisão do Financeiro;
+     - os pagamentos, comissões e receita só se aprovam com o extrato da custódia a conferir com o FLG do razão;
+     - retries e `mensagem_recusada`;
+     - invariantes e limites na cobrança, e a recobrança exige aprovação;
+     - a conta do mandato fica gravada;
+     - as contas de destino são validadas;
+     - imagem da app sem o gateway, redes separadas e ACL no Redis;
+     - imagens com versão fixa;
+     - o simulador só corre em dev.
+   - **A confirmar com a equipa Kixi:**
+     - a cobrança (D−5) sai sem aprovação quando cumpre os invariantes e os limites (500 milhões de Kz por lote e 2.000 milhões por dia e por banco);
+     - o formato e a idade máxima do extrato da custódia, e se há extratos intradiários;
+     - as contas de destino dos bancos e da Kixi (hoje em `KIXI_CONTAS_DESTINO`; passam para `parametros` com o O10);
+     - quem reporta o incumprimento e em que prazo;
+     - o IVA sobre os 0,3% dos bancos e o Imposto do Selo (fiscalista);
+     - o desempate dos cêntimos quando o criador não está entre os empatados;
+     - um D-salário num mês mais curto conta-se no último dia do mês.
+   - **Para o S5:**
+     - taxa anual (o lote e a finalidade `taxa_anual` já estão preparados);
+     - carteira e `/me/movimentos`;
+     - notificações (os alertas da CLKC são hoje um log e a exceção visível: `TODO(RF-NOT)`);
+     - substituição (questão 13);
+     - menu do backoffice filtrado por papel.
 
 **Em cada RF:**
 1. Usa o agente `produto-requisitos` para confirmar o âmbito.

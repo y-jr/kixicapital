@@ -46,6 +46,7 @@ class KixiEstadoChip extends StatelessWidget {
     'gerado': 'Por aprovar',
     'aprovado': 'Aprovado',
     'enviado': 'Enviado',
+    'envio_incerto': 'Envio incerto',
     'retorno_recebido': 'Retorno recebido',
     'concluido': 'Concluído',
     'recusado': 'Recusado',
@@ -97,6 +98,7 @@ class KixiEstadoChip extends StatelessWidget {
     'em_cobranca',
     'gerado',
     'escalada',
+    'envio_incerto',
   };
 
   /// O rótulo em português, ou o próprio código se for desconhecido.

@@ -27,7 +27,7 @@ const _verificacoes = {
   'transacoes_equilibradas': 'Cada transação soma zero',
   'natureza_das_contas': 'Cada conta tem o saldo do lado certo',
   'kixikilas_concluidas_a_zero': 'Kixikilas concluídas sem saldo em liquidação',
-  'flg_igual_ao_extrato': 'FLG igual ao extrato do banco de custódia (a ligar)',
+  'flg_confere': 'FLG igual ao último extrato do banco de custódia',
 };
 
 /// Uma linha da tabela: as contas do mesmo tipo somadas (os donos são ids, que não se
@@ -126,6 +126,11 @@ class _Conteudo extends StatelessWidget {
         .where((c) => c.tipo == 'flg_custodia')
         .fold(0, (s, c) => s + c.saldo);
     final emLiquidacao = b.kixikilasEmLiquidacao.fold(0, (s, k) => s + k.saldo);
+    // O último extrato do banco de custódia até esta data contra o FLG (null: sem extrato).
+    final flgConfere = b.verificacoes
+        .where((v) => v.codigo == 'flg_confere')
+        .firstOrNull
+        ?.ok;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -145,10 +150,22 @@ class _Conteudo extends StatelessWidget {
             ),
             _Resumo(
               child: KixiCaixa(
-                tipo: KixiCaixaTipo.aviso,
-                texto:
-                    'FLG no razão: ${formatarKz(flg)}. Comparação com o extrato do '
-                    'banco de custódia (a ligar).',
+                tipo: switch (flgConfere) {
+                  true => KixiCaixaTipo.info,
+                  false => KixiCaixaTipo.erro,
+                  null => KixiCaixaTipo.aviso,
+                },
+                texto: switch (flgConfere) {
+                  true =>
+                    'FLG reconciliado: razão ${formatarKz(flg)} = extrato do banco '
+                        'de custódia.',
+                  false =>
+                    'FLG não confere: o razão (${formatarKz(flg)}) é diferente do '
+                        'extrato do banco de custódia. Não se aprovam saídas.',
+                  null =>
+                    'FLG no razão: ${formatarKz(flg)}. Sem extrato do banco de '
+                        'custódia para comparar.',
+                },
               ),
             ),
             _Resumo(
@@ -340,9 +357,14 @@ class _Verificacoes extends StatelessWidget {
                 subtitle: Text(
                   v.codigo == 'soma_zero'
                       ? formatarKz(balancete.total)
-                      : v.codigo == 'flg_igual_ao_extrato'
-                      ? 'Por verificar: o extrato do banco de custódia ainda não '
-                            'chega à Kixi.'
+                      : v.codigo == 'flg_confere'
+                      ? switch (v.ok) {
+                          true => 'Confere com o último extrato.',
+                          false =>
+                            'Não confere com o último extrato. Não se aprovam '
+                                'saídas até a diferença ser explicada.',
+                          null => 'Sem extrato do banco de custódia.',
+                        }
                       : v.detalhe,
                 ),
               ),

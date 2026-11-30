@@ -53,7 +53,16 @@ Map<String, dynamic> instrucao(String ref, int valor, String banco) => {
 Map<String, dynamic> loteDetalhe({
   String estado = 'gerado',
   bool podeAprovar = true,
+  bool? extratoConfere,
 }) => {
+  'extrato': extratoConfere == null
+      ? null
+      : {
+          'data': '2026-10-29',
+          'saldo_final': 288900000,
+          'saldo_razao': extratoConfere ? 288900000 : 287900000,
+          'confere': extratoConfere,
+        },
   'lote': lote(estado: estado, podeAprovar: podeAprovar),
   'instrucoes': [
     instrucao('COM202610BAI', 2340000, 'BAI'),
@@ -73,9 +82,12 @@ Map<String, dynamic> loteDetalhe({
   },
 };
 
-Map<String, dynamic> excecao({String estado = 'aberta'}) => {
+Map<String, dynamic> excecao({
+  String estado = 'aberta',
+  String tipo = 'contribuicao_em_falta',
+}) => {
   'id': 'ex-12',
-  'tipo': 'contribuicao_em_falta',
+  'tipo': tipo,
   'estado': estado,
   'banco_id': 'b-1',
   'banco': 'BIC',
@@ -92,8 +104,11 @@ Map<String, dynamic> excecao({String estado = 'aberta'}) => {
   'resolucao_automatica': false,
 };
 
-Map<String, dynamic> excecaoDetalhe({String estado = 'aberta'}) => {
-  'excecao': excecao(estado: estado),
+Map<String, dynamic> excecaoDetalhe({
+  String estado = 'aberta',
+  String tipo = 'contribuicao_em_falta',
+}) => {
+  'excecao': excecao(estado: estado, tipo: tipo),
   'nota_resolucao': estado == 'resolvida'
       ? 'Crédito confirmado pelo BIC.'
       : null,
@@ -146,9 +161,9 @@ Map<String, dynamic> balancete() => {
       'detalhe': '0 desequilibradas',
     },
     {
-      'codigo': 'flg_igual_ao_extrato',
-      'ok': null,
-      'detalhe': 'a confirmar: sem extrato do banco',
+      'codigo': 'flg_confere',
+      'ok': true,
+      'detalhe': 'extrato de 2026-10-28: banco 288900000, razão 288900000',
     },
   ],
   'equilibrado': true,
@@ -440,15 +455,227 @@ void main() {
     expect(find.text('Total'), findsOneWidget);
     expect(find.text('Soma dos saldos: 0,00 Kz'), findsOneWidget);
     expect(find.text('3.482.300,00'), findsNWidgets(2)); // devedor = credor
+    expect(find.textContaining('(a ligar)'), findsNothing);
     expect(
-      find.textContaining('extrato do banco de custódia (a ligar)'),
-      findsWidgets,
+      find.text(
+        'FLG reconciliado: razão 2.889.000,00 Kz = extrato do banco de custódia.',
+      ),
+      findsOneWidget,
     );
+    expect(find.text('Confere com o último extrato.'), findsOneWidget);
     expect(find.textContaining('BPC'), findsNothing);
     expect(find.text('K-1045'), findsOneWidget);
     expect(
       servidor.pedidos.firstWhere((p) => p.$1 == '/admin/razao/balancete').$3,
       isEmpty, // hoje
     );
+  });
+
+  testWidgets('O06: extrato do banco de custódia a conferir', (tester) async {
+    await abrir(
+      tester,
+      papel: 'kixi_financeiro',
+      em: '/lotes/$_idLote',
+      respostas: {
+        '/admin/lotes/$_idLote': () =>
+            json(200, loteDetalhe(extratoConfere: true)),
+      },
+    );
+    final cartao = find.text('Extrato do banco de custódia');
+    await tester.ensureVisible(cartao);
+    expect(cartao, findsOneWidget);
+    expect(find.text('29/10/2026'), findsOneWidget);
+    expect(find.text('2.889.000,00 Kz'), findsNWidgets(2));
+    expect(find.text('Sim'), findsOneWidget);
+    expect(find.textContaining('só se aprova'), findsNothing);
+  });
+
+  testWidgets('O06: extrato sem conferir avisa e o 409 flg_nao_confere explica', (
+    tester,
+  ) async {
+    await abrir(
+      tester,
+      papel: 'kixi_financeiro',
+      em: '/lotes/$_idLote',
+      respostas: {
+        '/admin/lotes/$_idLote': () =>
+            json(200, loteDetalhe(extratoConfere: false)),
+        '/admin/lotes/$_idLote/aprovar': () => json(409, {
+          'code': 'flg_nao_confere',
+          'status': 409,
+          'data': '2026-10-29',
+          'saldo_final': 288900000,
+          'saldo_razao': 287900000,
+        }),
+      },
+    );
+    await tester.ensureVisible(find.text('Extrato do banco de custódia'));
+    expect(find.text('Não'), findsOneWidget);
+    expect(find.text('2.879.000,00 Kz'), findsOneWidget);
+    expect(
+      find.textContaining('O extrato não confere com o razão'),
+      findsOneWidget,
+    );
+    await tocar(tester, find.widgetWithText(FilledButton, 'Aprovar e enviar'));
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Código da aplicação autenticadora'),
+      '508217',
+    );
+    await tester.pump();
+    await tester.tap(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.widgetWithText(FilledButton, 'Aprovar e enviar'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.text(
+        'O extrato do banco de custódia de 29/10/2026 não confere com o razão: '
+        'extrato 2.889.000,00 Kz, razão 2.879.000,00 Kz. Não se aprovam saídas '
+        'até a diferença ser explicada.',
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('O06: sem extrato num lote de comissões, aviso', (tester) async {
+    await abrir(
+      tester,
+      papel: 'kixi_financeiro',
+      em: '/lotes/$_idLote',
+      respostas: {'/admin/lotes/$_idLote': () => json(200, loteDetalhe())},
+    );
+    await tester.ensureVisible(find.text('Extrato do banco de custódia'));
+    expect(
+      find.text('Ainda não há extrato da conta FLG para este lote.'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('Falta o extrato'), findsOneWidget);
+  });
+
+  testWidgets('O07: envio_incerto exige a decisão e envia-a', (tester) async {
+    final (servidor, _) = await abrir(
+      tester,
+      papel: 'kixi_financeiro',
+      em: '/excecoes',
+      respostas: {
+        '/admin/excecoes': () => json(200, [excecao(tipo: 'envio_incerto')]),
+        '/admin/excecoes/ex-12': () =>
+            json(200, excecaoDetalhe(tipo: 'envio_incerto')),
+        '/admin/excecoes/ex-12/resolver': () => json(
+          200,
+          excecaoDetalhe(estado: 'resolvida', tipo: 'envio_incerto'),
+        ),
+      },
+    );
+    await tocar(tester, find.text('K-1039 · ciclo 3'));
+    expect(find.text('Envio incerto'), findsWidgets);
+    await tocar(
+      tester,
+      find.widgetWithText(FilledButton, 'Resolver sem lançar dinheiro'),
+    );
+    final confirmar = find.descendant(
+      of: find.byType(AlertDialog),
+      matching: find.widgetWithText(
+        FilledButton,
+        'Resolver sem lançar dinheiro',
+      ),
+    );
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Nota'),
+      'O BAI confirmou por telefone que não recebeu.',
+    );
+    await tester.pump();
+    // Sem a decisão não se resolve.
+    expect(tester.widget<FilledButton>(confirmar).onPressed, isNull);
+    await tester.tap(
+      find.text(
+        'O banco não recebeu o ficheiro (gera um lote novo, por aprovar)',
+      ),
+    );
+    await tester.pump();
+    await tester.tap(confirmar);
+    await tester.pumpAndSettle();
+    final pedido = servidor.pedidos.singleWhere(
+      (p) => p.$1 == '/admin/excecoes/ex-12/resolver',
+    );
+    expect(pedido.$2, {
+      'nota': 'O BAI confirmou por telefone que não recebeu.',
+      'decisao': 'nao_chegou',
+    });
+  });
+
+  testWidgets('O07: escalar envia a Idempotency-Key e reutiliza-a', (
+    tester,
+  ) async {
+    var tentativa = 0;
+    final (servidor, _) = await abrir(
+      tester,
+      papel: 'kixi_financeiro',
+      em: '/excecoes',
+      respostas: {
+        '/admin/excecoes': () => json(200, [excecao()]),
+        '/admin/excecoes/ex-12': () => json(200, excecaoDetalhe()),
+        '/admin/excecoes/ex-12/escalar': () => ++tentativa == 1
+            ? json(503, {'code': 'indisponivel', 'status': 503})
+            : json(200, excecaoDetalhe(estado: 'escalada')),
+      },
+    );
+    await tocar(tester, find.text('K-1039 · ciclo 3'));
+    for (var i = 0; i < 2; i++) {
+      await tocar(tester, find.widgetWithText(OutlinedButton, 'Escalar'));
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Nota'),
+        'Retorno do BIC em atraso.',
+      );
+      await tester.pump();
+      await tester.tap(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.widgetWithText(FilledButton, 'Escalar'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      if (i == 0) {
+        // Falhou: o diálogo mostra o erro; fecha-se e repete-se a ação.
+        await tester.tap(find.text('Cancelar'));
+        await tester.pumpAndSettle();
+      }
+    }
+    final pedidos = [
+      for (final p in servidor.pedidos)
+        if (p.$1 == '/admin/excecoes/ex-12/escalar') p,
+    ];
+    expect(pedidos, hasLength(2));
+    expect(pedidos.first.$2, {'nota': 'Retorno do BIC em atraso.'});
+    expect(
+      pedidos.first.$4['Idempotency-Key'],
+      matches(RegExp(r'^[0-9a-f]{32}$')),
+    );
+    expect(
+      pedidos.last.$4['Idempotency-Key'],
+      pedidos.first.$4['Idempotency-Key'],
+    );
+    expect(find.text('Exceção escalada.'), findsOneWidget);
+  });
+
+  testWidgets('O01: o balancete mostra o FLG e a hora do último job', (
+    tester,
+  ) async {
+    await abrir(
+      tester,
+      papel: 'kixi_financeiro',
+      em: '/painel',
+      respostas: {
+        '/admin/painel': () =>
+            json(200, painelJson()..['balancete']['flg_confere'] = false),
+      },
+    );
+    expect(
+      find.textContaining('FLG não confere com o extrato'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('última verificação'), findsOneWidget);
   });
 }

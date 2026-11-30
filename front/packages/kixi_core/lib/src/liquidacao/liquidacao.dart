@@ -25,7 +25,22 @@ const rotulosTipoExcecao = {
   'valor_divergente': 'Valor divergente',
   'pagamento_falhado': 'Pagamento falhado',
   'balancete_desequilibrado': 'Balancete desequilibrado',
+  'envio_incerto': 'Envio incerto',
+  'envio_inesperado': 'Envio inesperado',
+  'mensagem_recusada': 'Mensagem recusada pelo gateway',
+  'cobranca_fora_do_padrao': 'Cobrança fora do padrão',
+  'conta_destino_em_falta': 'Conta de destino em falta',
+  'retorno_divergente': 'Retorno divergente',
 };
+
+/// Resolver um `envio_incerto` exige dizer se o ficheiro chegou ao banco.
+const decisoesEnvioIncerto = [
+  (
+    'nao_chegou',
+    'O banco não recebeu o ficheiro (gera um lote novo, por aprovar)',
+  ),
+  ('chegou', 'O banco confirmou que recebeu'),
+];
 
 String rotuloTipoExcecao(String tipo) => rotulosTipoExcecao[tipo] ?? tipo;
 
@@ -408,7 +423,24 @@ enum TipoLote {
 }
 
 /// Estados de lote para os filtros do O05 (o rótulo do chip vem do `KixiEstadoChip`).
-enum EstadoLote { gerado, aprovado, enviado, concluido, recusado, rejeitado }
+enum EstadoLote {
+  gerado('gerado'),
+  aprovado('aprovado'),
+  enviado('enviado'),
+  envioIncerto('envio_incerto'),
+  concluido('concluido'),
+  recusado('recusado'),
+  rejeitado('rejeitado');
+
+  const EstadoLote(this.valor);
+
+  /// O valor na API.
+  final String valor;
+}
+
+/// Lotes que tiram dinheiro do FLG: só se aprovam com o extrato do banco de custódia a
+/// conferir com o razão (revisão S4).
+const tiposComExtrato = {'pagamentos', 'comissoes', 'receita'};
 
 class LoteResumo {
   const LoteResumo({
@@ -488,6 +520,9 @@ class LoteResumo {
 
   String get rotuloTipo => TipoLote.deValor(tipo)?.rotulo ?? tipo;
 
+  /// Sai dinheiro do FLG: a aprovação exige o extrato a conferir.
+  bool get precisaExtrato => tiposComExtrato.contains(tipo);
+
   /// "kixi-worker" para os jobs, "operador" para os gerados à mão.
   String get autor =>
       geradoPor.startsWith('job:') ? 'kixi-worker' : 'um operador';
@@ -546,10 +581,10 @@ class InstrucaoLinha {
   /// participante | banco | kixi
   final String destino;
 
-  /// "0040 •••• 8901" (participante).
+  /// "0040 •••• 8901", para qualquer destino.
   final String? contaMascarada;
 
-  /// Nas comissões.
+  /// O banco (nas comissões) ou "Kixi Capital".
   final String? bancoDestino;
   final String? referenciaKixikila;
   final int? cicloNumero;
@@ -561,13 +596,17 @@ class InstrucaoLinha {
   final int? saldoRazao;
   final bool? confere;
 
-  /// Para quem vai: a conta mascarada, o banco ou a Kixi.
-  String get paraQuem => switch (destino) {
-    'participante' => contaMascarada ?? '—',
-    'banco' => bancoDestino ?? 'Banco',
-    'kixi' => 'Kixi Capital',
-    _ => destino,
-  };
+  /// Para quem vai: "0040 •••• 8901", "BAI · 0040 •••• 1234", "Kixi Capital · …".
+  String get paraQuem {
+    final quem = switch (destino) {
+      'participante' => null,
+      'banco' => bancoDestino ?? 'Banco',
+      'kixi' => bancoDestino ?? 'Kixi Capital',
+      _ => bancoDestino ?? destino,
+    };
+    final texto = [?quem, ?contaMascarada].join(' · ');
+    return texto.isEmpty ? '—' : texto;
+  }
 }
 
 class ComparacaoRazao {
@@ -591,23 +630,61 @@ class ComparacaoRazao {
   final bool confere;
 }
 
+/// O extrato da conta FLG do banco de custódia que conta para aprovar o lote (data igual
+/// ou posterior à data-valor).
+class ExtratoLote {
+  const ExtratoLote({
+    required this.data,
+    required this.saldoFinal,
+    required this.saldoRazao,
+    required this.confere,
+  });
+
+  factory ExtratoLote.deJson(Map<String, dynamic> json) => ExtratoLote(
+    data: _data(json['data']),
+    saldoFinal: json['saldo_final'] as int,
+    saldoRazao: json['saldo_razao'] as int,
+    confere: json['confere'] as bool,
+  );
+
+  final DateTime data;
+
+  /// Cêntimos, do banco de custódia.
+  final int saldoFinal;
+
+  /// O saldo do FLG no razão nessa data.
+  final int saldoRazao;
+  final bool confere;
+}
+
 /// O06.
 class LoteDetalhe {
   const LoteDetalhe({
     required this.lote,
     required this.instrucoes,
     required this.razao,
+    this.extrato,
   });
 
   factory LoteDetalhe.deJson(Map<String, dynamic> json) => LoteDetalhe(
     lote: LoteResumo.deJson(json['lote'] as Map<String, dynamic>),
     instrucoes: _lista(json['instrucoes'], InstrucaoLinha.deJson),
     razao: ComparacaoRazao.deJson(json['razao'] as Map<String, dynamic>),
+    extrato: json['extrato'] == null
+        ? null
+        : ExtratoLote.deJson(json['extrato'] as Map<String, dynamic>),
   );
 
   final LoteResumo lote;
   final List<InstrucaoLinha> instrucoes;
   final ComparacaoRazao razao;
+
+  /// Só nos lotes de pagamentos, comissões e receita; null sem extrato.
+  final ExtratoLote? extrato;
+
+  /// Sai dinheiro do FLG e o extrato falta ou não confere: a API recusa a aprovação.
+  bool get extratoPorConferir =>
+      lote.precisaExtrato && !(extrato?.confere ?? false);
 }
 
 // --- O01: painel (parcial) ---------------------------------------------------------------
@@ -619,6 +696,7 @@ class EstadoBalancete {
     required this.transacoesDesequilibradas,
     required this.contasComNaturezaErrada,
     required this.verificadoEm,
+    this.flgConfere,
   });
 
   factory EstadoBalancete.deJson(Map<String, dynamic> json) => EstadoBalancete(
@@ -627,13 +705,19 @@ class EstadoBalancete {
     transacoesDesequilibradas: json['transacoes_desequilibradas'] as int,
     contasComNaturezaErrada: json['contas_com_natureza_errada'] as int,
     verificadoEm: _data(json['verificado_em']),
+    flgConfere: json['flg_confere'] as bool?,
   );
 
   final bool equilibrado;
   final int total;
   final int transacoesDesequilibradas;
   final int contasComNaturezaErrada;
+
+  /// A hora do último job de verificação.
   final DateTime verificadoEm;
+
+  /// O FLG do razão contra o último extrato do banco de custódia; null sem extrato.
+  final bool? flgConfere;
 }
 
 class PainelAdmin {
@@ -814,7 +898,7 @@ class ServicoLiquidacao {
   Future<List<LoteResumo>> lotes({EstadoLote? estado, TipoLote? tipo}) async {
     final lista = await _api.obter<List<dynamic>>(
       '/admin/lotes',
-      query: {'estado': ?estado?.name, 'tipo': ?tipo?.name},
+      query: {'estado': ?estado?.valor, 'tipo': ?tipo?.name},
     );
     return _lista(lista, LoteResumo.deJson);
   }
@@ -859,20 +943,30 @@ class ServicoLiquidacao {
   Future<ExcecaoDetalhe> excecao(String id) async =>
       ExcecaoDetalhe.deJson(await _api.obter('/admin/excecoes/$id'));
 
-  Future<ExcecaoDetalhe> escalarExcecao(String id, String nota) async =>
-      ExcecaoDetalhe.deJson(
-        await _api.enviar('/admin/excecoes/$id/escalar', corpo: {'nota': nota}),
-      );
-
-  /// Não lança dinheiro: só um retorno do banco credita uma contribuição.
-  Future<ExcecaoDetalhe> resolverExcecao(
+  /// Repetir com a mesma [chave] devolve a exceção (RNF-11).
+  Future<ExcecaoDetalhe> escalarExcecao(
     String id, {
     required String nota,
     required String chave,
   }) async => ExcecaoDetalhe.deJson(
     await _api.enviar(
-      '/admin/excecoes/$id/resolver',
+      '/admin/excecoes/$id/escalar',
       corpo: {'nota': nota},
+      chaveIdempotencia: chave,
+    ),
+  );
+
+  /// Não lança dinheiro: só um retorno do banco credita uma contribuição. Num
+  /// `envio_incerto`, [decisao] é obrigatória (`nao_chegou` | `chegou`).
+  Future<ExcecaoDetalhe> resolverExcecao(
+    String id, {
+    required String nota,
+    required String chave,
+    String? decisao,
+  }) async => ExcecaoDetalhe.deJson(
+    await _api.enviar(
+      '/admin/excecoes/$id/resolver',
+      corpo: {'nota': nota, 'decisao': ?decisao},
       chaveIdempotencia: chave,
     ),
   );

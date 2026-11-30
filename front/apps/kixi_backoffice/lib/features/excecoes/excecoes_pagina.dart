@@ -209,10 +209,12 @@ class DetalheExcecao extends ConsumerStatefulWidget {
 }
 
 class _DetalheExcecaoState extends ConsumerState<DetalheExcecao> {
-  /// Reutilizada se o operador repetir a resolução depois de uma falha (RNF-11).
+  /// Reutilizadas se o operador repetir a mesma ação depois de uma falha (RNF-11).
   String? _chaveResolver;
+  String? _chaveEscalar;
 
   Future<void> _escalar(ExcecaoResumo e) async {
+    final chave = _chaveEscalar ??= ClienteApi.novaChaveIdempotencia();
     final ok = await showDialog<bool>(
       context: context,
       builder: (_) => DialogoNotaExcecao(
@@ -222,11 +224,15 @@ class _DetalheExcecaoState extends ConsumerState<DetalheExcecao> {
             'A exceção passa a "escalada" e fica com o banco responsável'
             '${e.banco == null ? '' : ' (${e.banco})'}. A nota fica na cronologia.',
         botao: 'Escalar',
-        enviar: (nota) =>
-            ref.read(liquidacaoProvider).escalarExcecao(e.id, nota),
+        enviar: (nota, _) => ref
+            .read(liquidacaoProvider)
+            .escalarExcecao(e.id, nota: nota, chave: chave),
       ),
     );
-    if ((ok ?? false) && mounted) _atualizar('Exceção escalada.');
+    if ((ok ?? false) && mounted) {
+      _chaveEscalar = null;
+      _atualizar('Exceção escalada.');
+    }
   }
 
   Future<void> _resolver(ExcecaoResumo e) async {
@@ -242,12 +248,15 @@ class _DetalheExcecaoState extends ConsumerState<DetalheExcecao> {
           if (e.tipo == 'pagamento_falhado')
             'Num pagamento recusado pelo banco, gera um lote de pagamento novo, que '
                 'outra pessoa tem de aprovar.',
-          if (e.tipo == 'incumprimento_reportado') 'Ao resolver, o participante volta a poder fazer novas candidaturas.',
+          if (e.tipo == 'incumprimento_reportado')
+            'Ao resolver, o participante volta a poder fazer novas candidaturas. '
+                'Tem de ser outra pessoa, que não abriu nem escalou a exceção.',
         ].join('\n\n'),
         botao: 'Resolver sem lançar dinheiro',
-        enviar: (nota) => ref
+        decisoes: e.tipo == 'envio_incerto' ? decisoesEnvioIncerto : null,
+        enviar: (nota, decisao) => ref
             .read(liquidacaoProvider)
-            .resolverExcecao(e.id, nota: nota, chave: chave),
+            .resolverExcecao(e.id, nota: nota, chave: chave, decisao: decisao),
       ),
     );
     if ((ok ?? false) && mounted) {
@@ -447,13 +456,17 @@ class DialogoNotaExcecao extends StatefulWidget {
     required this.explicacao,
     required this.botao,
     required this.enviar,
+    this.decisoes,
   });
 
   final ExcecaoResumo excecao;
   final String titulo;
   final String explicacao;
   final String botao;
-  final Future<Object?> Function(String nota) enviar;
+
+  /// (valor, rótulo): uma escolha obrigatória antes de enviar (`envio_incerto`).
+  final List<(String, String)>? decisoes;
+  final Future<Object?> Function(String nota, String? decisao) enviar;
 
   @override
   State<DialogoNotaExcecao> createState() => _DialogoNotaExcecaoState();
@@ -463,6 +476,7 @@ class _DialogoNotaExcecaoState extends State<DialogoNotaExcecao> {
   final _nota = TextEditingController();
   bool _aEnviar = false;
   String? _erro;
+  String? _decisao;
 
   @override
   void dispose() {
@@ -470,7 +484,9 @@ class _DialogoNotaExcecaoState extends State<DialogoNotaExcecao> {
     super.dispose();
   }
 
-  bool get _pronto => _nota.text.trim().length >= 3;
+  bool get _pronto =>
+      _nota.text.trim().length >= 3 &&
+      (widget.decisoes == null || _decisao != null);
 
   Future<void> _enviar() async {
     setState(() {
@@ -478,12 +494,12 @@ class _DialogoNotaExcecaoState extends State<DialogoNotaExcecao> {
       _erro = null;
     });
     try {
-      await widget.enviar(_nota.text.trim());
+      await widget.enviar(_nota.text.trim(), _decisao);
       if (mounted) Navigator.pop(context, true);
     } on Object catch (e) {
       if (mounted) {
         setState(() {
-          _erro = textoErro(e);
+          _erro = textoErroExcecao(e);
           _aEnviar = false;
         });
       }
@@ -507,6 +523,28 @@ class _DialogoNotaExcecaoState extends State<DialogoNotaExcecao> {
             ),
             const SizedBox(height: 12),
             KixiCaixa(tipo: KixiCaixaTipo.aviso, texto: widget.explicacao),
+            if (widget.decisoes != null) ...[
+              const SizedBox(height: 16),
+              const Text(
+                'O ficheiro chegou ao banco?',
+                style: TextStyle(fontWeight: FontWeight.w700),
+              ),
+              RadioGroup<String>(
+                groupValue: _decisao,
+                onChanged: (d) => setState(() => _decisao = d),
+                child: Column(
+                  children: [
+                    for (final (valor, rotulo) in widget.decisoes!)
+                      RadioListTile<String>(
+                        value: valor,
+                        title: Text(rotulo),
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                      ),
+                  ],
+                ),
+              ),
+            ],
             const SizedBox(height: 16),
             TextField(
               controller: _nota,
