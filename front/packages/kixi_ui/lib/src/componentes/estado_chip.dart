@@ -24,6 +24,11 @@ class KixiEstadoChip extends StatelessWidget {
     'rejeitada': 'Rejeitada',
     'expirada': 'Expirada',
     'mandato_aceite': 'Mandato aceite',
+    'desistencia': 'Desistência',
+    'por_assinar': 'Por assinar',
+    'aceite': 'Aceite',
+    'agendado': 'Agendado',
+    'pago': 'Pago',
   };
 
   @override
@@ -32,12 +37,16 @@ class KixiEstadoChip extends StatelessWidget {
     final (fundo, texto) = switch (estado) {
       'ativa' ||
       'aprovada' ||
+      'aceite' ||
+      'pago' ||
       'concluida' => (esquema.secondaryContainer, esquema.onSecondaryContainer),
       'suspensa' ||
       'rejeitada' ||
       'cancelada' ||
       'expirada' => (esquema.errorContainer, esquema.onErrorContainer),
-      'pendente' => (KixiCores.avisoClaro, KixiCores.aviso),
+      'pendente' ||
+      'em_analise' ||
+      'por_assinar' => (KixiCores.avisoClaro, KixiCores.aviso),
       _ => (esquema.surfaceContainerHighest, esquema.onSurfaceVariant),
     };
     return Chip(

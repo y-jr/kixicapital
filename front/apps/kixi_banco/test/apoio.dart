@@ -7,11 +7,19 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kixi_banco/app.dart';
+import 'package:kixi_banco/router.dart';
 import 'package:kixi_core/kixi_core.dart';
 
 class ServidorFalso implements HttpClientAdapter {
   final respostas = <String, ResponseBody Function()>{
     '/banco/validacoes': () => json(200, []),
+    '/banco/candidaturas': () => json(200, []),
+    '/banco/painel': () => json(200, {
+      'validacoes_pendentes': 0,
+      'candidaturas_pendentes': 0,
+      'clientes_ativos': 0,
+      'prazos': <Object>[],
+    }),
   };
   final pedidos = <(String, Object?, Map<String, dynamic>)>[];
 
@@ -50,6 +58,8 @@ Future<(ServidorFalso, ArmazenamentoSessaoEmMemoria)> abrir(
   String? papel,
   Size tamanho = const Size(1440, 900),
   Map<String, ResponseBody Function()> respostas = const {},
+  // Com sessão, a página onde o teste começa (o portal abre no painel, B02).
+  String em = '/validacoes',
 }) async {
   tester.view.physicalSize = tamanho;
   tester.view.devicePixelRatio = 1;
@@ -75,6 +85,12 @@ Future<(ServidorFalso, ArmazenamentoSessaoEmMemoria)> abrir(
     ),
   );
   await tester.pumpAndSettle();
+  if (papel != null) {
+    ProviderScope.containerOf(tester.element(find.byType(KixiBancoApp)))
+        .read(routerProvider)
+        .go(em);
+    await tester.pumpAndSettle();
+  }
   return (servidor, sessao);
 }
 

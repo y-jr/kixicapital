@@ -114,6 +114,10 @@ class Capacidade {
   final Map<NivelMercado, int> disponivelPorNivel;
 }
 
+DateTime? _dataOuNull(Object? valor) =>
+    valor == null ? null : DateTime.parse(valor as String);
+
+/// Candidatura e, depois do sorteio, participação (ecrãs 10 e 12).
 class Candidatura {
   const Candidatura({
     required this.id,
@@ -122,6 +126,16 @@ class Candidatura {
     required this.preferencias,
     required this.analiseAte,
     required this.banco,
+    required this.referencia,
+    required this.bancoCriador,
+    required this.contribuicaoMensal,
+    required this.participantes,
+    required this.kixikilaEstado,
+    required this.recebes,
+    this.posicao,
+    this.recebeEm,
+    this.motivo,
+    this.mandatoAceiteEm,
   });
 
   factory Candidatura.deJson(Map<String, dynamic> json) => Candidatura(
@@ -131,6 +145,16 @@ class Candidatura {
     preferencias: [for (final p in json['preferencias'] as List) p as int],
     analiseAte: _data(json['analise_ate']),
     banco: json['banco'] as String,
+    referencia: json['referencia'] as String,
+    bancoCriador: json['banco_criador'] as String,
+    contribuicaoMensal: json['contribuicao_mensal'] as int,
+    participantes: json['participantes'] as int,
+    kixikilaEstado: json['kixikila_estado'] as String,
+    recebes: json['recebes'] as int,
+    posicao: json['posicao'] as int?,
+    recebeEm: _dataOuNull(json['recebe_em']),
+    motivo: json['motivo'] as String?,
+    mandatoAceiteEm: _dataOuNull(json['mandato_aceite_em']),
   );
 
   final String id;
@@ -138,7 +162,129 @@ class Candidatura {
   final String estado;
   final List<int> preferencias;
   final DateTime analiseAte;
+
+  /// O banco do participante, que analisa e debita.
   final String banco;
+  final String referencia;
+  final String bancoCriador;
+  final int contribuicaoMensal;
+  final int participantes;
+  final String kixikilaEstado;
+  final int recebes;
+  final int? posicao;
+
+  /// D0 do ciclo em que recebe (RF-ORD-02), depois do sorteio.
+  final DateTime? recebeEm;
+
+  /// Mensagem do banco, quando rejeitada (B06).
+  final String? motivo;
+  final DateTime? mandatoAceiteEm;
+
+  static const _emCurso = {'em_analise', 'aprovada', 'mandato_aceite', 'ativa'};
+
+  /// Separador "Em curso" do ecrã 12; o resto vai para o histórico.
+  bool get emCurso => _emCurso.contains(estado);
+
+  /// Até à ordem estar definida (RF-CAN-06, TC-20).
+  bool get podeDesistir =>
+      (estado == 'em_analise' || estado == 'aprovada') && posicao == null;
+
+  /// Aprovada e sorteada: falta o mandato (RF-CAN-07).
+  bool get podeAssinar => estado == 'aprovada' && posicao != null;
+}
+
+/// Um mês do calendário (ecrã 13), sem os nomes dos outros participantes.
+class CicloDoCalendario {
+  const CicloDoCalendario({
+    required this.numero,
+    required this.dataLiquidacao,
+    required this.meu,
+    required this.estado,
+  });
+
+  factory CicloDoCalendario.deJson(Map<String, dynamic> json) =>
+      CicloDoCalendario(
+        numero: json['numero'] as int,
+        dataLiquidacao: _data(json['data_liquidacao']),
+        meu: json['meu'] as bool,
+        estado: json['estado'] as String,
+      );
+
+  final int numero;
+  final DateTime dataLiquidacao;
+  final bool meu;
+  final String estado;
+}
+
+/// Mandato de débito (ecrã 14) e calendário (ecrã 13).
+class Mandato {
+  const Mandato({
+    required this.candidaturaId,
+    required this.referencia,
+    required this.bancoCriador,
+    required this.banco,
+    required this.contaMascarada,
+    required this.contribuicaoMensal,
+    required this.debitos,
+    required this.total,
+    required this.diaLiquidacao,
+    required this.primeiroDebito,
+    required this.ultimoDebito,
+    required this.posicao,
+    required this.escolha,
+    required this.recebeEm,
+    required this.recebes,
+    required this.versaoTexto,
+    required this.aceiteEm,
+    required this.calendario,
+  });
+
+  factory Mandato.deJson(Map<String, dynamic> json) => Mandato(
+    candidaturaId: json['candidatura_id'] as String,
+    referencia: json['referencia'] as String,
+    bancoCriador: json['banco_criador'] as String,
+    banco: json['banco'] as String,
+    contaMascarada: json['conta_mascarada'] as String?,
+    contribuicaoMensal: json['contribuicao_mensal'] as int,
+    debitos: json['debitos'] as int,
+    total: json['total'] as int,
+    diaLiquidacao: json['dia_liquidacao'] as int,
+    primeiroDebito: _data(json['primeiro_debito']),
+    ultimoDebito: _data(json['ultimo_debito']),
+    posicao: json['posicao'] as int,
+    escolha: json['escolha'] as int?,
+    recebeEm: _data(json['recebe_em']),
+    recebes: json['recebes'] as int,
+    versaoTexto: json['versao_texto'] as String,
+    aceiteEm: _dataOuNull(json['aceite_em']),
+    calendario: [
+      for (final c in json['calendario'] as List)
+        CicloDoCalendario.deJson(c as Map<String, dynamic>),
+    ],
+  );
+
+  final String candidaturaId;
+  final String referencia;
+  final String bancoCriador;
+  final String banco;
+  final String? contaMascarada;
+  final int contribuicaoMensal;
+  final int debitos;
+  final int total;
+  final int diaLiquidacao;
+  final DateTime primeiroDebito;
+  final DateTime ultimoDebito;
+  final int posicao;
+
+  /// 1 = 1.ª escolha; null = nenhuma das escolhidas estava livre.
+  final int? escolha;
+  final DateTime recebeEm;
+  final int recebes;
+
+  /// Volta ao servidor com a aceitação: a versão do texto que o participante leu.
+  final String versaoTexto;
+  final DateTime? aceiteEm;
+  final List<CicloDoCalendario> calendario;
 }
 
 /// Kixikila no backoffice (O02).
@@ -157,6 +303,7 @@ class KixikilaAdmin {
     required this.estado,
     required this.criadaPor,
     this.publicadaPor,
+    this.precisaDecisao = false,
   });
 
   factory KixikilaAdmin.deJson(Map<String, dynamic> json) => KixikilaAdmin(
@@ -173,6 +320,7 @@ class KixikilaAdmin {
     estado: json['estado'] as String,
     criadaPor: json['criada_por'] as String,
     publicadaPor: json['publicada_por'] as String?,
+    precisaDecisao: json['precisa_decisao'] as bool? ?? false,
   );
 
   final String id;
@@ -188,6 +336,90 @@ class KixikilaAdmin {
   final String estado;
   final String criadaPor;
   final String? publicadaPor;
+
+  /// RF-ORD-04: o prazo das candidaturas passou sem encher; o operador adia ou cancela.
+  final bool precisaDecisao;
+
+  /// Com a ordem sorteada (O04).
+  bool get temOrdem => const {
+    'ordem_definida',
+    'ativa',
+    'suspensa',
+    'concluida',
+  }.contains(estado);
+}
+
+/// Uma linha da ordem sorteada (O04).
+class LinhaDaOrdem {
+  const LinhaDaOrdem({
+    required this.posicao,
+    required this.recebeEm,
+    required this.participante,
+    required this.banco,
+    required this.preferencias,
+    required this.escolha,
+    required this.mandato,
+  });
+
+  factory LinhaDaOrdem.deJson(Map<String, dynamic> json) => LinhaDaOrdem(
+    posicao: json['posicao'] as int,
+    recebeEm: _data(json['recebe_em']),
+    participante: json['participante'] as String,
+    banco: json['banco'] as String,
+    preferencias: [for (final p in json['preferencias'] as List) p as int],
+    escolha: json['escolha'] as int?,
+    mandato: json['mandato'] as String,
+  );
+
+  final int posicao;
+  final DateTime recebeEm;
+  final String participante;
+  final String banco;
+  final List<int> preferencias;
+  final int? escolha;
+
+  /// por_assinar | aceite
+  final String mandato;
+}
+
+/// O04 · kixikila com a ordem sorteada.
+class OrdemKixikila {
+  const OrdemKixikila({
+    required this.kixikila,
+    required this.fechadaEm,
+    required this.semente,
+    required this.ordemSorteio,
+    required this.linhas,
+    required this.mandatosAceites,
+    required this.bancos,
+    required this.comissaoBancosPorCiclo,
+  });
+
+  factory OrdemKixikila.deJson(Map<String, dynamic> json) => OrdemKixikila(
+    kixikila: KixikilaAdmin.deJson(json['kixikila'] as Map<String, dynamic>),
+    fechadaEm: _data(json['fechada_em']),
+    semente: json['semente'] as String,
+    ordemSorteio: [for (final n in json['ordem_sorteio'] as List) n as String],
+    linhas: [
+      for (final l in json['linhas'] as List)
+        LinhaDaOrdem.deJson(l as Map<String, dynamic>),
+    ],
+    mandatosAceites: json['mandatos_aceites'] as int,
+    bancos: {
+      for (final e in (json['bancos'] as Map<String, dynamic>).entries)
+        e.key: e.value as int,
+    },
+    comissaoBancosPorCiclo: json['comissao_bancos_por_ciclo'] as int,
+  );
+
+  final KixikilaAdmin kixikila;
+  final DateTime fechadaEm;
+  final String semente;
+  final List<String> ordemSorteio;
+  final List<LinhaDaOrdem> linhas;
+  final int mandatosAceites;
+  final Map<String, int> bancos;
+  final int comissaoBancosPorCiclo;
 }
 
 /// Pré-visualização do ciclo (O03), com as percentagens dos parâmetros.
@@ -257,6 +489,21 @@ class ServicoMercado {
   Future<void> desistir(String candidaturaId) =>
       _api.apagar<void>('/candidaturas/$candidaturaId');
 
+  /// Ecrãs 13 e 14.
+  Future<Mandato> mandato(String candidaturaId) async =>
+      Mandato.deJson(await _api.obter('/candidaturas/$candidaturaId/mandato'));
+
+  /// RF-CAN-07: "Li e autorizo". Repetir não muda nada (RNF-11).
+  Future<Mandato> assinarMandato(
+    String candidaturaId,
+    String versaoTexto,
+  ) async => Mandato.deJson(
+    await _api.enviar(
+      '/candidaturas/$candidaturaId/mandato',
+      corpo: {'aceito': true, 'versao_texto': versaoTexto},
+    ),
+  );
+
   Future<List<Candidatura>> minhasParticipacoes() async {
     final lista = await _api.obter<List<dynamic>>('/me/participacoes');
     return [
@@ -309,6 +556,33 @@ class ServicoMercado {
           corpo: {'motivo': motivo},
         ),
       );
+
+  /// RF-ORD-04: a kixikila não encheu e o operador dá-lhe mais tempo.
+  Future<KixikilaAdmin> adiar(
+    String id, {
+    required DateTime dataInicio,
+    required DateTime candidaturasAte,
+  }) async => KixikilaAdmin.deJson(
+    await _api.enviar(
+      '/admin/kixikilas/$id/adiar',
+      corpo: {
+        'data_inicio': _iso(dataInicio),
+        'candidaturas_ate': _iso(candidaturasAte),
+      },
+    ),
+  );
+
+  /// O04.
+  Future<OrdemKixikila> ordem(String id) async =>
+      OrdemKixikila.deJson(await _api.obter('/admin/kixikilas/$id/ordem'));
+
+  /// O04 · "Reproduzir sorteio": true se o resultado gravado coincide.
+  Future<bool> reproduzirOrdem(String id) async {
+    final r = await _api.obter<Map<String, dynamic>>(
+      '/admin/kixikilas/$id/ordem/reproducao',
+    );
+    return r['coincide'] as bool;
+  }
 
   Future<SimulacaoCiclo> simular(
     int contribuicaoMensal,

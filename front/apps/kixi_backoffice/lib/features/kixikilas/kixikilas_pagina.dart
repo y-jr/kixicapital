@@ -4,6 +4,8 @@ import 'package:go_router/go_router.dart';
 import 'package:kixi_core/kixi_core.dart';
 import 'package:kixi_ui/kixi_ui.dart';
 
+import 'nova_kixikila_pagina.dart';
+
 final filtroKixikilasProvider = NotifierProvider<_Filtro, String?>(_Filtro.new);
 
 class _Filtro extends Notifier<String?> {
@@ -19,8 +21,9 @@ final kixikilasAdminProvider = FutureProvider.autoDispose<List<KixikilaAdmin>>(
       .listarAdmin(estado: ref.watch(filtroKixikilasProvider)),
 );
 
-/// Mockup O02 · Kixikilas (RF-MKT-01, 02, 06). Publicar segue os quatro olhos: o
-/// botão não aparece a quem criou o rascunho (a API também o recusa).
+/// Mockup O02 · Kixikilas (RF-MKT-01, 02, 06, RF-ORD-04). Publicar segue os quatro olhos:
+/// o botão não aparece a quem criou o rascunho (a API também o recusa). Uma kixikila que
+/// não encheu no prazo fica "por decidir": o operador adia ou cancela.
 class KixikilasPagina extends ConsumerWidget {
   const KixikilasPagina({super.key});
 
@@ -60,6 +63,8 @@ class KixikilasPagina extends ConsumerWidget {
                   (null, 'Todas'),
                   ('rascunho', 'Rascunhos'),
                   ('publicada', 'Publicadas'),
+                  ('ordem_definida', 'Com ordem'),
+                  ('ativa', 'Ativas'),
                   ('cancelada', 'Canceladas'),
                 ])
                   ChoiceChip(
@@ -141,6 +146,26 @@ class _Tabela extends ConsumerWidget {
     );
   }
 
+  Future<void> _adiar(
+    BuildContext context,
+    WidgetRef ref,
+    KixikilaAdmin k,
+  ) async {
+    final datas = await showDialog<(DateTime, DateTime)>(
+      context: context,
+      builder: (_) => DialogoAdiar(kixikila: k),
+    );
+    if (datas == null || !context.mounted) return;
+    final servico = ref.read(mercadoProvider);
+    await _acao(
+      context,
+      ref,
+      () =>
+          servico.adiar(k.id, dataInicio: datas.$1, candidaturasAte: datas.$2),
+      '${k.referencia} adiada para ${formatarData(datas.$1)}.',
+    );
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final eu = ref.watch(utilizadorAtualProvider).value?.id;
@@ -175,7 +200,29 @@ class _Tabela extends ConsumerWidget {
                   DataCell(Text(formatarKz(k.contribuicaoMensal))),
                   DataCell(Text('${k.candidaturas} / ${k.participantes}')),
                   DataCell(Text(formatarData(k.dataInicio))),
-                  DataCell(KixiEstadoChip(k.estado)),
+                  DataCell(
+                    k.precisaDecisao
+                        ? Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              KixiEstadoChip(k.estado),
+                              const SizedBox(width: 6),
+                              const Tooltip(
+                                message:
+                                    'O prazo das candidaturas passou sem '
+                                    'encher: adiar ou cancelar (RF-ORD-04).',
+                                child: Text(
+                                  'Por decidir',
+                                  style: TextStyle(
+                                    color: KixiCores.aviso,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          )
+                        : KixiEstadoChip(k.estado),
+                  ),
                   DataCell(
                     Row(
                       children: [
@@ -195,6 +242,17 @@ class _Tabela extends ConsumerWidget {
                                     ),
                               child: const Text('Publicar'),
                             ),
+                          ),
+                        if (k.temOrdem)
+                          TextButton(
+                            onPressed: () =>
+                                context.go('/kixikilas/${k.id}/ordem'),
+                            child: const Text('Ver ordem'),
+                          ),
+                        if (k.estado == 'publicada')
+                          TextButton(
+                            onPressed: () => _adiar(context, ref, k),
+                            child: const Text('Adiar'),
                           ),
                         if (const [
                           'rascunho',
@@ -267,4 +325,82 @@ class _DialogoCancelamentoState extends State<_DialogoCancelamento> {
       ),
     ],
   );
+}
+
+/// RF-ORD-04 · Adiar uma kixikila que não encheu (sem mockup). Mantém as candidaturas.
+class DialogoAdiar extends StatefulWidget {
+  const DialogoAdiar({super.key, required this.kixikila});
+
+  final KixikilaAdmin kixikila;
+
+  @override
+  State<DialogoAdiar> createState() => _DialogoAdiarState();
+}
+
+class _DialogoAdiarState extends State<DialogoAdiar> {
+  final _inicio = TextEditingController();
+  final _prazo = TextEditingController();
+
+  @override
+  void dispose() {
+    _inicio.dispose();
+    _prazo.dispose();
+    super.dispose();
+  }
+
+  (DateTime, DateTime)? get _datas {
+    final inicio = lerData(_inicio.text);
+    final prazo = lerData(_prazo.text);
+    if (inicio == null || prazo == null) return null;
+    if (!prazo.isBefore(inicio) ||
+        !inicio.isAfter(widget.kixikila.dataInicio)) {
+      return null;
+    }
+    return (inicio, prazo);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final k = widget.kixikila;
+    return AlertDialog(
+      title: Text('Adiar ${k.referencia}'),
+      content: SizedBox(
+        width: 440,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              '${k.candidaturas} de ${k.participantes} vagas preenchidas. Início '
+              'atual: ${formatarData(k.dataInicio)}. As candidaturas mantêm-se.',
+            ),
+            const SizedBox(height: 16),
+            CampoData(
+              rotulo: 'Nova data de início',
+              controlador: _inicio,
+              aoMudar: () => setState(() {}),
+            ),
+            const SizedBox(height: 12),
+            CampoData(
+              rotulo: 'Candidaturas até',
+              controlador: _prazo,
+              aoMudar: () => setState(() {}),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Voltar'),
+        ),
+        FilledButton(
+          onPressed: _datas == null
+              ? null
+              : () => Navigator.of(context).pop(_datas),
+          child: const Text('Adiar'),
+        ),
+      ],
+    );
+  }
 }

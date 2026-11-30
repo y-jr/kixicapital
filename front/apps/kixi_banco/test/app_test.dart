@@ -50,7 +50,7 @@ void main() {
       },
     );
     expect(find.text('Portal do Banco'), findsOneWidget); // barra do shell
-    expect(find.text('Validações de clientes'), findsOneWidget);
+    expect(find.text('Prazos a terminar'), findsOneWidget); // B02
   });
 
   testWidgets('código errado: erro genérico, sem dizer qual o campo', (
@@ -87,7 +87,7 @@ void main() {
     servidor.respostas['/auth/sair'] = () => json(204, null);
     await tester.tap(find.text('Candidaturas').last);
     await tester.pumpAndSettle();
-    expect(find.text('RF-CAN-04'), findsOneWidget);
+    expect(find.text('Sem candidaturas por decidir.'), findsOneWidget);
     await tester.tap(find.byTooltip('Terminar sessão'));
     await tester.pumpAndSettle();
     expect(find.text('E-mail institucional'), findsOneWidget);
@@ -105,7 +105,7 @@ void main() {
       '/entrar',
     );
     expect(redirecionar(participante, Uri.parse('/ciclos')), '/entrar');
-    expect(redirecionar(analista, Uri.parse('/entrar')), '/validacoes');
+    expect(redirecionar(analista, Uri.parse('/entrar')), '/painel');
     expect(redirecionar(analista, Uri.parse('/ciclos')), isNull);
   });
 }

@@ -4,6 +4,7 @@ import 'api/cliente_api.dart';
 import 'api/problema_api.dart';
 import 'auth/autenticacao.dart';
 import 'auth/sessao.dart';
+import 'banco/candidaturas_banco.dart';
 import 'config.dart';
 import 'mercado/mercado.dart';
 import 'onboarding/validacao.dart';
@@ -34,6 +35,10 @@ final autenticacaoProvider = Provider<ServicoAutenticacao>(
 
 final mercadoProvider = Provider<ServicoMercado>(
   (ref) => ServicoMercado(ref.watch(clienteApiProvider)),
+);
+
+final candidaturasBancoProvider = Provider<ServicoCandidaturasBanco>(
+  (ref) => ServicoCandidaturasBanco(ref.watch(clienteApiProvider)),
 );
 
 final validacaoProvider = Provider<ServicoValidacao>(
