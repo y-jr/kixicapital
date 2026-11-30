@@ -33,6 +33,8 @@ class Participacao(ComId, ComDatas, Base):
         UniqueConstraint("kixikila_id", "posicao"),
         # Alvo da FK composta da reserva: a reserva é sempre do dono da participação.
         UniqueConstraint("id", "utilizador_id", name="uq_participacao_id_utilizador_id"),
+        # Alvo da FK composta da contribuição (S4): o banco da contribuição é o da participação.
+        UniqueConstraint("id", "banco_id", name="uq_participacao_id_banco_id"),
         # Uma só participação viva por pessoa e kixikila; depois de rejeitada ou desistida
         # pode candidatar-se outra vez.
         Index(

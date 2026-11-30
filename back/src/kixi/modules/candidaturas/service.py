@@ -25,7 +25,6 @@ from kixi.modules.candidaturas.models import ESTADOS_VIVOS, Participacao, Reserv
 from kixi.modules.candidaturas.ordem import atribuir_posicoes, compromisso_de
 from kixi.modules.elegibilidade.service import MotivoRecusa, verificar_candidatura
 from kixi.modules.liquidacao import service as liquidacao
-from kixi.modules.liquidacao.service import somar_dias_uteis
 from kixi.modules.mercado import service as mercado
 from kixi.modules.onboarding.service import validacao_vigente
 from kixi.modules.parametros.service import (
@@ -36,13 +35,16 @@ from kixi.modules.parametros.service import (
 
 __all__ = [
     "ESTADOS_VIVOS",
+    "Compromisso",
     "Participacao",
     "aceitar_mandato",
     "adiar_kixikila",
+    "ativas_da_kixikila",
     "cancelar_kixikila",
     "candidatar",
     "compromisso_global",
     "compromissos_globais",
+    "concluir_participacoes",
     "contagens_do_banco",
     "decidir",
     "desistir",
@@ -55,6 +57,8 @@ __all__ = [
     "minhas_participacoes",
     "ocupacao",
     "ordenadas_da_kixikila",
+    "participacoes_do_banco",
+    "participacoes_por_ids",
     "participacoes_vivas_de",
     "reproduzir_ordem",
 ]
@@ -78,31 +82,46 @@ async def _bloquear_capacidade(session: AsyncSession, utilizador_id: uuid.UUID) 
     )
 
 
-async def compromisso_global(session: AsyncSession, utilizador_id: uuid.UUID) -> int:
+@dataclass(frozen=True, slots=True)
+class Compromisso:
+    """G da regra 6.3 e os níveis das participações que o compõem (para o min(L))."""
+
+    total: int = 0
+    niveis: frozenset[NivelMercado] = frozenset()
+
+
+async def compromisso_global(session: AsyncSession, utilizador_id: uuid.UUID) -> Compromisso:
     """G da regra 6.3: participações vivas com reserva por libertar, em todos os bancos
     (TC-04). Conta pelo estado das duas: um caminho que liberte só uma delas não baixa G."""
-    return (await compromissos_globais(session, {utilizador_id})).get(utilizador_id, 0)
+    return (await compromissos_globais(session, {utilizador_id})).get(utilizador_id, Compromisso())
 
 
 async def compromissos_globais(
     session: AsyncSession, utilizador_ids: set[uuid.UUID]
-) -> dict[uuid.UUID, int]:
-    """G de vários participantes numa só consulta (fila B05)."""
+) -> dict[uuid.UUID, Compromisso]:
+    """G e os níveis de vários participantes (fila B05)."""
     if not utilizador_ids:
         return {}
-    linhas = await session.execute(
-        select(Participacao.utilizador_id, func.sum(ReservaCapacidade.valor))
-        .join(Participacao, Participacao.id == ReservaCapacidade.participacao_id)
-        .where(
-            Participacao.utilizador_id.in_(utilizador_ids),
-            or_(
-                Participacao.estado.in_(ESTADOS_VIVOS),
-                ReservaCapacidade.estado.in_(_RESERVAS_QUE_CONTAM),
-            ),
+    linhas = (
+        await session.execute(
+            select(Participacao.utilizador_id, Participacao.kixikila_id, ReservaCapacidade.valor)
+            .join(Participacao, Participacao.id == ReservaCapacidade.participacao_id)
+            .where(
+                Participacao.utilizador_id.in_(utilizador_ids),
+                or_(
+                    Participacao.estado.in_(ESTADOS_VIVOS),
+                    ReservaCapacidade.estado.in_(_RESERVAS_QUE_CONTAM),
+                ),
+            )
         )
-        .group_by(Participacao.utilizador_id)
-    )
-    return {utilizador: int(total or 0) for utilizador, total in linhas.all()}
+    ).all()
+    kixikilas = await mercado.por_ids(session, {k for _, k, _ in linhas})
+    totais: dict[uuid.UUID, int] = {}
+    niveis: dict[uuid.UUID, set[NivelMercado]] = {}
+    for utilizador, kixikila_id, valor in linhas:
+        totais[utilizador] = totais.get(utilizador, 0) + int(valor)
+        niveis.setdefault(utilizador, set()).add(NivelMercado(kixikilas[kixikila_id].nivel))
+    return {u: Compromisso(totais[u], frozenset(niveis[u])) for u in totais}
 
 
 async def ocupacao(session: AsyncSession, kixikila_ids: list[uuid.UUID]) -> dict[uuid.UUID, int]:
@@ -152,6 +171,19 @@ def _erro_capacidade(
         return ErroNegocio(
             "sem_salario_validado",
             "Só te podes candidatar depois de o teu banco validar a conta e o salário.",
+            status=403,
+        )
+    if motivo == MotivoRecusa.INCUMPRIMENTO_REPORTADO:
+        return ErroNegocio(
+            "incumprimento_reportado",
+            "O teu banco reportou uma contribuição por pagar: não podes fazer novas "
+            "candidaturas até a situação ficar resolvida.",
+            status=403,
+        )
+    if motivo == MotivoRecusa.SALARIO_ABAIXO_DO_MINIMO:
+        return ErroNegocio(
+            "salario_abaixo_do_minimo",
+            "O teu salário validado está abaixo do mínimo deste nível.",
             status=403,
         )
     # Ecrã 17: os valores vão no problema para a app os mostrar.
@@ -222,20 +254,24 @@ async def candidatar(
     nivel = NivelMercado(kixikila.nivel)
     resultado = verificar_candidatura(
         salario_validado=salario,
-        compromisso_atual=compromisso,
+        compromisso_atual=compromisso.total,
         contribuicao=kixikila.contribuicao_mensal,
         nivel=nivel,
+        niveis_atuais=compromisso.niveis,
+        incumprimento_reportado=bool(
+            await liquidacao.utilizadores_com_incumprimento(session, {utilizador_id})
+        ),
     )
     if not resultado.elegivel:
         raise _erro_capacidade(
             resultado.motivo,
-            compromisso,
+            compromisso.total,
             kixikila.contribuicao_mensal,
             resultado.capacidade_total,
         )
 
     zona = ZoneInfo(get_settings().fuso_horario)
-    prazo = somar_dias_uteis(
+    prazo = liquidacao.somar_dias_uteis(
         datetime.now(zona).date(), parametros_financeiros().prazo_resposta_banco_dias_uteis
     )
     participacao = Participacao(
@@ -555,14 +591,25 @@ async def _aprovar(
             "A validação do cliente já não está em vigor: só é possível rejeitar.",
             status=409,
         )
-    # G já inclui a reserva desta candidatura: verifica-se G − c + c ≤ L × S (regra 6.3).
+    # G já inclui a reserva desta candidatura: verifica-se G − c + c ≤ min(L) × S (regra
+    # 6.3); os níveis também já incluem o desta kixikila.
     compromisso = await compromisso_global(session, participacao.utilizador_id)
     resultado = verificar_candidatura(
         salario_validado=vigente[0],
-        compromisso_atual=compromisso - kixikila.contribuicao_mensal,
+        compromisso_atual=compromisso.total - kixikila.contribuicao_mensal,
         contribuicao=kixikila.contribuicao_mensal,
         nivel=NivelMercado(kixikila.nivel),
+        niveis_atuais=compromisso.niveis,
+        incumprimento_reportado=bool(
+            await liquidacao.utilizadores_com_incumprimento(session, {participacao.utilizador_id})
+        ),
     )
+    if resultado.motivo is MotivoRecusa.INCUMPRIMENTO_REPORTADO:
+        raise ErroNegocio(
+            "incumprimento_reportado",
+            "O banco reportou um incumprimento deste cliente: só é possível rejeitar.",
+            status=409,
+        )
     if not resultado.elegivel:
         raise ErroNegocio(
             "fora_da_capacidade",
@@ -596,8 +643,8 @@ async def _sortear_se_completa(session: AsyncSession, kixikila: mercado.Kixikila
     if len(aprovadas) < kixikila.participantes:
         return
     fecho = mercado.hoje()
-    mandatos_ate = somar_dias_uteis(fecho, parametros_ordem().prazo_mandato_dias_uteis)
-    primeiro_d5 = liquidacao.calendario(kixikila.data_inicio, kixikila.dia_liquidacao, 1)[0]
+    mandatos_ate = liquidacao.somar_dias_uteis(fecho, parametros_ordem().prazo_mandato_dias_uteis)
+    primeiro_d5 = liquidacao.calendario(kixikila.data_inicio, kixikila.dia_salario, 1)[0]
     if mandatos_ate >= primeiro_d5.data_instrucao:
         # Revisão S3: tarde demais para os mandatos antes do primeiro D−5. Fica publicada,
         # com as vagas aprovadas e assinalada no O02; o operador adia (RF-ORD-04) e o
@@ -630,7 +677,7 @@ async def _sortear_se_completa(session: AsyncSession, kixikila: mercado.Kixikila
             session,
             kixikila.id,
             kixikila.data_inicio,
-            kixikila.dia_liquidacao,
+            kixikila.dia_salario,
             [p.id for p in por_posicao],
         )
 
@@ -819,3 +866,61 @@ def escolha_satisfeita(participacao: Participacao) -> int | None:
     """Em que escolha ficou (1 = 1.ª escolha; None = nenhuma das escolhidas estava livre)."""
     lista = list(participacao.preferencias)
     return lista.index(participacao.posicao) + 1 if participacao.posicao in lista else None
+
+
+# --- CLKC (S4): participações para a cobrança, o pagamento e o portal do banco -----------------
+
+
+async def ativas_da_kixikila(session: AsyncSession, kixikila_id: uuid.UUID) -> list[Participacao]:
+    """As participações que contribuem (estado `ativa`), pela posição."""
+    return list(
+        (
+            await session.scalars(
+                select(Participacao)
+                .where(Participacao.kixikila_id == kixikila_id, Participacao.estado == "ativa")
+                .order_by(Participacao.posicao)
+            )
+        ).all()
+    )
+
+
+async def participacoes_por_ids(
+    session: AsyncSession, ids: set[uuid.UUID]
+) -> dict[uuid.UUID, Participacao]:
+    if not ids:
+        return {}
+    return {
+        p.id: p for p in await session.scalars(select(Participacao).where(Participacao.id.in_(ids)))
+    }
+
+
+async def participacoes_do_banco(
+    session: AsyncSession, banco_id: uuid.UUID, kixikila_id: uuid.UUID | None = None
+) -> list[Participacao]:
+    """Clientes do banco em kixikilas ativas, suspensas ou concluídas (B07, B08, TC-17)."""
+    consulta = select(Participacao).where(
+        Participacao.banco_id == banco_id, Participacao.estado.in_(("ativa", "concluida"))
+    )
+    if kixikila_id is not None:
+        consulta = consulta.where(Participacao.kixikila_id == kixikila_id)
+    return list((await session.scalars(consulta.order_by(Participacao.posicao).limit(5000))).all())
+
+
+async def concluir_participacoes(session: AsyncSession, kixikila_id: uuid.UUID) -> int:
+    """Secção 4: com o último ciclo pago, as participações ficam concluídas e as reservas de
+    capacidade são libertadas (regra 6.3). A kixikila tem de vir bloqueada. **Sem commit**.
+    Devolve quantas."""
+    ativas = list(
+        (
+            await session.scalars(
+                select(Participacao)
+                .where(Participacao.kixikila_id == kixikila_id, Participacao.estado == "ativa")
+                .with_for_update()
+            )
+        ).all()
+    )
+    async with com_acao(session, "concluir_participacao"):
+        for p in ativas:
+            p.estado = "concluida"
+        await _libertar(session, [p.id for p in ativas])
+    return len(ativas)

@@ -32,6 +32,13 @@ TABELAS_MIGRADAS = frozenset(
         "reserva_capacidade",
         # S3 — ordem de recebimento (calendário)
         "ciclo",
+        # S4 — razão, CLKC e exceções
+        "contribuicao",
+        "lote",
+        "instrucao",
+        "ficheiro_bancario",
+        "excecao",
+        "excecao_evento",
     }
 )
 
@@ -49,8 +56,12 @@ def _url() -> str:
 
 
 def _correr(connection) -> None:  # type: ignore[no-untyped-def]
-    context.configure(connection=connection, target_metadata=target_metadata,
-                      compare_type=True, include_object=_incluir)
+    context.configure(
+        connection=connection,
+        target_metadata=target_metadata,
+        compare_type=True,
+        include_object=_incluir,
+    )
     with context.begin_transaction():
         context.run_migrations()
 
@@ -63,8 +74,9 @@ async def _online() -> None:
 
 
 if context.is_offline_mode():
-    context.configure(url=_url(), target_metadata=target_metadata,
-                      literal_binds=True, include_object=_incluir)
+    context.configure(
+        url=_url(), target_metadata=target_metadata, literal_binds=True, include_object=_incluir
+    )
     with context.begin_transaction():
         context.run_migrations()
 else:

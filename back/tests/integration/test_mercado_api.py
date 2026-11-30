@@ -164,7 +164,10 @@ async def test_filtro_de_compativeis_esconde_as_que_excedem(
     validado: dict[str, Any],
     banco_id: uuid.UUID,
 ) -> None:
-    grande = await _publicada(api, criador, publicador, banco_id, contribuicao_mensal=300_000 * KZ)
+    # S4: secundária de 400.000 (faixa 100.001 a 500.000) > 40% × 850.000 = 340.000.
+    grande = await _publicada(
+        api, criador, publicador, banco_id, nivel="secundario", contribuicao_mensal=400_000 * KZ
+    )
     todas = (await api.get("/api/v1/kixikilas", headers=cab(validado))).json()
     [item] = [i for i in todas if i["id"] == grande["id"]]
     assert (item["compativel"], item["motivo_bloqueio"]) == (False, "excede_limite")
@@ -227,7 +230,10 @@ async def test_tc05_excede_a_capacidade_mostra_os_valores(
     validado: dict[str, Any],
     banco_id: uuid.UUID,
 ) -> None:
-    a = await _publicada(api, criador, publicador, banco_id, contribuicao_mensal=200_000 * KZ)
+    # TC-03 em integração: 200.000 numa secundária; a terciária de 100.000 usa min(L) = 30%.
+    a = await _publicada(
+        api, criador, publicador, banco_id, nivel="secundario", contribuicao_mensal=200_000 * KZ
+    )
     b = await _publicada(api, criador, publicador, banco_id, contribuicao_mensal=100_000 * KZ)
     assert (await _candidatar(api, validado, a["id"])).status_code == 201
     r = await _candidatar(api, validado, b["id"])
@@ -258,8 +264,13 @@ async def test_tc04_compromisso_soma_todos_os_bancos(
             ),
             {"id": outro, "c": outro.hex[-8:]},
         )
-    a = await _publicada(api, criador, publicador, banco_id, contribuicao_mensal=150_000 * KZ)
-    b = await _publicada(api, criador, publicador, outro, contribuicao_mensal=150_000 * KZ)
+    # 200.000 + 200.000 > 340.000 (secundário), em bancos diferentes.
+    a = await _publicada(
+        api, criador, publicador, banco_id, nivel="secundario", contribuicao_mensal=200_000 * KZ
+    )
+    b = await _publicada(
+        api, criador, publicador, outro, nivel="secundario", contribuicao_mensal=200_000 * KZ
+    )
     assert (await _candidatar(api, validado, a["id"])).status_code == 201
     r = await _candidatar(api, validado, b["id"])
     assert (r.status_code, r.json()["code"]) == (422, "fora_da_capacidade")
@@ -272,14 +283,16 @@ async def test_tc05_candidaturas_em_simultaneo_nao_passam_a_capacidade(
     validado: dict[str, Any],
     banco_id: uuid.UUID,
 ) -> None:
-    # 150.000 + 150.000 > 255.000: só uma pode passar, mesmo ao mesmo tempo.
+    # 200.000 + 200.000 > 340.000 (secundário): só uma pode passar, mesmo ao mesmo tempo.
     ks = [
-        await _publicada(api, criador, publicador, banco_id, contribuicao_mensal=150_000 * KZ)
+        await _publicada(
+            api, criador, publicador, banco_id, nivel="secundario", contribuicao_mensal=200_000 * KZ
+        )
         for _ in range(3)
     ]
     respostas = await asyncio.gather(*(_candidatar(api, validado, k["id"]) for k in ks))
     assert sorted(r.status_code for r in respostas) == [201, 422, 422]
-    assert (await _capacidade(api, validado))["compromisso_global"] == 150_000 * KZ
+    assert (await _capacidade(api, validado))["compromisso_global"] == 200_000 * KZ
 
 
 async def test_tc06_a_ultima_vaga_so_vai_para_um(
@@ -412,7 +425,8 @@ async def test_cancelar_liberta_as_candidaturas(
 async def test_simulacao_do_ciclo_no_backoffice(
     api: httpx.AsyncClient, criador: dict[str, str]
 ) -> None:
-    # O03: 6 × 100.000 = 600.000; comissão 6.000 (Kixi 4.200, bancos 1.800); recebe 594.000.
+    # O03: 6 × 100.000 = 600.000; comissão 6.000 (Kixi 4.200 com o IVA de 515,79, bancos
+    # 1.800); recebe 594.000.
     r = await api.get(
         "/api/v1/admin/kixikilas/simulacao",
         headers=cab(criador),
@@ -424,6 +438,8 @@ async def test_simulacao_do_ciclo_no_backoffice(
         "parte_kixi": 4_200 * KZ,
         "parte_bancos": 1_800 * KZ,
         "liquido_beneficiario": 594_000 * KZ,
+        "iva": 51_579,  # round(420.000 × 14/114)
+        "receita_kixi": 368_421,
     }
 
 
@@ -546,3 +562,29 @@ async def test_compromisso_conta_a_participacao_viva_mesmo_com_a_reserva_liberta
             {"p": c["id"]},
         )
     assert (await _capacidade(api, validado))["compromisso_global"] == 100_000 * KZ
+
+
+# --- S4: faixas de contribuição e D-salário do banco criador (regras 6.2 e 6.3) -----------------
+
+
+async def test_criacao_valida_a_faixa_e_copia_o_dia_de_salarios(
+    api: httpx.AsyncClient, criador: dict[str, str], banco_id: uuid.UUID
+) -> None:
+    for nivel, valor in (("terciario", 100_001), ("secundario", 100_000), ("primario", 2_000_001)):
+        r = await api.post(
+            "/api/v1/admin/kixikilas",
+            headers=cab(criador),
+            json=_nova(banco_id, nivel=nivel, contribuicao_mensal=valor * KZ),
+        )
+        assert (r.status_code, r.json()["code"]) == (422, "contribuicao_fora_da_faixa"), nivel
+    # O operador já não escolhe o dia: um `dia_liquidacao` enviado é ignorado.
+    r = await api.post(
+        "/api/v1/admin/kixikilas",
+        headers=cab(criador),
+        json={
+            **_nova(banco_id, nivel="secundario", contribuicao_mensal=100_001 * KZ),
+            "dia_liquidacao": 3,
+        },
+    )
+    assert r.status_code == 201, r.text
+    assert r.json()["dia_salario"] == 25  # o do banco criador (fixture `banco_id`)

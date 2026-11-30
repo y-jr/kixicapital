@@ -68,12 +68,26 @@ def test_producao_exige_chaves_diferentes_de_32_bytes() -> None:
             chave_cifragem_campos=chave,
             chave_hmac_pesquisa=chave,
         )
+    chaves = {
+        "jwt_segredo": base64.b64encode(os.urandom(32)).decode(),
+        "chave_cifragem_campos": base64.b64encode(os.urandom(32)).decode(),
+        "chave_hmac_pesquisa": base64.b64encode(os.urandom(32)).decode(),
+    }
+    # S4: a chave do envelope da fila do gateway também é obrigatória e diferente.
+    with pytest.raises(ValidationError, match="KIXI_CHAVE_FILA_GATEWAY"):
+        _settings(ambiente="producao", sms_driver="nenhum", **chaves)
+    with pytest.raises(ValidationError, match="fila tem de ser diferente"):
+        _settings(
+            ambiente="producao",
+            sms_driver="nenhum",
+            chave_fila_gateway=chaves["jwt_segredo"],
+            **chaves,
+        )
     _settings(
         ambiente="producao",
         sms_driver="nenhum",
-        jwt_segredo=base64.b64encode(os.urandom(32)).decode(),
-        chave_cifragem_campos=base64.b64encode(os.urandom(32)).decode(),
-        chave_hmac_pesquisa=base64.b64encode(os.urandom(32)).decode(),
+        chave_fila_gateway=base64.b64encode(os.urandom(32)).decode(),
+        **chaves,
     )
 
 

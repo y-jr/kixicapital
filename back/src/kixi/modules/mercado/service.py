@@ -22,10 +22,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from kixi.config import get_settings
 from kixi.core.cifra import cifrar, decifrar
 from kixi.core.excecoes import ErroNegocio
+from kixi.core.money import formatar_kz
 from kixi.modules.auditoria.service import com_acao
-from kixi.modules.liquidacao.service import calendario, somar_dias_uteis
+from kixi.modules.elegibilidade.service import contribuicao_na_faixa_do_nivel
+from kixi.modules.liquidacao import service as liquidacao
 from kixi.modules.mercado.models import Kixikila
-from kixi.modules.onboarding.service import banco_ativo
+from kixi.modules.onboarding import service as onboarding
 from kixi.modules.parametros.service import (
     NivelMercado,
     parametros_financeiros,
@@ -41,6 +43,7 @@ __all__ = [
     "ativar",
     "bloquear",
     "cancelar",
+    "concluir",
     "criar",
     "data_fim",
     "definir_ordem",
@@ -51,7 +54,9 @@ __all__ = [
     "obter_para_candidatura",
     "por_ids",
     "publicar",
+    "reativar",
     "segredo_do_sorteio",
+    "suspender",
 ]
 
 # Antes da ordem de recebimento, a kixikila ainda pode ser cancelada (RF-MKT-06, secção 4).
@@ -91,7 +96,6 @@ class DadosKixikila:
     participantes: int
     data_inicio: date
     candidaturas_ate: date
-    dia_liquidacao: int
 
 
 def segredo_do_sorteio(kixikila: Kixikila) -> str:
@@ -101,7 +105,7 @@ def segredo_do_sorteio(kixikila: Kixikila) -> str:
     return decifrar(kixikila.segredo_sorteio_cifrado, _CAMPO_SEGREDO)
 
 
-def _validar_datas(candidaturas_ate: date, data_inicio: date, dia_liquidacao: int) -> None:
+def _validar_datas(candidaturas_ate: date, data_inicio: date, dia_salario: int) -> None:
     """O prazo das candidaturas é a partir de hoje e antes do início, e até ao primeiro D−5
     tem de haver tempo para a análise do banco e para os mandatos (revisão S3)."""
     if not _hoje() <= candidaturas_ate < data_inicio:
@@ -113,8 +117,8 @@ def _validar_datas(candidaturas_ate: date, data_inicio: date, dia_liquidacao: in
         parametros_financeiros().prazo_resposta_banco_dias_uteis
         + parametros_ordem().prazo_mandato_dias_uteis
     )
-    primeiro_d5 = calendario(data_inicio, dia_liquidacao, 1)[0].data_instrucao
-    if somar_dias_uteis(candidaturas_ate, folga) >= primeiro_d5:
+    primeiro_d5 = liquidacao.calendario(data_inicio, dia_salario, 1)[0].data_instrucao
+    if liquidacao.somar_dias_uteis(candidaturas_ate, folga) >= primeiro_d5:
         raise ErroNegocio(
             "datas_invalidas",
             f"Entre o fim das candidaturas e o primeiro débito ({primeiro_d5:%d/%m/%Y}) "
@@ -127,8 +131,8 @@ def _validar_datas(candidaturas_ate: date, data_inicio: date, dia_liquidacao: in
 
 async def criar(session: AsyncSession, operador_id: uuid.UUID, dados: DadosKixikila) -> Kixikila:
     """Rascunho. A versão dos parâmetros fica gravada (secção 6; a confirmar se deve ser a
-    da ativação). Faixas de contribuição por nível: a confirmar com a equipa Kixi (não há
-    valores nos requisitos), por isso só se exige contribuição > 0."""
+    da ativação). A contribuição tem de estar na faixa do nível (regra 6.3). O D-salário é
+    o do banco criador, copiado agora (regra 6.2): o operador já não escolhe o dia."""
     p = parametros_financeiros()
     if not p.min_participantes <= dados.participantes <= p.max_participantes:
         raise ErroNegocio(
@@ -137,11 +141,23 @@ async def criar(session: AsyncSession, operador_id: uuid.UUID, dados: DadosKixik
         )
     if dados.contribuicao_mensal <= 0:
         raise ErroNegocio("contribuicao_invalida", "A contribuição tem de ser positiva.")
-    if not 1 <= dados.dia_liquidacao <= 28:
-        raise ErroNegocio("dia_invalido", "O dia de liquidação tem de ser de 1 a 28.")
-    _validar_datas(dados.candidaturas_ate, dados.data_inicio, dados.dia_liquidacao)
-    if not await banco_ativo(session, dados.banco_criador_id):
+    if not contribuicao_na_faixa_do_nivel(dados.contribuicao_mensal, dados.nivel):
+        minimo, maximo = p.faixas_contribuicao[dados.nivel]
+        raise ErroNegocio(
+            "contribuicao_fora_da_faixa",
+            f"No nível {dados.nivel.value}, a contribuição mensal vai de {formatar_kz(minimo)} "
+            f"a {formatar_kz(maximo)}.",
+            extra={"minimo": minimo, "maximo": maximo},
+        )
+    banco = (await onboarding.bancos_por_ids(session, {dados.banco_criador_id})).get(
+        dados.banco_criador_id
+    )
+    if banco is None or not banco.ativo:
         raise ErroNegocio("banco_invalido", "Escolha um banco ativo.")
+    dia_salario = banco.dia_processamento_salarios
+    if not 1 <= dia_salario <= 31:
+        raise ErroNegocio("banco_sem_dia_salario", "O banco não tem dia de salários válido.")
+    _validar_datas(dados.candidaturas_ate, dados.data_inicio, dia_salario)
 
     kixikila = Kixikila(
         banco_criador_id=dados.banco_criador_id,
@@ -150,7 +166,7 @@ async def criar(session: AsyncSession, operador_id: uuid.UUID, dados: DadosKixik
         participantes=dados.participantes,
         data_inicio=dados.data_inicio,
         candidaturas_ate=dados.candidaturas_ate,
-        dia_liquidacao=dados.dia_liquidacao,
+        dia_salario=dia_salario,
         estado="rascunho",
         parametros_versao=p.versao,
         criada_por=operador_id,
@@ -188,7 +204,7 @@ async def publicar(
         )
     if kixikila.candidaturas_ate < _hoje():
         raise ErroNegocio("prazo_passado", "O prazo das candidaturas já passou.", status=409)
-    _validar_datas(kixikila.candidaturas_ate, kixikila.data_inicio, kixikila.dia_liquidacao)
+    _validar_datas(kixikila.candidaturas_ate, kixikila.data_inicio, kixikila.dia_salario)
     # Regra 6.4 com compromisso e revelação: o segredo fica cifrado (fora da auditoria, que
     # omite bytea) e só o SHA-256 é público. Verificado no sorteio por
     # candidaturas.ordem.compromisso_de.
@@ -258,7 +274,7 @@ async def adiar(
         )
     if data_inicio <= kixikila.data_inicio:
         raise ErroNegocio("datas_invalidas", "A nova data de início tem de ser posterior.")
-    _validar_datas(candidaturas_ate, data_inicio, kixikila.dia_liquidacao)
+    _validar_datas(candidaturas_ate, data_inicio, kixikila.dia_salario)
     async with com_acao(session, "adiar_kixikila"):
         kixikila.data_inicio = data_inicio
         kixikila.candidaturas_ate = candidaturas_ate
@@ -305,6 +321,40 @@ async def ativar(session: AsyncSession, kixikila: Kixikila) -> None:
         await session.flush()
 
 
+async def suspender(session: AsyncSession, kixikila: Kixikila) -> None:
+    """Secção 4: ativa → suspensa, com uma contribuição em falta em D0 (regra 6.5). A
+    kixikila tem de vir bloqueada. **Sem commit**. Repetir não muda nada."""
+    if kixikila.estado == "suspensa":
+        return
+    if kixikila.estado != "ativa":
+        raise ErroNegocio("estado_invalido", "Só uma kixikila ativa fica suspensa.", 409)
+    async with com_acao(session, "suspender_kixikila"):
+        kixikila.estado = "suspensa"
+        await session.flush()
+
+
+async def reativar(session: AsyncSession, kixikila: Kixikila) -> None:
+    """Secção 4: suspensa → ativa, quando o crédito em falta chega (regra 6.5). Bloqueada,
+    **sem commit**."""
+    if kixikila.estado != "suspensa":
+        return
+    async with com_acao(session, "reativar_kixikila"):
+        kixikila.estado = "ativa"
+        await session.flush()
+
+
+async def concluir(session: AsyncSession, kixikila: Kixikila) -> None:
+    """Secção 4: ativa → concluida, com o último ciclo pago e confirmado. Bloqueada, **sem
+    commit**. Quem chama liberta as reservas (candidaturas.concluir_participacoes)."""
+    if kixikila.estado == "concluida":
+        return
+    if kixikila.estado != "ativa":
+        raise ErroNegocio("estado_invalido", "Só uma kixikila ativa pode ser concluída.", 409)
+    async with com_acao(session, "concluir_kixikila"):
+        kixikila.estado = "concluida"
+        await session.flush()
+
+
 async def por_ids(session: AsyncSession, ids: set[uuid.UUID]) -> dict[uuid.UUID, Kixikila]:
     if not ids:
         return {}
@@ -343,7 +393,10 @@ async def bloquear(session: AsyncSession, kixikila_id: uuid.UUID) -> Kixikila:
     """SELECT ... FOR UPDATE da kixikila: o primeiro bloqueio de qualquer escrita sobre as
     suas candidaturas (ordem fixa: kixikila, depois participante ou participação)."""
     kixikila = await session.scalar(
-        select(Kixikila).where(Kixikila.id == kixikila_id).with_for_update()
+        select(Kixikila)
+        .where(Kixikila.id == kixikila_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
     )
     if kixikila is None:
         raise _nao_encontrada()

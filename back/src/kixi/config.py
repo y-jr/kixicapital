@@ -7,6 +7,9 @@ from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _SEGREDOS_DE_EXEMPLO = ("trocar", "gerar", "exemplo", "changeme")
+# Chave de dev da fila do gateway (docs/contrato-fila-gateway.md): igual nos dois lados para o
+# ambiente local funcionar sem configuração. Fora de dev é recusada.
+CHAVE_FILA_DEV = base64.b64encode(b"kixi-dev-chave-fila-gateway-32b!").decode("ascii")
 
 
 def _chave_32_bytes(valor: str) -> bool:
@@ -38,6 +41,14 @@ class Settings(BaseSettings):
     # os.urandom(32)).decode())"`). Em dev, qualquer texto serve (deriva-se uma chave).
     chave_cifragem_campos: SecretStr = SecretStr("trocar-em-dev")  # BI, NIF, n.º de conta
     chave_hmac_pesquisa: SecretStr = SecretStr("trocar-em-dev-hmac")  # bi_hash, numero_hash
+    # Envelope AES-256-GCM das mensagens com o gateway bancário (contrato da fila, RNF-07):
+    # 32 bytes em base64, a mesma que GATEWAY_CHAVE_FILA no gateway.
+    chave_fila_gateway: SecretStr = SecretStr(CHAVE_FILA_DEV)
+    # Contas de destino das transferências do FLG (RF-LIQ-07): JSON {"KIXI": "<conta
+    # operacional>", "<código do banco>": "<conta para a comissão>"}. Segredo (Vault).
+    # A confirmar com o banco de custódia e com cada banco. Em dev, sem valor, usa-se uma
+    # conta fictícia.
+    contas_destino: SecretStr = SecretStr("{}")
 
     # Mensagens (RF-AUT-02, RF-NOT). Fornecedor de SMS a confirmar com a equipa Kixi; em dev
     # os SMS vão para o Mailpit como e-mail, para se verem sem registar códigos em logs.
@@ -65,6 +76,13 @@ class Settings(BaseSettings):
                 raise ValueError(f"{nome} tem de ser uma chave aleatória de 32 bytes em base64")
         if len(set(segredos.values())) != len(segredos):
             raise ValueError("as chaves do JWT, da cifragem e do HMAC têm de ser diferentes")
+        fila = self.chave_fila_gateway.get_secret_value()
+        if not _chave_32_bytes(fila) or fila == CHAVE_FILA_DEV:
+            raise ValueError(
+                "KIXI_CHAVE_FILA_GATEWAY tem de ser uma chave aleatória de 32 bytes em base64"
+            )
+        if fila in segredos.values():
+            raise ValueError("a chave da fila tem de ser diferente das outras chaves")
         if self.sms_driver == "mailpit":
             raise ValueError("KIXI_SMS_DRIVER=mailpit só é permitido em dev")
         return self

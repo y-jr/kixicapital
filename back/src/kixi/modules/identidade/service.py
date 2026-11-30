@@ -59,12 +59,16 @@ __all__ = [
     "concluir_login",
     "concluir_recuperacao",
     "confirmar",
+    "confirmar_totp_operador",
+    "conta_do_participante",
     "conta_principal_mascarada",
+    "contas_mascaradas",
     "criar_operador",
     "dados_completos",
     "iniciar_login",
     "login_operador",
     "nomes_dos_participantes",
+    "numeros_de_conta",
     "pedir_confirmacao",
     "pedir_recuperacao",
     "reenviar_codigo",
@@ -683,6 +687,28 @@ async def _passo_totp_novo(redis: Redis, operador_id: uuid.UUID, passo: int) -> 
     return True
 
 
+async def confirmar_totp_operador(
+    session: AsyncSession, redis: Redis, operador_id: uuid.UUID, codigo_totp: str
+) -> None:
+    """Step-up dos operadores (ASVS V4.3): um código TOTP novo para confirmar uma operação
+    crítica já com sessão (aprovar um lote, RF-LIQ-04). O mesmo controlo de repetição do
+    login: o passo usado para entrar, ou noutra aprovação, não serve outra vez. As falhas
+    contam para o bloqueio da conta (RF-AUT-05). Faz commit só quando falha."""
+    p = parametros_autenticacao()
+    operador = await session.scalar(
+        select(Operador).where(Operador.id == operador_id).with_for_update()
+    )
+    if operador is None or not operador.ativo:
+        raise ErroNegocio("sem_permissao", "Operador inativo.", status=403)
+    if _bloqueada(operador):
+        raise _conta_bloqueada(operador)
+    passo = _passo_totp(decifrar(operador.totp_segredo_cifrado, "operador.totp"), codigo_totp)
+    if passo is None or not await _passo_totp_novo(redis, operador.id, passo):
+        if await _registar_falha(session, operador, p):
+            raise _conta_bloqueada(operador)
+        raise ErroNegocio("codigo_invalido", "Código de autenticação inválido.", status=400)
+
+
 _PAPEIS_BANCO = frozenset({Papel.BANCO_ANALISTA, Papel.BANCO_SUPERVISOR})
 _PAPEIS_KIXI = frozenset({Papel.KIXI_OPERADOR, Papel.KIXI_FINANCEIRO, Papel.KIXI_COMPLIANCE})
 
@@ -923,3 +949,37 @@ async def conta_principal_mascarada(session: AsyncSession, utilizador_id: uuid.U
     return (
         mascarar_conta(decifrar(conta.numero_cifrado, "conta_bancaria.numero")) if conta else None
     )
+
+
+# --- Contas para as instruções da CLKC (RF-LIQ-01, 03) ----------------------------------------
+
+
+async def conta_do_participante(
+    session: AsyncSession, utilizador_id: uuid.UUID, banco_id: uuid.UUID
+) -> uuid.UUID | None:
+    """A conta do participante no banco que o validou (a do mandato): a principal, se houver
+    mais do que uma nesse banco."""
+    return await session.scalar(
+        select(ContaBancaria.id)
+        .where(ContaBancaria.utilizador_id == utilizador_id, ContaBancaria.banco_id == banco_id)
+        .order_by(ContaBancaria.principal.desc(), ContaBancaria.criado_em)
+        .limit(1)
+    )
+
+
+async def numeros_de_conta(
+    session: AsyncSession, conta_ids: set[uuid.UUID]
+) -> dict[uuid.UUID, str]:
+    """Os números em claro, **só** para o envelope cifrado do lote (regra 7): nunca para
+    logs, respostas da API nem auditoria."""
+    if not conta_ids:
+        return {}
+    contas = await session.scalars(select(ContaBancaria).where(ContaBancaria.id.in_(conta_ids)))
+    return {c.id: decifrar(c.numero_cifrado, "conta_bancaria.numero") for c in contas}
+
+
+async def contas_mascaradas(
+    session: AsyncSession, conta_ids: set[uuid.UUID]
+) -> dict[uuid.UUID, str]:
+    """0040 •••• 8901 (detalhe do lote no backoffice, O05)."""
+    return {i: mascarar_conta(n) for i, n in (await numeros_de_conta(session, conta_ids)).items()}

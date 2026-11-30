@@ -19,6 +19,7 @@ from kixi.modules.liquidacao.service import (
     ciclos_da_kixikila,
     liquido_do_beneficiario,
     simular_ciclo,
+    utilizadores_com_incumprimento,
 )
 from kixi.modules.mercado import service
 from kixi.modules.onboarding.service import nomes_dos_bancos, salario_validado_vigente
@@ -45,7 +46,7 @@ class KixikilaResumo(BaseModel):
     recebes: int  # cabeça − 1% (regra 6.1)
     compativel: bool
     motivo_bloqueio: str | None = None  # RF-MKT-05
-    capacidade_disponivel: int  # no nível da kixikila, antes de te candidatares
+    capacidade_disponivel: int  # min(L) × S − G, antes de te candidatares (regra 6.3)
     minha_candidatura: UUID | None = None
     minha_candidatura_estado: str | None = None
     # Regra 6.4: SHA-256 do segredo do sorteio, publicado antes do sorteio (revisão S3).
@@ -62,13 +63,17 @@ async def _resumos(
     bancos = await nomes_dos_bancos(session, {k.banco_criador_id for k in kixikilas})
     salario = await salario_validado_vigente(session, utilizador_id)
     compromisso = await candidaturas.compromisso_global(session, utilizador_id)
+    incumprimento = bool(await utilizadores_com_incumprimento(session, {utilizador_id}))
     resumos = []
     for k in kixikilas:
+        # Regra 6.3: min(L) entre o nível desta kixikila e os níveis em que já participa.
         resultado = verificar_candidatura(
             salario_validado=salario,
-            compromisso_atual=compromisso,
+            compromisso_atual=compromisso.total,
             contribuicao=k.contribuicao_mensal,
             nivel=NivelMercado(k.nivel),
+            niveis_atuais=compromisso.niveis,
+            incumprimento_reportado=incumprimento,
         )
         minha = minhas.get(k.id)
         resumos.append(
@@ -135,7 +140,7 @@ class NovaKixikila(BaseModel):
     participantes: int = Field(ge=2, le=12)  # o limite real vem dos parâmetros
     data_inicio: date
     candidaturas_ate: date
-    dia_liquidacao: int = Field(ge=1, le=28)
+    # S4 (regra 6.2): o dia já não se escolhe; é o D-salário do banco criador.
 
 
 class KixikilaAdmin(BaseModel):
@@ -149,7 +154,7 @@ class KixikilaAdmin(BaseModel):
     candidaturas: int  # vivas
     data_inicio: date
     candidaturas_ate: date
-    dia_liquidacao: int
+    dia_salario: int  # D-salário do banco criador; D0 = este dia + 2 dias úteis (regra 6.2)
     estado: str
     criada_por: UUID
     publicada_por: UUID | None
@@ -178,7 +183,7 @@ async def _admin(session: AsyncSession, kixikilas: list[service.Kixikila]) -> li
             candidaturas=ocupadas.get(k.id, 0),
             data_inicio=k.data_inicio,
             candidaturas_ate=k.candidaturas_ate,
-            dia_liquidacao=k.dia_liquidacao,
+            dia_salario=k.dia_salario,
             estado=k.estado,
             criada_por=k.criada_por,
             publicada_por=k.publicada_por,
@@ -207,9 +212,11 @@ async def listar_admin(
 class Simulacao(BaseModel):
     cabeca: int
     comissao: int
-    parte_kixi: int
+    parte_kixi: int  # K, com o IVA incluído (regra 6.1)
     parte_bancos: int
     liquido_beneficiario: int
+    iva: int  # IVA contido em K: round(K × 14/114) (questão 10)
+    receita_kixi: int  # K − IVA
 
 
 @router.get("/admin/kixikilas/simulacao")
@@ -236,7 +243,6 @@ async def criar(nova: NovaKixikila, user: OperadorKixi, session: Sessao) -> Kixi
             participantes=nova.participantes,
             data_inicio=nova.data_inicio,
             candidaturas_ate=nova.candidaturas_ate,
-            dia_liquidacao=nova.dia_liquidacao,
         ),
     )
     [admin] = await _admin(session, [kixikila])

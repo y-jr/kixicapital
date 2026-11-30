@@ -8,6 +8,33 @@
 | `0004_validacao_bancaria` | S1 | `validacao_bancaria`: uma pendente por participante, CHECKs de aprovação/rejeição, decisão imutável (RF-ONB) |
 | `0005_mercado_e_candidaturas` | S2 | `kixikila` (sequência das referências, quatro olhos), `participacao` (uma viva por pessoa e kixikila), `reserva_capacidade` (FK composta para o dono) |
 | `0006_ordem_de_recebimento` | S3 | `ciclo` (calendário); compromisso e segredo cifrado do sorteio, ordem, prazo dos mandatos e ativação na `kixikila`; decisão e mandato (versão e SHA-256 do texto) na `participacao`; CHECKs por estado; triggers `kixikila_sorteio_imutavel` (compromisso, semente, calendário e estado sem recuo), `participacao_ordem_imutavel` (dono, preferências, posição, mandato) e `ciclo_imutavel` (datas e beneficiário; não se apaga) |
+| `0007_liquidacao` | S4 | `kixikila.dia_liquidacao` → `dia_salario` (cópia do D-salário do banco criador, regra 6.2); conta fixa `iva_a_pagar`; UNIQUE `participacao (id, banco_id)`; `contribuicao`, `lote`, `instrucao`, `ficheiro_bancario`, `excecao`, `excecao_evento` com CHECKs por estado e os triggers abaixo |
+
+## Regras que a BD garante (0007, CLKC)
+
+1. **Instruções** (`instrucao_proteger`): valor, conta, destino, referência, chave, lote e
+   finalidade nunca mudam; o estado só avança (`pendente → enviada → executada | recusada`,
+   `pendente | recusada → revogada`; numa contribuição, `recusada → executada`, o banco cobre
+   até D0); não se apagam. `referencia` `[A-Z0-9]{1,35}` única para sempre; `chave` semântica
+   única entre as não revogadas (`ux_instrucao_chave_ativa`).
+2. **Lotes** (`lote_proteger`): banco, tipo, data, total, registos e autor nunca mudam; a
+   aprovação, depois de dada, também não; o estado só avança (`gerado → aprovado | recusado`,
+   `aprovado → enviado | rejeitado`, `enviado → concluido`). Quatro olhos por CHECK
+   (`ck_lote_quatro_olhos`: `aprovado_por <> gerado_por_operador_id`).
+3. **Total do lote** (`lote_total_confere`, constraint trigger diferido em `lote` e
+   `instrucao`): no COMMIT, as instruções de cada lote somam o total e são tantas como os
+   registos. Acrescentar uma instrução a um lote fechado faz falhar o COMMIT.
+4. **Estados sem recuo**: `ciclo` (`agendado → em_cobranca → reconciliado → pago → fechado`;
+   `em_cobranca → suspenso → reconciliado`; `agendado → cancelado`), `contribuicao`
+   (`pendente → creditada | falha`, `falha → creditada`) e `excecao`
+   (`aberta → escalada → resolvida`); na `kixikila`, `concluida` é final.
+5. **Só de acrescento**: `ficheiro_bancario` (SHA-256 único: reimportar é um no-op, TC-09) e
+   `excecao_evento` (a cronologia do O07).
+6. **Exceções**: `chave` semântica única entre as não resolvidas (`ux_excecao_chave_aberta`):
+   um job reexecutado não abre a mesma exceção duas vezes.
+7. Todos os triggers `trg_*` são ENABLE ALWAYS; a auditoria omite as notas (`nota`,
+   `nota_resolucao`), que são texto livre dos operadores.
+8. O `downgrade` da 0007 só apaga a conta `iva_a_pagar` se não tiver lançamentos.
 
 ## Regras que a BD garante (0001)
 

@@ -20,8 +20,11 @@ router = APIRouter(tags=["elegibilidade"])
 class Capacidade(BaseModel):
     salario_validado: int
     compromisso_global: int
+    # Regra 6.3: min(L) × S, com L o mais restritivo entre o nível e os níveis em que já
+    # participa (`niveis_comprometidos`).
     capacidade_por_nivel: dict[NivelMercado, int]
     disponivel_por_nivel: dict[NivelMercado, int]
+    niveis_comprometidos: list[NivelMercado]
 
 
 @router.get("/me/capacidade")
@@ -34,10 +37,15 @@ async def minha_capacidade(
     utilizador_id = uuid.UUID(user["sub"])
     salario = await salario_validado_vigente(session, utilizador_id) or 0
     compromisso = await compromisso_global(session, utilizador_id)
-    por_nivel = {n: int(c) for n, c in capacidade_por_nivel(salario).items()} if salario else {}
+    por_nivel = (
+        {n: int(c) for n, c in capacidade_por_nivel(salario, compromisso.niveis).items()}
+        if salario
+        else {}
+    )
     return Capacidade(
         salario_validado=salario,
-        compromisso_global=compromisso,
+        compromisso_global=compromisso.total,
         capacidade_por_nivel=por_nivel,
-        disponivel_por_nivel={n: max(c - compromisso, 0) for n, c in por_nivel.items()},
+        disponivel_por_nivel={n: max(c - compromisso.total, 0) for n, c in por_nivel.items()},
+        niveis_comprometidos=sorted(compromisso.niveis),
     )
