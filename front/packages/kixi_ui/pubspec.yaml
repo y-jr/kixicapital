@@ -11,6 +11,7 @@ resolution: workspace
 dependencies:
   flutter:
     sdk: flutter
+  flutter_svg: ^2.5.1
   intl: ^0.20.3
 
 dev_dependencies:
@@ -21,6 +22,9 @@ dev_dependencies:
 # Plus Jakarta Sans (SIL OFL 1.1, fonts/OFL.txt), de github.com/tokotype/PlusJakartaSans.
 # Nas apps usa-se como 'packages/kixi_ui/PlusJakartaSans' (KixiTema.fonte).
 flutter:
+  # Cópias exatas de docs/identidade/logos (regra 11; test/logo_test.dart verifica-o).
+  assets:
+    - assets/logos/
   fonts:
     - family: PlusJakartaSans
       fonts:

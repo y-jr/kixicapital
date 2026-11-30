@@ -1,0 +1,122 @@
+"""PostgreSQL e Redis reais em contentores (Testcontainers); a BD é migrada com o Alembic.
+
+Um contentor de cada por sessão de testes. As tabelas do razão e da auditoria são só de acrescento,
+por isso os testes não limpam dados: cada um cria os seus registos com ids novos.
+"""
+
+import uuid
+from collections.abc import AsyncIterator, Iterator
+from pathlib import Path
+
+import httpx
+import pytest
+from alembic import command
+from alembic.config import Config
+from redis.asyncio import Redis
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
+from sqlalchemy.pool import NullPool
+from testcontainers.postgres import PostgresContainer
+from testcontainers.redis import RedisContainer
+
+from kixi.core.db import SessaoKixi, get_session, uuid7
+from kixi.core.redis_cliente import get_redis
+from kixi.main import create_app
+from kixi.modules.notificacoes.service import MensageiroMemoria, get_mensageiro
+
+RAIZ_BACK = Path(__file__).resolve().parents[2]
+IMAGEM_POSTGRES = "postgres:16-alpine"  # as mesmas do docker-compose.yml
+IMAGEM_REDIS = "redis:7-alpine"
+
+
+def config_alembic(url: str) -> Config:
+    cfg = Config(str(RAIZ_BACK / "alembic.ini"))
+    cfg.set_main_option("script_location", str(RAIZ_BACK / "migrations"))
+    cfg.set_main_option("sqlalchemy.url", url)
+    return cfg
+
+
+@pytest.fixture(scope="session")
+def url_bd() -> Iterator[str]:
+    with PostgresContainer(IMAGEM_POSTGRES, driver="asyncpg") as postgres:
+        url = postgres.get_connection_url()
+        command.upgrade(config_alembic(url), "head")
+        yield url
+
+
+@pytest.fixture
+def alembic_cfg(url_bd: str) -> Config:
+    return config_alembic(url_bd)
+
+
+@pytest.fixture
+async def engine(url_bd: str) -> AsyncIterator[AsyncEngine]:
+    # NullPool: cada teste corre no seu próprio event loop, não se partilham ligações.
+    eng = create_async_engine(url_bd, poolclass=NullPool)
+    yield eng
+    await eng.dispose()
+
+
+@pytest.fixture(scope="session")
+def url_redis() -> Iterator[str]:
+    with RedisContainer(IMAGEM_REDIS) as contentor:
+        host = contentor.get_container_host_ip()
+        yield f"redis://{host}:{contentor.get_exposed_port(6379)}/0"
+
+
+@pytest.fixture
+async def redis(url_redis: str) -> AsyncIterator[Redis]:
+    cliente = Redis.from_url(url_redis, decode_responses=True)
+    await cliente.flushdb()  # limites e códigos não passam de um teste para outro
+    yield cliente
+    await cliente.aclose()
+
+
+@pytest.fixture
+def mensageiro() -> MensageiroMemoria:
+    return MensageiroMemoria()
+
+
+@pytest.fixture
+async def api(
+    engine: AsyncEngine, redis: Redis, mensageiro: MensageiroMemoria
+) -> AsyncIterator[httpx.AsyncClient]:
+    """A app real, com a BD, o Redis e o mensageiro dos testes."""
+    app = create_app()
+    sessoes = async_sessionmaker(engine, expire_on_commit=False, sync_session_class=SessaoKixi)
+
+    async def _sessao() -> AsyncIterator[AsyncSession]:
+        async with sessoes() as session:
+            yield session
+
+    async def _redis() -> Redis:
+        return redis
+
+    async def _mensageiro() -> MensageiroMemoria:
+        return mensageiro
+
+    app.dependency_overrides[get_session] = _sessao
+    app.dependency_overrides[get_redis] = _redis
+    app.dependency_overrides[get_mensageiro] = _mensageiro
+    transporte = httpx.ASGITransport(app=app, client=("10.9.8.7", 50000))
+    async with httpx.AsyncClient(transport=transporte, base_url="http://kixi.test") as cliente:
+        yield cliente
+
+
+@pytest.fixture
+async def banco_id(engine: AsyncEngine) -> uuid.UUID:
+    banco = uuid7()
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO banco (id, codigo, nome, dia_processamento_salarios, custodia_flg,"
+                " ativo) VALUES (:id, :codigo, 'Banco Teste', 25, false, true)"
+            ),
+            {"id": banco, "codigo": banco.hex[-8:]},
+        )
+    return banco

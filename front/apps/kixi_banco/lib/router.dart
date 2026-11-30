@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:kixi_core/kixi_core.dart';
 import 'package:kixi_ui/kixi_ui.dart';
 
 import 'features/auth/entrar_pagina.dart';
@@ -26,11 +27,45 @@ const destinos = [
   ),
 ];
 
-// TODO(auth): redirecionar para /entrar quando não houver sessão válida.
+/// Sem sessão de um operador de banco, só o B01; com sessão, o B01 leva às validações.
+String? redirecionar(AsyncValue<Utilizador?> sessao, Uri uri) {
+  final caminho = uri.path;
+  if (sessao.isLoading && !sessao.hasValue) {
+    return caminho == '/a-carregar'
+        ? null
+        : Uri(
+            path: '/a-carregar',
+            queryParameters: {'para': uri.toString()},
+          ).toString();
+  }
+  final entrou = papeisDoBanco.contains(sessao.value?.papel);
+  if (caminho == '/a-carregar') {
+    final destino = uri.queryParameters['para'];
+    if (entrou && destino != null && destino != '/entrar') return destino;
+    return entrou ? '/validacoes' : '/entrar';
+  }
+  if (!entrou && caminho != '/entrar') return '/entrar';
+  if (entrou && caminho == '/entrar') return '/validacoes';
+  return null;
+}
+
 final routerProvider = Provider<GoRouter>((ref) {
+  final mudou = ValueNotifier<int>(0);
+  ref
+    ..listen(utilizadorAtualProvider, (_, _) => mudou.value++)
+    ..onDispose(mudou.dispose);
+
   return GoRouter(
     initialLocation: '/validacoes',
+    refreshListenable: mudou,
+    redirect: (context, state) =>
+        redirecionar(ref.read(utilizadorAtualProvider), state.uri),
     routes: [
+      GoRoute(
+        path: '/a-carregar',
+        builder: (_, _) =>
+            const Scaffold(body: Center(child: KixiLogo(altura: 40))),
+      ),
       GoRoute(path: '/entrar', builder: (_, _) => const EntrarPagina()),
       ShellRoute(
         builder: (context, state, child) => KixiShell(
@@ -38,6 +73,14 @@ final routerProvider = Provider<GoRouter>((ref) {
           destinos: destinos,
           caminhoAtual: state.uri.path,
           aoNavegar: context.go,
+          acoes: [
+            IconButton(
+              tooltip: 'Terminar sessão',
+              icon: const Icon(Icons.logout),
+              onPressed: () =>
+                  ref.read(utilizadorAtualProvider.notifier).sair(),
+            ),
+          ],
           child: child,
         ),
         routes: [

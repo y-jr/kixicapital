@@ -2,6 +2,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from kixi.config import get_settings
+from kixi.core.contexto import CABECALHO_CORRELACAO, MiddlewareContexto
 from kixi.core.errors import registar_handlers
 from kixi.modules.auditoria import api as auditoria
 from kixi.modules.candidaturas import api as candidaturas
@@ -30,7 +31,10 @@ def create_app() -> FastAPI:
         allow_origins=settings.cors_origens,
         allow_methods=["*"],
         allow_headers=["*"],
+        expose_headers=[CABECALHO_CORRELACAO],
     )
+    # Adicionado depois do CORS, fica por fora: o contexto existe em todo o pedido.
+    app.add_middleware(MiddlewareContexto)
     registar_handlers(app)
 
     for modulo in (identidade, onboarding, mercado, candidaturas, elegibilidade, liquidacao,

@@ -2,7 +2,7 @@ import uuid
 from datetime import date
 from typing import Any
 
-from sqlalchemy import ForeignKey, String, UniqueConstraint
+from sqlalchemy import CheckConstraint, ForeignKey, String, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -10,10 +10,21 @@ from kixi.core.db import Base, ComDatas, ComId
 
 
 class Parametro(ComId, ComDatas, Base):
-    """Taxas, limites, prazos, níveis e feriados, versionados (RF-BKO-03)."""
+    """Taxas, limites, prazos, níveis e feriados, versionados (RF-BKO-03).
+
+    Uma versão aprovada é imutável: a migração inicial cria um trigger que recusa UPDATE
+    e DELETE quando `aprovado_por` está preenchido. Mudar um valor é criar uma versão nova.
+    """
 
     __tablename__ = "parametro"
-    __table_args__ = (UniqueConstraint("chave", "versao"),)
+    __table_args__ = (
+        UniqueConstraint("chave", "versao"),
+        # Quatro olhos (regra 6): quem propõe não aprova.
+        CheckConstraint(
+            "aprovado_por IS NULL OR aprovado_por <> proposto_por",
+            name="quatro_olhos",
+        ),
+    )
 
     chave: Mapped[str] = mapped_column(String(80))
     versao: Mapped[int]

@@ -1,3 +1,10 @@
+"""Contratos da API de conta e autenticação (secção 11, RF-AUT).
+
+Os segredos (palavra-passe, códigos, tokens) vão sempre no corpo do pedido, nunca na query
+string, que fica nos logs dos proxies. A validação fina (telefone, BI, idade, política da
+palavra-passe) é feita no domínio, com mensagens próprias; aqui só os limites de tamanho.
+"""
+
 from datetime import date
 from uuid import UUID
 
@@ -7,31 +14,64 @@ from pydantic import BaseModel, EmailStr, Field, SecretStr
 class RegistoPedido(BaseModel):
     nome_completo: str = Field(min_length=3, max_length=200)
     data_nascimento: date
-    bilhete_identidade: str = Field(pattern=r"^\d{9}[A-Z]{2}\d{3}$")
-    nif: str = Field(min_length=9, max_length=14)
-    telefone: str = Field(pattern=r"^\+?244?\d{9}$")
+    bilhete_identidade: str = Field(min_length=14, max_length=20)  # 004718263LA041
+    nif: str = Field(min_length=9, max_length=14)  # formato a confirmar
+    telefone: str = Field(min_length=9, max_length=20)
     email: EmailStr
     banco_id: UUID
-    numero_conta: str = Field(pattern=r"^\d{6,25}$")
-    palavra_passe: SecretStr = Field(min_length=8)
-    aceita_termos_versao: str  # RF-AUT-06
+    numero_conta: str = Field(min_length=6, max_length=34)  # formato a confirmar
+    palavra_passe: SecretStr = Field(max_length=256)
+    # RF-AUT-06: os três consentimentos do mockup 05 são obrigatórios.
+    aceita_termos_versao: str = Field(min_length=1, max_length=20)
     aceita_partilha_com_banco: bool
     aceita_debito_autorizado: bool
 
 
+class RegistoResposta(BaseModel):
+    utilizador_id: UUID
+    desafio_id: UUID  # OTP enviado por SMS para verificar o telefone (RF-AUT-02)
+    reenviar_em_segundos: int
+
+
 class OtpVerificar(BaseModel):
-    canal: str = Field(pattern="^(sms|email)$")
+    desafio_id: UUID
     codigo: str = Field(pattern=r"^\d{6}$")
 
 
+class OtpReenviar(BaseModel):
+    desafio_id: UUID
+
+
+class ReenvioResposta(BaseModel):
+    reenviar_em_segundos: int
+
+
+class EmailVerificar(BaseModel):
+    token: str = Field(min_length=20, max_length=100)
+
+
 class LoginPedido(BaseModel):
-    identificador: str  # e-mail ou telefone
-    palavra_passe: SecretStr
+    identificador: str = Field(min_length=3, max_length=254)  # e-mail ou telefone
+    palavra_passe: SecretStr = Field(max_length=256)
 
 
 class DesafioDoisFatores(BaseModel):
     desafio_id: UUID
-    metodo: str  # totp | sms
+    metodo: str  # sms (participantes); totp é o dos operadores
+    reenviar_em_segundos: int
+
+
+class DoisFatoresPedido(BaseModel):
+    desafio_id: UUID
+    codigo: str = Field(pattern=r"^\d{6}$")
+
+
+class LoginOperadorPedido(BaseModel):
+    """Mockup B01: e-mail institucional, palavra-passe e código TOTP no mesmo passo."""
+
+    email: EmailStr
+    palavra_passe: SecretStr = Field(max_length=256)
+    codigo_totp: str = Field(pattern=r"^\d{6}$")
 
 
 class Tokens(BaseModel):
@@ -41,8 +81,23 @@ class Tokens(BaseModel):
     expira_em_segundos: int
 
 
+class RefreshPedido(BaseModel):
+    refresh_token: str = Field(min_length=20, max_length=200)
+
+
 class RecuperarPedido(BaseModel):
-    identificador: str
+    identificador: str = Field(min_length=3, max_length=254)
+
+
+class RecuperarResposta(BaseModel):
+    desafio_id: UUID
+    reenviar_em_segundos: int
+
+
+class RecuperarConcluir(BaseModel):
+    desafio_id: UUID
+    codigo: str = Field(pattern=r"^\d{6}$")
+    nova_palavra_passe: SecretStr = Field(max_length=256)
 
 
 class Perfil(BaseModel):

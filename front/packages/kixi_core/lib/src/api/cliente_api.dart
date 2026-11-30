@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 
 import 'package:dio/dio.dart';
@@ -7,30 +8,62 @@ import '../config.dart';
 import 'problema_api.dart';
 
 /// Cliente HTTP da API. Acrescenta o token, a chave de idempotência nas escritas
-/// financeiras (RNF-11) e converte erros em [ProblemaApi].
+/// financeiras (RNF-11), renova a sessão quando o token de acesso expira (RNF-08) e
+/// converte erros em [ProblemaApi].
 class ClienteApi {
-  ClienteApi({required KixiConfig config, required this.sessao, Dio? dio})
-    : _dio = dio ?? Dio(BaseOptions(baseUrl: config.baseApiV1)) {
+  ClienteApi({
+    required KixiConfig config,
+    required this.sessao,
+    Dio? dio,
+    this.aoTerminarSessao,
+  }) : _dio = dio ?? Dio(BaseOptions(baseUrl: config.baseApiV1)),
+       _origemApi = Uri.parse(config.baseApiV1).origin {
     _dio.options
       ..connectTimeout = const Duration(seconds: 15)
       ..receiveTimeout = const Duration(seconds: 30);
     _dio.interceptors.add(
       InterceptorsWrapper(
         onRequest: (opcoes, handler) async {
-          final token = await sessao.tokenAcesso();
-          if (token != null) opcoes.headers['Authorization'] = 'Bearer $token';
+          // O token só vai para a API: nunca para um URL absoluto de outro host (ex.: um
+          // ficheiro pré-assinado do MinIO).
+          if (!_eAutenticacao(opcoes.path) && opcoes.uri.origin == _origemApi) {
+            final token = await sessao.tokenAcesso();
+            if (token != null) {
+              opcoes.headers['Authorization'] = 'Bearer $token';
+            }
+          }
           handler.next(opcoes);
         },
-        onError: (erro, handler) {
+        onError: (erro, handler) async {
           final resposta = erro.response;
+          final opcoes = erro.requestOptions;
+          if (resposta?.statusCode == 401 &&
+              !_eAutenticacao(opcoes.path) &&
+              opcoes.extra['kixi.repetido'] != true) {
+            final novo = await _renovarUmaVez(
+              opcoes.headers['Authorization'] as String?,
+            );
+            if (novo != null) {
+              opcoes
+                ..headers['Authorization'] = 'Bearer $novo'
+                ..extra['kixi.repetido'] = true;
+              try {
+                handler.resolve(await _dio.fetch<dynamic>(opcoes));
+              } on DioException catch (e) {
+                handler.next(e);
+              }
+              return;
+            }
+          }
           if (resposta != null) {
             handler.reject(
               DioException(
-                requestOptions: erro.requestOptions,
+                requestOptions: opcoes,
                 response: resposta,
                 error: ProblemaApi.deJson(
                   resposta.statusCode ?? 0,
                   resposta.data,
+                  retryAfter: resposta.headers.value('retry-after'),
                 ),
               ),
             );
@@ -43,8 +76,17 @@ class ClienteApi {
   }
 
   final Dio _dio;
+  final String _origemApi;
   final ArmazenamentoSessao sessao;
+
+  /// Chamado quando a sessão deixa de ser renovável (refresh expirado ou revogado).
+  void Function()? aoTerminarSessao;
+
   static final _aleatorio = Random.secure();
+  Future<String?>? _renovacaoEmCurso;
+
+  /// Os pedidos de autenticação não levam token nem tentam renovar a sessão.
+  static bool _eAutenticacao(String caminho) => caminho.startsWith('/auth/');
 
   Future<T> obter<T>(String caminho, {Map<String, dynamic>? query}) =>
       _executar(() => _dio.get<T>(caminho, queryParameters: query));
@@ -73,6 +115,45 @@ class ClienteApi {
     (_) => _aleatorio.nextInt(256).toRadixString(16).padLeft(2, '0'),
   ).join();
 
+  /// Uma só renovação de cada vez: o backend trata dois refresh em paralelo com o mesmo
+  /// token como reutilização e termina a sessão. Os pedidos que falham em simultâneo
+  /// esperam pela mesma renovação.
+  Future<String?> _renovarUmaVez(String? autorizacaoUsada) async {
+    // Se o token guardado já não é o que falhou, outra renovação já o trocou: repete-se o
+    // pedido com o novo, sem gastar o refresh outra vez.
+    final atual = await sessao.tokenAcesso();
+    if (atual != null && autorizacaoUsada != 'Bearer $atual') return atual;
+    return _renovacaoEmCurso ??= _renovar().whenComplete(
+      () => _renovacaoEmCurso = null,
+    );
+  }
+
+  Future<String?> _renovar() async {
+    final refresh = await sessao.tokenRefresh();
+    if (refresh == null) return null;
+    try {
+      final resposta = await _dio.post<Map<String, dynamic>>(
+        '/auth/refresh',
+        data: {'refresh_token': refresh},
+      );
+      final dados = resposta.data!;
+      final acesso = dados['access_token'] as String;
+      await sessao.guardar(
+        acesso: acesso,
+        refresh: dados['refresh_token'] as String,
+      );
+      return acesso;
+    } on DioException catch (e) {
+      // Só um refresh recusado termina a sessão. Sem rede, 429 ou 5xx (ex.: durante um
+      // deploy na VPS) a sessão mantém-se e a próxima tentativa renova.
+      if (const {400, 401, 403}.contains(e.response?.statusCode)) {
+        await sessao.terminar();
+        aoTerminarSessao?.call();
+      }
+      return null;
+    }
+  }
+
   Future<T> _executar<T>(Future<Response<T>> Function() pedido) async {
     try {
       final resposta = await pedido();
@@ -80,6 +161,7 @@ class ClienteApi {
     } on DioException catch (e) {
       final erro = e.error;
       if (erro is ProblemaApi) throw erro;
+      if (e.response == null) throw ProblemaApi.semLigacao;
       rethrow;
     }
   }

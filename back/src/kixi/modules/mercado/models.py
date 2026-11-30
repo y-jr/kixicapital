@@ -10,8 +10,8 @@ from kixi.core.db import Base, ComDatas, ComId
 class Kixikila(ComId, ComDatas, Base):
     __tablename__ = "kixikila"
     __table_args__ = (
-        CheckConstraint("participantes BETWEEN 2 AND 6", name="ck_kixikila_participantes"),
-        CheckConstraint("contribuicao_mensal > 0", name="ck_kixikila_contribuicao"),
+        CheckConstraint("participantes BETWEEN 2 AND 6", name="participantes"),
+        CheckConstraint("contribuicao_mensal > 0", name="contribuicao"),
     )
 
     referencia: Mapped[str] = mapped_column(String(12), unique=True)  # ex.: K-1029

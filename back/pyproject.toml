@@ -14,6 +14,7 @@ dependencies = [
     "celery[redis]>=5.4",
     "redis>=5.0",
     "argon2-cffi>=23.1",
+    "cryptography>=43",  # AES-256-GCM da cifragem por campo (RNF-07)
     "pyjwt>=2.9",
     "pyotp>=2.9",
     "httpx>=0.27",
@@ -51,6 +52,8 @@ testpaths = ["tests"]
 pythonpath = ["src"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
+# `pytest -q` corre só os testes rápidos; os de integração (Docker) correm com `-m integration`.
+addopts = ["-m", "not integration"]
 markers = [
     "integration: precisa de PostgreSQL/Redis (Testcontainers)",
     "ciclo: ciclo completo simulado com relógio controlado",
@@ -71,6 +74,7 @@ ignore = [
 
 [tool.ruff.lint.per-file-ignores]
 "src/kixi/modules/*/schemas.py" = ["S105"]  # token_type = "bearer" não é segredo
+"migrations/versions/*.py" = ["S608"]  # DDL montada só com constantes do próprio módulo
 
 [tool.mypy]
 python_version = "3.12"
@@ -91,8 +95,10 @@ source_modules = [
     "kixi.modules.liquidacao.domain",
     "kixi.modules.elegibilidade.domain",
     "kixi.modules.candidaturas.ordem",
+    "kixi.modules.identidade.domain",
+    "kixi.modules.parametros.domain",
 ]
-forbidden_modules = ["fastapi", "sqlalchemy", "celery"]
+forbidden_modules = ["fastapi", "sqlalchemy", "celery", "redis"]
 
 [[tool.importlinter.contracts]]
 name = "Módulos só se usam pela camada service"

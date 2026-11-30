@@ -1,10 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:kixi_core/kixi_core.dart';
 import 'package:kixi_ui/kixi_ui.dart';
 
+import 'features/auth/boas_vindas_pagina.dart';
+import 'features/auth/codigo_pagina.dart';
 import 'features/auth/entrar_pagina.dart';
+import 'features/auth/recuperar_pagina.dart';
 import 'features/auth/registo_pagina.dart';
+import 'features/auth/verificar_email_pagina.dart';
 import 'features/carteira/carteira_pagina.dart';
 import 'features/mercado/mercado_pagina.dart';
 import 'features/ordens/ordens_pagina.dart';
@@ -33,13 +38,87 @@ const destinos = [
   ),
 ];
 
-// TODO(auth): redirecionar para /entrar quando não houver sessão válida.
+/// Rotas abertas sem sessão (mockups 01 a 05, recuperação, verificação do e-mail).
+const _publicas = [
+  '/',
+  '/entrar',
+  '/registo',
+  '/recuperar',
+  '/verificar-email',
+];
+
+bool _publica(String caminho) => _publicas.any(
+  (p) => caminho == p || (p != '/' && caminho.startsWith('$p/')),
+);
+
+/// Sem sessão, só as rotas públicas; com sessão, as rotas de entrada levam ao mercado
+/// (o ecrã 06, validação bancária, é do S1). A verificação do e-mail serve aos dois.
+String? redirecionar(AsyncValue<Utilizador?> sessao, Uri uri) {
+  final caminho = uri.path;
+  if (sessao.isLoading && !sessao.hasValue) {
+    return caminho == '/a-carregar'
+        ? null
+        : Uri(
+            path: '/a-carregar',
+            queryParameters: {'para': uri.toString()},
+          ).toString();
+  }
+  final entrou = sessao.value?.papel == Papel.participante;
+  if (caminho == '/a-carregar') {
+    final destino = uri.queryParameters['para'];
+    if (destino != null && destino != '/a-carregar') {
+      return redirecionar(sessao, Uri.parse(destino)) ?? destino;
+    }
+    return entrou ? '/mercado' : '/';
+  }
+  if (caminho == '/verificar-email') return null;
+  if (!entrou && !_publica(caminho)) return '/';
+  if (entrou && _publica(caminho)) return '/mercado';
+  return null;
+}
+
 final routerProvider = Provider<GoRouter>((ref) {
+  final mudou = ValueNotifier<int>(0);
+  ref
+    ..listen(utilizadorAtualProvider, (_, _) => mudou.value++)
+    ..onDispose(mudou.dispose);
+
   return GoRouter(
     initialLocation: '/mercado',
+    refreshListenable: mudou,
+    redirect: (context, state) =>
+        redirecionar(ref.read(utilizadorAtualProvider), state.uri),
     routes: [
-      GoRoute(path: '/entrar', builder: (_, _) => const EntrarPagina()),
-      GoRoute(path: '/registo', builder: (_, _) => const RegistoPagina()),
+      GoRoute(
+        path: '/a-carregar',
+        builder: (_, _) =>
+            const Scaffold(body: Center(child: KixiLogo(altura: 40))),
+      ),
+      GoRoute(path: '/', builder: (_, _) => const BoasVindasPagina()),
+      GoRoute(
+        path: '/entrar',
+        builder: (_, state) => EntrarPagina(aviso: state.extra as String?),
+        routes: [_rotaCodigo],
+      ),
+      GoRoute(
+        path: '/registo',
+        builder: (_, _) => const RegistoPagina(),
+        routes: [_rotaCodigo],
+      ),
+      GoRoute(
+        path: '/recuperar',
+        builder: (_, _) => const RecuperarPagina(),
+        routes: [_rotaCodigo],
+      ),
+      GoRoute(
+        path: '/verificar-email',
+        builder: (_, state) => VerificarEmailPagina(
+          // Na web, o fragmento (#token=…) também está em Uri.base.
+          fragmento: state.uri.fragment.isNotEmpty
+              ? state.uri.fragment
+              : Uri.base.fragment,
+        ),
+      ),
       ShellRoute(
         builder: (context, state, child) => KixiShell(
           titulo: 'Kixi Capital',
@@ -58,3 +137,12 @@ final routerProvider = Provider<GoRouter>((ref) {
     ],
   );
 });
+
+/// O ecrã 03 precisa do desafio; ao recarregar a página (web) perde-o e volta atrás.
+final _rotaCodigo = GoRoute(
+  path: 'codigo',
+  redirect: (_, state) => state.extra is PedidoCodigo
+      ? null
+      : state.uri.path.replaceFirst(RegExp(r'/codigo$'), ''),
+  builder: (_, state) => CodigoPagina(pedido: state.extra! as PedidoCodigo),
+);

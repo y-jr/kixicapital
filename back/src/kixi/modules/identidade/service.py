@@ -4,4 +4,740 @@ Registo, login, 2FA, sessões e papéis (RF-AUT, RF-BKO-07).
 
 Outros módulos importam apenas este ficheiro. Casos de uso recebem uma `AsyncSession`,
 escrevem auditoria e nunca fazem commit parcial de operações financeiras.
+
+As escritas ficam auditadas pelo trigger da BD (RF-BKO-06); `com_acao` dá-lhes o nome
+de negócio. Os códigos e ligações enviados nunca são registados.
 """
+
+import hashlib
+import logging
+import secrets
+import uuid
+from datetime import UTC, date, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import pyotp
+from redis.asyncio import Redis
+from sqlalchemy import delete, or_, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from kixi.config import get_settings
+from kixi.core.cifra import cifrar, comparar, decifrar, hash_pesquisa
+from kixi.core.contexto import definir_ator
+from kixi.core.db import sincronizar_contexto, uuid7
+from kixi.core.errors import ErroNegocio
+from kixi.core.security import (
+    Papel,
+    emitir_token_acesso,
+    hash_palavra_passe,
+    hash_palavra_passe_async,
+    marcar_sessao_revogada,
+    verificar_palavra_passe_async,
+)
+from kixi.modules.auditoria.service import com_acao, registar_evento
+from kixi.modules.identidade import domain, otp
+from kixi.modules.identidade.models import ContaBancaria, Operador, Sessao, Utilizador
+from kixi.modules.identidade.schemas import (
+    DesafioDoisFatores,
+    RegistoPedido,
+    RegistoResposta,
+    Tokens,
+)
+from kixi.modules.notificacoes.service import Mensageiro, Mensagem
+from kixi.modules.onboarding.service import banco_ativo
+from kixi.modules.parametros.service import ParametrosAutenticacao, parametros_autenticacao
+
+__all__ = [
+    "concluir_login",
+    "concluir_recuperacao",
+    "criar_operador",
+    "iniciar_login",
+    "login_operador",
+    "pedir_recuperacao",
+    "reenviar_codigo",
+    "registar",
+    "renovar_sessao",
+    "terminar_sessao",
+    "verificar_email",
+    "verificar_telefone",
+]
+
+_log = logging.getLogger("kixi.identidade")
+
+OTP_TELEFONE = "verificar_telefone"
+OTP_LOGIN = "login_2fa"
+OTP_RECUPERAR = "recuperar_palavra_passe"
+_FINALIDADES_SMS = frozenset({OTP_TELEFONE, OTP_LOGIN, OTP_RECUPERAR})
+
+
+def _agora() -> datetime:
+    return datetime.now(UTC)
+
+
+def _hoje() -> date:
+    return datetime.now(ZoneInfo(get_settings().fuso_horario)).date()
+
+
+def _texto_otp(codigo: str, p: ParametrosAutenticacao) -> str:
+    minutos = p.otp_validade_segundos // 60
+    return (
+        f"Kixi Capital: o seu código é {codigo}. Válido {minutos} minutos. "
+        "Não o partilhe com ninguém."
+    )
+
+
+def _aviso_registo_repetido(email: str) -> Mensagem:
+    return Mensagem(
+        "email",
+        email,
+        "Tentativa de registo com os seus dados",
+        "Alguém tentou criar uma conta na Kixi Capital com dados que já estão associados à "
+        "sua conta. Se foi você, entre com a sua palavra-passe ou recupere-a na app. Se não "
+        "foi, não precisa de fazer nada.",
+    )
+
+
+def _sms_codigo(telefone: str, codigo: str, p: ParametrosAutenticacao) -> Mensagem:
+    return Mensagem("sms", telefone, "Código Kixi Capital", _texto_otp(codigo, p))
+
+
+async def _enviar_sem_falhar(mensageiro: Mensageiro, mensagem: Mensagem) -> None:
+    # A conta já está gravada: se o envio falhar, o participante pede outro código.
+    try:
+        await mensageiro.enviar(mensagem)
+    except Exception:
+        _log.warning("falha ao enviar mensagem", extra={"canal": mensagem.canal})
+
+
+# --- RF-AUT-01, 02, 06: registo ----------------------------------------------------------
+
+
+async def registar(
+    session: AsyncSession,
+    redis: Redis,
+    mensageiro: Mensageiro,
+    pedido: RegistoPedido,
+) -> RegistoResposta:
+    p = parametros_autenticacao()
+    telefone = domain.normalizar_telefone(pedido.telefone)
+    bi = domain.normalizar_bi(pedido.bilhete_identidade)
+    conta = domain.normalizar_conta(pedido.numero_conta)
+    email = domain.normalizar_email(str(pedido.email))
+    nif = pedido.nif.strip().upper()
+    palavra_passe = pedido.palavra_passe.get_secret_value()
+
+    domain.validar_idade(pedido.data_nascimento, _hoje(), p.idade_minima)
+    domain.validar_palavra_passe(
+        palavra_passe, p.palavra_passe_min, p.palavra_passe_max, email, telefone, bi
+    )
+    if not (pedido.aceita_partilha_com_banco and pedido.aceita_debito_autorizado):
+        raise ErroNegocio(
+            "consentimento_obrigatorio",
+            "É preciso aceitar a partilha de dados com o banco e o débito autorizado.",
+        )
+    if not await banco_ativo(session, pedido.banco_id):
+        raise ErroNegocio("banco_invalido", "Escolha um banco da lista.")
+
+    agora = _agora()
+    bi_hash = hash_pesquisa(bi, "bi")
+    hash_pp = await hash_palavra_passe_async(palavra_passe)  # nos dois caminhos (tempo igual)
+
+    # Dados já usados? Não se diz ao cliente (enumeração, revisão S0 passo 3): responde-se
+    # como se a conta tivesse sido criada e avisa-se por e-mail o titular dos dados.
+    # Um registo pendente que nunca verificou o telefone deixa de reservar os dados ao fim
+    # de `conta_pendente_expira_segundos` (contra ocupar o BI ou o telefone de outra pessoa).
+    existentes = (
+        await session.scalars(
+            select(Utilizador)
+            .where(
+                or_(
+                    Utilizador.email == email,
+                    Utilizador.telefone == telefone,
+                    Utilizador.bi_hash == bi_hash,
+                )
+            )
+            .with_for_update()
+        )
+    ).all()
+    limite_pendente = agora - timedelta(seconds=p.conta_pendente_expira_segundos)
+    titulares = []
+    for existente in existentes:
+        if existente.telefone_verificado_em is None and existente.criado_em < limite_pendente:
+            async with com_acao(session, "expirar_registo_pendente"):
+                await session.execute(
+                    delete(ContaBancaria).where(ContaBancaria.utilizador_id == existente.id)
+                )
+                await session.delete(existente)
+        else:
+            titulares.append(existente.email)
+    if titulares:
+        await session.commit()
+        for destino in set(titulares):
+            await _enviar_sem_falhar(mensageiro, _aviso_registo_repetido(destino))
+        desafio = await otp.emitir_falso(redis, OTP_TELEFONE, p)
+        return RegistoResposta(
+            utilizador_id=uuid7(),
+            desafio_id=uuid.UUID(desafio),
+            reenviar_em_segundos=p.otp_reenvio_segundos,
+        )
+
+    utilizador = Utilizador(
+        nome_completo=pedido.nome_completo.strip(),
+        data_nascimento=pedido.data_nascimento,
+        bi_cifrado=cifrar(bi, "utilizador.bi"),
+        bi_hash=bi_hash,
+        nif_cifrado=cifrar(nif, "utilizador.nif"),
+        telefone=telefone,
+        email=email,
+        hash_palavra_passe=hash_pp,
+        estado="pendente",
+        tentativas_falhadas=0,
+        termos_versao=pedido.aceita_termos_versao,
+        termos_aceites_em=agora,
+        consentimento_partilha_banco_em=agora,
+        consentimento_debito_em=agora,
+    )
+    async with com_acao(session, "registar_participante"):
+        session.add(utilizador)
+        await session.flush()
+        session.add(
+            ContaBancaria(
+                utilizador_id=utilizador.id,
+                banco_id=pedido.banco_id,
+                numero_cifrado=cifrar(conta, "conta_bancaria.numero"),
+                numero_hash=hash_pesquisa(conta, "conta"),
+                principal=True,
+            )
+        )
+    # Só dois registos em simultâneo com os mesmos dados chegam aqui com IntegrityError:
+    # 409 genérico (errors.py), sem dizer qual dos campos já existe.
+    await session.commit()
+
+    emitido = await otp.emitir(redis, OTP_TELEFONE, str(utilizador.id), p)
+    await _enviar_sem_falhar(mensageiro, _sms_codigo(telefone, emitido.codigo, p))
+    await _enviar_ligacao_email(redis, mensageiro, utilizador.id, email, p)
+    return RegistoResposta(
+        utilizador_id=utilizador.id,
+        desafio_id=uuid.UUID(emitido.desafio_id),
+        reenviar_em_segundos=p.otp_reenvio_segundos,
+    )
+
+
+async def verificar_telefone(
+    session: AsyncSession, redis: Redis, desafio_id: uuid.UUID, codigo: str
+) -> None:
+    sujeito = await otp.verificar(
+        redis, str(desafio_id), OTP_TELEFONE, codigo, parametros_autenticacao()
+    )
+    utilizador = await session.get(Utilizador, uuid.UUID(sujeito), with_for_update=True)
+    if utilizador is None:
+        raise ErroNegocio("codigo_invalido", "Código inválido ou expirado.", status=400)
+    async with com_acao(session, "verificar_telefone"):
+        utilizador.telefone_verificado_em = _agora()
+        if utilizador.estado == "pendente":
+            utilizador.estado = "ativo"
+    await session.commit()
+
+
+async def reenviar_codigo(
+    session: AsyncSession, redis: Redis, mensageiro: Mensageiro, desafio_id: uuid.UUID
+) -> int:
+    """Mockup 03, "Reenviar código": serve a verificação do telefone, o 2FA do login e a
+    recuperação da palavra-passe. Um desafio inexistente dá o mesmo erro que um código errado."""
+    p = parametros_autenticacao()
+    finalidade = await otp.finalidade_do_desafio(redis, str(desafio_id))
+    if finalidade not in _FINALIDADES_SMS:
+        raise ErroNegocio("codigo_invalido", "Código inválido ou expirado.", status=400)
+    emitido = await otp.reemitir(redis, str(desafio_id), finalidade, p)
+    if emitido.falso:
+        return p.otp_reenvio_segundos
+    utilizador = await session.get(Utilizador, uuid.UUID(emitido.sujeito))
+    if utilizador is not None:
+        await _enviar_sem_falhar(mensageiro, _sms_codigo(utilizador.telefone, emitido.codigo, p))
+    return p.otp_reenvio_segundos
+
+
+# --- RF-AUT-02: e-mail verificado por ligação --------------------------------------------
+
+
+def _chave_email(token: str) -> str:
+    # O token tem 256 bits aleatórios: SHA-256 chega e o token nunca fica em claro.
+    return f"verificar_email:{hashlib.sha256(token.encode()).hexdigest()}"
+
+
+async def _enviar_ligacao_email(
+    redis: Redis,
+    mensageiro: Mensageiro,
+    utilizador_id: uuid.UUID,
+    email: str,
+    p: ParametrosAutenticacao,
+) -> None:
+    token = secrets.token_urlsafe(32)
+    await redis.set(_chave_email(token), str(utilizador_id), ex=p.email_ligacao_validade_segundos)
+    # No fragmento (#): o token não chega aos logs do servidor web; a app lê-o e chama a API.
+    ligacao = f"{get_settings().url_app}/verificar-email#token={token}"
+    horas = p.email_ligacao_validade_segundos // 3600
+    await _enviar_sem_falhar(
+        mensageiro,
+        Mensagem(
+            "email",
+            email,
+            "Confirme o seu e-mail na Kixi Capital",
+            f"Olá,\n\nPara confirmar o seu e-mail, abra esta ligação (válida {horas} horas):\n"
+            f"{ligacao}\n\nSe não criou uma conta na Kixi Capital, ignore esta mensagem.",
+        ),
+    )
+
+
+async def verificar_email(session: AsyncSession, redis: Redis, token: str) -> None:
+    sujeito = await redis.getdel(_chave_email(token))
+    if sujeito is None:
+        raise ErroNegocio("ligacao_invalida", "Ligação inválida ou expirada.", status=400)
+    utilizador = await session.scalar(
+        select(Utilizador).where(Utilizador.id == uuid.UUID(sujeito)).with_for_update()
+    )
+    if utilizador is None:
+        raise ErroNegocio("ligacao_invalida", "Ligação inválida ou expirada.", status=400)
+    async with com_acao(session, "verificar_email"):
+        utilizador.email_verificado_em = _agora()
+    await session.commit()
+
+
+# --- RF-AUT-03, 05: login com 2FA e bloqueio ---------------------------------------------
+
+# Hash de uma palavra-passe que ninguém tem: verifica-se contra ele quando a conta não
+# existe, para a resposta demorar o mesmo e não revelar que contas existem.
+_HASH_FALSO = hash_palavra_passe(secrets.token_urlsafe(24))
+
+
+def _credenciais_invalidas() -> ErroNegocio:
+    return ErroNegocio("credenciais_invalidas", "Credenciais inválidas.", status=401)
+
+
+def _conta_bloqueada(conta: "Utilizador | Operador") -> ErroNegocio:
+    ate = conta.bloqueado_ate or _agora()
+    segundos = max(int((ate - _agora()).total_seconds()), 1)
+    return ErroNegocio(
+        "conta_bloqueada",
+        "Conta bloqueada temporariamente por tentativas falhadas. Tente mais tarde.",
+        status=423,
+        cabecalhos={"Retry-After": str(segundos)},
+    )
+
+
+def _bloqueada(conta: Utilizador | Operador) -> bool:
+    return conta.bloqueado_ate is not None and conta.bloqueado_ate > _agora()
+
+
+async def _registar_falha(
+    session: AsyncSession, conta: Utilizador | Operador, p: ParametrosAutenticacao
+) -> bool:
+    """Conta uma falha (palavra-passe ou código). À 5.ª, bloqueia (RF-AUT-05). Faz commit:
+    a falha fica registada mesmo que o pedido termine em erro. Devolve se bloqueou."""
+    async with com_acao(session, "login_falhado"):
+        conta.tentativas_falhadas += 1
+        bloqueou = conta.tentativas_falhadas >= p.login_max_tentativas
+        if bloqueou:
+            conta.bloqueado_ate = _agora() + timedelta(seconds=p.login_bloqueio_segundos)
+            conta.tentativas_falhadas = 0
+    await session.commit()
+    return bloqueou
+
+
+async def _procurar_utilizador(session: AsyncSession, identificador: str) -> Utilizador | None:
+    identificador = identificador.strip()
+    if "@" in identificador:
+        condicao = Utilizador.email == domain.normalizar_email(identificador)
+    else:
+        try:
+            condicao = Utilizador.telefone == domain.normalizar_telefone(identificador)
+        except ErroNegocio:
+            return None
+    return await session.scalar(select(Utilizador).where(condicao).with_for_update())
+
+
+async def iniciar_login(
+    session: AsyncSession,
+    redis: Redis,
+    mensageiro: Mensageiro,
+    identificador: str,
+    palavra_passe: str,
+) -> DesafioDoisFatores:
+    """1.º passo: palavra-passe. Se estiver certa, envia o código por SMS (2FA obrigatório).
+    O contador de falhas só volta a zero quando o 2.º passo também estiver certo."""
+    p = parametros_autenticacao()
+    utilizador = await _procurar_utilizador(session, identificador)
+    if utilizador is None:
+        await verificar_palavra_passe_async(_HASH_FALSO, palavra_passe)
+        await registar_evento(session, "login_falhado", "utilizador", "desconhecido")
+        await session.commit()
+        raise _credenciais_invalidas()
+    if _bloqueada(utilizador):
+        raise _conta_bloqueada(utilizador)
+    if utilizador.estado == "suspenso" or not await verificar_palavra_passe_async(
+        utilizador.hash_palavra_passe, palavra_passe
+    ):
+        if await _registar_falha(session, utilizador, p):
+            raise _conta_bloqueada(utilizador)
+        raise _credenciais_invalidas()
+
+    await session.commit()  # liberta o bloqueio da linha
+    emitido = await otp.emitir(redis, OTP_LOGIN, str(utilizador.id), p)
+    await _enviar_sem_falhar(mensageiro, _sms_codigo(utilizador.telefone, emitido.codigo, p))
+    return DesafioDoisFatores(
+        desafio_id=uuid.UUID(emitido.desafio_id),
+        metodo="sms",
+        reenviar_em_segundos=p.otp_reenvio_segundos,
+    )
+
+
+async def concluir_login(
+    session: AsyncSession, redis: Redis, desafio_id: uuid.UUID, codigo: str
+) -> Tokens:
+    """2.º passo: código SMS. Um código errado conta para o bloqueio (mockup 03). Como o
+    código chegou ao telefone, um participante ainda por verificar fica verificado."""
+    p = parametros_autenticacao()
+    sujeito = await otp.sujeito_do_desafio(redis, str(desafio_id), OTP_LOGIN)
+    if sujeito is None:
+        raise ErroNegocio("codigo_invalido", "Código inválido ou expirado.", status=400)
+    utilizador = await session.get(Utilizador, uuid.UUID(sujeito), with_for_update=True)
+    if utilizador is None or utilizador.estado == "suspenso":
+        raise ErroNegocio("codigo_invalido", "Código inválido ou expirado.", status=400)
+    if _bloqueada(utilizador):
+        raise _conta_bloqueada(utilizador)
+    try:
+        await otp.verificar(redis, str(desafio_id), OTP_LOGIN, codigo, p)
+    except ErroNegocio:
+        if await _registar_falha(session, utilizador, p):
+            raise _conta_bloqueada(utilizador) from None
+        raise
+
+    definir_ator(f"{Papel.PARTICIPANTE.value}:{utilizador.id}")
+    await sincronizar_contexto(session)
+    async with com_acao(session, "login"):
+        utilizador.tentativas_falhadas = 0
+        utilizador.bloqueado_ate = None
+        if utilizador.telefone_verificado_em is None:
+            utilizador.telefone_verificado_em = _agora()
+        if utilizador.estado == "pendente":
+            utilizador.estado = "ativo"
+        tokens = await _abrir_sessao(session, Papel.PARTICIPANTE, utilizador_id=utilizador.id)
+    await session.commit()
+    return tokens
+
+
+# --- RNF-08: sessões, rotação do refresh token e logout ----------------------------------
+
+
+def _hash_refresh(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+async def _abrir_sessao(
+    session: AsyncSession,
+    papel: Papel,
+    *,
+    utilizador_id: uuid.UUID | None = None,
+    operador_id: uuid.UUID | None = None,
+    banco_id: uuid.UUID | None = None,
+    familia_id: uuid.UUID | None = None,
+    expira_em: datetime | None = None,
+) -> Tokens:
+    """Abre uma sessão. O prazo conta desde o login e não se renova nas rotações (M3 da
+    revisão S0 passo 3): 7 dias para participantes, 12 h para operadores (a confirmar)."""
+    settings = get_settings()
+    refresh = secrets.token_urlsafe(32)
+    familia = familia_id or uuid7()
+    if expira_em is None:
+        duracao = (
+            timedelta(seconds=parametros_autenticacao().sessao_operador_segundos)
+            if operador_id is not None
+            else timedelta(days=settings.jwt_dias_refresh)
+        )
+        expira_em = _agora() + duracao
+    session.add(
+        Sessao(
+            utilizador_id=utilizador_id,
+            operador_id=operador_id,
+            familia_id=familia,
+            refresh_hash=_hash_refresh(refresh),
+            expira_em=expira_em,
+        )
+    )
+    await session.flush()
+    sujeito = str(utilizador_id or operador_id)
+    acesso = emitir_token_acesso(
+        sujeito, papel, str(banco_id) if banco_id else None, sessao_id=str(familia)
+    )
+    return Tokens(
+        access_token=acesso,
+        refresh_token=refresh,
+        expira_em_segundos=settings.jwt_minutos_acesso * 60,
+    )
+
+
+def _sessao_invalida() -> ErroNegocio:
+    return ErroNegocio("sessao_invalida", "Sessão inválida ou expirada.", status=401)
+
+
+async def _revogar_familia(session: AsyncSession, redis: Redis, familia_id: uuid.UUID) -> None:
+    await marcar_sessao_revogada(redis, str(familia_id))
+    await session.execute(
+        update(Sessao)
+        .where(Sessao.familia_id == familia_id, Sessao.revogada_em.is_(None))
+        .values(revogada_em=_agora())
+    )
+
+
+async def renovar_sessao(session: AsyncSession, redis: Redis, refresh_token: str) -> Tokens:
+    """Troca o refresh token por um novo (rotação). Reutilizar um token já trocado é sinal
+    de roubo: revoga a família inteira e obriga a novo login."""
+    atual = await session.scalar(
+        select(Sessao).where(Sessao.refresh_hash == _hash_refresh(refresh_token)).with_for_update()
+    )
+    if atual is None:
+        raise _sessao_invalida()
+    if atual.revogada_em is not None:
+        async with com_acao(session, "sessao_reutilizada"):
+            await _revogar_familia(session, redis, atual.familia_id)
+        await session.commit()
+        raise _sessao_invalida()
+    if atual.expira_em <= _agora():
+        raise _sessao_invalida()
+
+    if atual.utilizador_id is not None:
+        utilizador = await session.get(Utilizador, atual.utilizador_id)
+        if utilizador is None or utilizador.estado == "suspenso":
+            raise _sessao_invalida()
+        papel, banco_id = Papel.PARTICIPANTE, None
+        definir_ator(f"{papel.value}:{atual.utilizador_id}")
+    else:
+        operador = await session.get(Operador, atual.operador_id)
+        if operador is None or not operador.ativo:
+            raise _sessao_invalida()
+        papel, banco_id = Papel(operador.papel), operador.banco_id
+        definir_ator(f"{papel.value}:{operador.id}")
+    await sincronizar_contexto(session)
+
+    async with com_acao(session, "renovar_sessao"):
+        atual.revogada_em = _agora()
+        tokens = await _abrir_sessao(
+            session,
+            papel,
+            utilizador_id=atual.utilizador_id,
+            operador_id=atual.operador_id,
+            banco_id=banco_id,
+            familia_id=atual.familia_id,
+            expira_em=atual.expira_em,
+        )
+    await session.commit()
+    return tokens
+
+
+async def terminar_sessao(session: AsyncSession, redis: Redis, refresh_token: str) -> None:
+    """Logout (mockup 16, "Terminar sessão"). Idempotente: um token desconhecido não dá erro."""
+    atual = await session.scalar(
+        select(Sessao).where(Sessao.refresh_hash == _hash_refresh(refresh_token))
+    )
+    if atual is not None:
+        async with com_acao(session, "terminar_sessao"):
+            await _revogar_familia(session, redis, atual.familia_id)
+        await session.commit()
+
+
+# --- RF-BKO-07, TC-19: operadores com TOTP obrigatório ------------------------------------
+
+
+async def login_operador(
+    session: AsyncSession, redis: Redis, email: str, palavra_passe: str, codigo_totp: str
+) -> Tokens:
+    """Mockup B01: palavra-passe e código TOTP no mesmo passo. Sem código certo não entra
+    (TC-19). Cada código só serve uma vez (proteção contra repetição)."""
+    p = parametros_autenticacao()
+    operador = await session.scalar(
+        select(Operador).where(Operador.email == domain.normalizar_email(email)).with_for_update()
+    )
+    if operador is None:
+        await verificar_palavra_passe_async(_HASH_FALSO, palavra_passe)
+        await registar_evento(session, "login_falhado", "operador", "desconhecido")
+        await session.commit()
+        raise _credenciais_invalidas()
+    if _bloqueada(operador):
+        raise _conta_bloqueada(operador)
+
+    segredo = decifrar(operador.totp_segredo_cifrado, "operador.totp")
+    palavra_passe_certa = await verificar_palavra_passe_async(
+        operador.hash_palavra_passe, palavra_passe
+    )
+    passo = _passo_totp(segredo, codigo_totp)
+    if not (operador.ativo and palavra_passe_certa and passo is not None):
+        if await _registar_falha(session, operador, p):
+            raise _conta_bloqueada(operador)
+        raise _credenciais_invalidas()
+    if not await _passo_totp_novo(redis, operador.id, passo):
+        await _registar_falha(session, operador, p)
+        raise _credenciais_invalidas()
+
+    papel = Papel(operador.papel)
+    definir_ator(f"{papel.value}:{operador.id}")
+    await sincronizar_contexto(session)
+    async with com_acao(session, "login"):
+        operador.tentativas_falhadas = 0
+        operador.bloqueado_ate = None
+        tokens = await _abrir_sessao(
+            session, papel, operador_id=operador.id, banco_id=operador.banco_id
+        )
+    await session.commit()
+    return tokens
+
+
+def _passo_totp(segredo: str, codigo: str) -> int | None:
+    """O passo de 30 s a que o código pertence (o atual, o anterior ou o seguinte)."""
+    totp = pyotp.TOTP(segredo)
+    agora = _agora()
+    for desvio in (-1, 0, 1):
+        instante = agora + timedelta(seconds=desvio * totp.interval)
+        if comparar(totp.at(instante), codigo):
+            return int(totp.timecode(instante))
+    return None
+
+
+async def _passo_totp_novo(redis: Redis, operador_id: uuid.UUID, passo: int) -> bool:
+    """ASVS V2.8.4: cada passo só serve uma vez, e nunca um passo anterior ao último aceite."""
+    chave = f"totp_ultimo_passo:{operador_id}"
+    ultimo = await redis.get(chave)
+    if ultimo is not None and passo <= int(ultimo):
+        return False
+    # SET NX por passo: dois pedidos em simultâneo com o mesmo código não passam os dois.
+    if not await redis.set(f"totp_passo:{operador_id}:{passo}", 1, ex=120, nx=True):
+        return False
+    await redis.set(chave, passo, ex=120)
+    return True
+
+
+_PAPEIS_BANCO = frozenset({Papel.BANCO_ANALISTA, Papel.BANCO_SUPERVISOR})
+_PAPEIS_KIXI = frozenset({Papel.KIXI_OPERADOR, Papel.KIXI_FINANCEIRO, Papel.KIXI_COMPLIANCE})
+
+
+async def criar_operador(
+    session: AsyncSession,
+    *,
+    nome: str,
+    email: str,
+    papel: Papel,
+    palavra_passe: str,
+    banco_id: uuid.UUID | None = None,
+) -> tuple[uuid.UUID, str]:
+    """Cria um operador e devolve (id, URI otpauth para a app de autenticação). Usado pelo
+    comando `python -m kixi.cli criar-operador`; a gestão no backoffice fica para depois."""
+    p = parametros_autenticacao()
+    if papel in _PAPEIS_BANCO and banco_id is None:
+        raise ErroNegocio("banco_obrigatorio", "Um operador de banco precisa do banco.")
+    if papel in _PAPEIS_KIXI and banco_id is not None:
+        raise ErroNegocio("banco_proibido", "Um operador da Kixi não pertence a um banco.")
+    if papel not in _PAPEIS_BANCO | _PAPEIS_KIXI:
+        raise ErroNegocio("papel_invalido", "Papel de operador inválido.")
+    email = domain.normalizar_email(email)
+    domain.validar_palavra_passe(palavra_passe, p.palavra_passe_min, p.palavra_passe_max, email)
+
+    segredo = pyotp.random_base32()
+    operador = Operador(
+        nome=nome.strip(),
+        email=email,
+        papel=papel.value,
+        banco_id=banco_id,
+        hash_palavra_passe=await hash_palavra_passe_async(palavra_passe),
+        totp_segredo_cifrado=cifrar(segredo, "operador.totp"),
+        ativo=True,
+        tentativas_falhadas=0,
+    )
+    async with com_acao(session, "criar_operador"):
+        session.add(operador)
+    await session.commit()
+    uri = pyotp.TOTP(segredo).provisioning_uri(name=email, issuer_name="Kixi Capital")
+    return operador.id, uri
+
+
+# --- RF-AUT-04: recuperação da palavra-passe por OTP -------------------------------------
+
+
+async def pedir_recuperacao(
+    session: AsyncSession, redis: Redis, mensageiro: Mensageiro, identificador: str
+) -> uuid.UUID:
+    """Envia um código por SMS. A resposta é igual quer a conta exista quer não (devolve
+    sempre um desafio_id), para não revelar quem tem conta."""
+    p = parametros_autenticacao()
+    utilizador = await _procurar_utilizador(session, identificador)
+    await session.commit()
+    if utilizador is None or utilizador.estado == "suspenso":
+        return uuid.UUID(await otp.emitir_falso(redis, OTP_RECUPERAR, p))
+    try:
+        emitido = await otp.emitir(redis, OTP_RECUPERAR, str(utilizador.id), p)
+    except ErroNegocio:
+        # Quota esgotada: não se diz (seria um sinal de que a conta existe), não se envia.
+        return uuid.UUID(await otp.emitir_falso(redis, OTP_RECUPERAR, p))
+    await _enviar_sem_falhar(mensageiro, _sms_codigo(utilizador.telefone, emitido.codigo, p))
+    return uuid.UUID(emitido.desafio_id)
+
+
+async def concluir_recuperacao(
+    session: AsyncSession,
+    redis: Redis,
+    mensageiro: Mensageiro,
+    desafio_id: uuid.UUID,
+    codigo: str,
+    nova_palavra_passe: str,
+) -> None:
+    """Define a nova palavra-passe, desbloqueia a conta e termina todas as sessões."""
+    p = parametros_autenticacao()
+    sujeito = await otp.sujeito_do_desafio(redis, str(desafio_id), OTP_RECUPERAR)
+    if sujeito is None:
+        raise ErroNegocio("codigo_invalido", "Código inválido ou expirado.", status=400)
+    utilizador = await session.get(Utilizador, uuid.UUID(sujeito), with_for_update=True)
+    if utilizador is None:
+        raise ErroNegocio("codigo_invalido", "Código inválido ou expirado.", status=400)
+    if _bloqueada(utilizador):
+        raise _conta_bloqueada(utilizador)
+    # Política primeiro: uma palavra-passe fraca não gasta o código.
+    domain.validar_palavra_passe(
+        nova_palavra_passe,
+        p.palavra_passe_min,
+        p.palavra_passe_max,
+        utilizador.email,
+        utilizador.telefone,
+    )
+    try:
+        await otp.verificar(redis, str(desafio_id), OTP_RECUPERAR, codigo, p)
+    except ErroNegocio:
+        # Os códigos errados da recuperação também contam para o bloqueio (A2).
+        if await _registar_falha(session, utilizador, p):
+            raise _conta_bloqueada(utilizador) from None
+        raise
+
+    definir_ator(f"{Papel.PARTICIPANTE.value}:{utilizador.id}")
+    await sincronizar_contexto(session)
+    novo_hash = await hash_palavra_passe_async(nova_palavra_passe)
+    familias = (
+        await session.scalars(
+            select(Sessao.familia_id)
+            .where(Sessao.utilizador_id == utilizador.id, Sessao.revogada_em.is_(None))
+            .distinct()
+        )
+    ).all()
+    async with com_acao(session, "recuperar_palavra_passe"):
+        utilizador.hash_palavra_passe = novo_hash
+        utilizador.tentativas_falhadas = 0
+        utilizador.bloqueado_ate = None
+        for familia in familias:
+            await _revogar_familia(session, redis, familia)
+    await session.commit()
+    await _enviar_sem_falhar(
+        mensageiro,
+        Mensagem(
+            "email",
+            utilizador.email,
+            "A sua palavra-passe foi alterada",
+            "A palavra-passe da sua conta Kixi Capital foi alterada e as sessões abertas "
+            "foram terminadas. Se não foi você, contacte-nos de imediato.",
+        ),
+    )

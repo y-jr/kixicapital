@@ -1,23 +1,37 @@
-"""Erros no formato RFC 9457 (application/problem+json)."""
+"""Erros no formato RFC 9457 (application/problem+json).
+
+Nenhuma resposta nem log leva dados pessoais (RNF-13): os erros da BD (ex.: duplicado com
+`Key (email)=(...)`) e os de validação (que ecoariam o BI ou a palavra-passe enviados) são
+reduzidos a uma mensagem genérica com o nome dos campos.
+"""
+
+import logging
 
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import IntegrityError
+
+from kixi.core.excecoes import ErroNegocio
+
+__all__ = ["ErroNegocio", "registar_handlers"]
+
+_log = logging.getLogger("kixi.erros")
 
 
-class ErroNegocio(Exception):
-    """Erro de regra de negócio, devolvido ao cliente com um código estável."""
-
-    def __init__(self, codigo: str, detalhe: str, status: int = 422) -> None:
-        super().__init__(detalhe)
-        self.codigo = codigo
-        self.detalhe = detalhe
-        self.status = status
-
-
-def _problema(status: int, titulo: str, detalhe: str, codigo: str, instancia: str) -> JSONResponse:
+def _problema(
+    status: int,
+    titulo: str,
+    detalhe: str,
+    codigo: str,
+    instancia: str,
+    cabecalhos: dict[str, str] | None = None,
+    **extra: object,
+) -> JSONResponse:
     return JSONResponse(
         status_code=status,
         media_type="application/problem+json",
+        headers=cabecalhos,
         content={
             "type": f"https://kixicapital.ao/erros/{codigo}",
             "title": titulo,
@@ -25,6 +39,7 @@ def _problema(status: int, titulo: str, detalhe: str, codigo: str, instancia: st
             "detail": detalhe,
             "instance": instancia,
             "code": codigo,
+            **extra,
         },
     )
 
@@ -32,9 +47,50 @@ def _problema(status: int, titulo: str, detalhe: str, codigo: str, instancia: st
 def registar_handlers(app: FastAPI) -> None:
     @app.exception_handler(ErroNegocio)
     async def _negocio(request: Request, exc: ErroNegocio) -> JSONResponse:
-        return _problema(exc.status, "Regra de negócio", exc.detalhe, exc.codigo, request.url.path)
+        return _problema(
+            exc.status,
+            "Regra de negócio",
+            exc.detalhe,
+            exc.codigo,
+            request.url.path,
+            exc.cabecalhos,
+        )
 
     @app.exception_handler(NotImplementedError)
     async def _por_implementar(request: Request, exc: NotImplementedError) -> JSONResponse:
-        return _problema(501, "Por implementar", str(exc) or "Endpoint ainda não implementado",
-                         "por_implementar", request.url.path)
+        return _problema(
+            501,
+            "Por implementar",
+            str(exc) or "Endpoint ainda não implementado",
+            "por_implementar",
+            request.url.path,
+        )
+
+    @app.exception_handler(RequestValidationError)
+    async def _validacao(request: Request, exc: RequestValidationError) -> JSONResponse:
+        # Só o campo e o tipo de erro: sem `input`, que ecoaria BI, NIF ou palavra-passe.
+        campos = [
+            {"campo": ".".join(str(p) for p in erro["loc"][1:]), "erro": erro["type"]}
+            for erro in exc.errors()
+        ]
+        return _problema(
+            422,
+            "Dados inválidos",
+            "Há campos inválidos no pedido.",
+            "dados_invalidos",
+            request.url.path,
+            campos=campos,
+        )
+
+    @app.exception_handler(IntegrityError)
+    async def _integridade(request: Request, exc: IntegrityError) -> JSONResponse:
+        # Regista só a constraint (ex.: uq_utilizador_email), nunca a mensagem do PostgreSQL.
+        constraint = getattr(getattr(exc.orig, "__cause__", None), "constraint_name", None)
+        _log.warning("conflito de integridade", extra={"constraint": constraint})
+        return _problema(
+            409,
+            "Conflito",
+            "O pedido entra em conflito com dados existentes.",
+            "conflito",
+            request.url.path,
+        )

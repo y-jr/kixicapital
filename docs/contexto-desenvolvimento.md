@@ -51,10 +51,10 @@ O backend é um monólito modular em FastAPI (`src/kixi/modules/*`), com o gatew
 **Esqueleto:**
 - os endpoints de todos os módulos existem com o contrato da secção 11 e devolvem 501;
 - os `service.py` não têm casos de uso;
-- não há migração inicial;
+- a migração inicial cobre só as tabelas do S0 (ver secção 5);
 - as tarefas agendadas, o SFTP/PGP, o 2FA/OTP e a cifragem por campo estão por fazer.
 
-**Verificação a 29/10:** `pytest -q` dá 27 testes a passar, e `ruff` e `lint-imports` passam (3 contratos respeitados).
+**Verificação a 29/11:** `pytest -q` dá 37 testes a passar, `pytest -q -m integration` dá 48 (Postgres 16 em Testcontainers), e `ruff` e `lint-imports` passam (3 contratos respeitados).
 
 ### Frontend (`front/`)
 
@@ -67,7 +67,7 @@ O frontend é um pub workspace com Melos: 3 apps (`kixi_app`, `kixi_banco`, `kix
 
 **Tema `kixi_ui`:** já segue a identidade do PDF, com `KixiCores`, `KixiGradientes` e `KixiTema` em claro e escuro. A Plus Jakarta Sans está empacotada em `kixi_ui/fonts` (licença OFL). Os contrastes WCAG AA (RNF-17) são verificados em `test/tema_test.dart`.
 
-**Ecrãs:** todos são `KixiPaginaPorConstruir`, que mostra os RF que o ecrã cobre. O router ainda não redireciona para `/entrar` sem sessão (`TODO(auth)` em `kixi_app/lib/router.dart`).
+**Ecrãs:** os de autenticação estão feitos (ver o passo 4 da secção 5). Os restantes são `KixiPaginaPorConstruir`, que mostra os RF que o ecrã cobre. O `kixi_backoffice` ainda não tem login (`TODO(auth)` no `router.dart`).
 
 **Verificação a 29/10:** `flutter analyze` sem problemas, `dart format` sem alterações e todos os testes a passar.
 
@@ -115,21 +115,50 @@ Os mockups estão em `docs/mockups/src/`. Cada ecrã novo deve seguir o mockup c
 
 O plano tem 7 sprints de 2 semanas (secção 15). Estamos no **S0: infraestrutura, CI/CD e login**.
 
-1. **Persistência base:**
-   - migração Alembic inicial com `identidade`, `parametros`, `auditoria` e `razao`;
-   - os triggers de imutabilidade do razão (ver `back/migrations/versions/README.md`);
-   - os testes de integração com Testcontainers.
-2. **Auditoria transversal (RF-BKO-06):** registar quem, o quê, quando, de onde, e o antes e depois de cada escrita, sem dados pessoais.
-3. **Conta e autenticação no backend (RF-AUT-01 a 05):**
-   - registo e OTP;
-   - login com 2FA (TOTP ou SMS);
-   - bloqueio ao fim de 5 tentativas;
-   - recuperação de palavra-passe;
-   - JWT e Argon2 (já em `core/security.py`);
-   - BI, NIF e n.º de conta cifrados por campo.
-4. **Autenticação no Flutter:**
-   - mockups 01 a 05 no `kixi_app` e B01 no `kixi_banco`;
-   - redirecionar para `/entrar` sem sessão.
+1. ~~**Persistência base**~~ — **feito a 29/11/2026**:
+   - migração `0001_esquema_inicial` com `identidade`, `parametros`, `auditoria`, `razao` e `banco` (dependência de FK);
+   - triggers: só de acrescento, soma zero diferida, transação fechada, parâmetro aprovado imutável, quatro olhos (ver `back/migrations/versions/README.md`);
+   - ids em UUIDv7 e convenção de nomes de constraints em `core/db.py`;
+   - testes de integração com Testcontainers em `back/tests/integration/` (`pytest -q -m integration`; o `pytest -q` simples já não precisa de Docker).
+2. ~~**Auditoria transversal (RF-BKO-06)**~~ — **feito a 29/11/2026**:
+   - migração `0002_auditoria_transversal`: trigger `kixi_auditar` em todas as tabelas, que regista ator, ação, entidade, antes e depois (só os campos alterados), IP e id de correlação na mesma transação; dados pessoais e segredos ficam `[omitido]`;
+   - `core/contexto.py`: contexto do pedido (middleware ASGI, `X-Request-ID`) e `em_contexto("job:<nome>")` para os jobs; `core/db.py`: `SessaoKixi` passa o contexto à BD;
+   - `auditoria/service.py`: `com_acao(...)` (nome de negócio) e `registar_evento(...)` (consultas a dados completos e, no passo 3, logins);
+   - a consulta (`GET /admin/auditoria`, ecrã O09) fica para depois;
+   - **a confirmar:** se o IP é dado pessoal (Lei 22/11, secção 16) e o id do TC de RF-BKO-06 (a secção 14 não tem nenhum).
+3. ~~**Conta e autenticação no backend (RF-AUT-01 a 06, RF-BKO-07)**~~ — **feito a 29/11/2026**:
+   - registo com BI, NIF e n.º de conta cifrados (AES-256-GCM) e pesquisáveis por HMAC; consentimentos com data e versão;
+   - telefone verificado por OTP SMS (Redis, só o HMAC do código) e e-mail verificado por ligação;
+   - login com palavra-passe e 2FA por SMS; bloqueio de 15 min ao fim de 5 falhas (palavra-passe ou código);
+   - JWT de acesso de 15 min e refresh opaco com rotação, deteção de reutilização e logout (`/auth/sair`);
+   - operadores com TOTP obrigatório (`/auth/operador/login`), criados por `python -m kixi.cli criar-operador`;
+   - recuperação da palavra-passe por OTP SMS, que termina todas as sessões;
+   - limites por IP e por conta (RNF-09); erros sem dados pessoais;
+   - caminhos novos, fora da secção 11: `/auth/otp/reenviar`, `/auth/email/verificar`, `/auth/operador/login`, `/auth/sair`, `/auth/recuperar/concluir`.
+   - revisão de segurança aplicada:
+     - `KIXI_AMBIENTE` passou a ser obrigatório e, fora de dev, a app não arranca com chaves de exemplo;
+     - quotas de SMS separadas por finalidade;
+     - falhas de OTP contadas por pessoa em 24 h, e a recuperação conta para o bloqueio;
+     - registo e recuperação não revelam que contas existem (desafios falsos, aviso ao titular, envios em segundo plano);
+     - os tokens de acesso são revogados no logout;
+     - a sessão tem prazo absoluto (7 dias, ou 12 h para operadores);
+     - registos pendentes expiram ao fim de 24 h;
+     - TOTP verificado por janela de tempo;
+     - Argon2 fora do event loop;
+     - a CLI só lê a palavra-passe pela entrada padrão.
+   - **A confirmar com a equipa Kixi** (valores em `parametros/domain.py`, `ParametrosAutenticacao`): SMS ou TOTP para participantes; fornecedor de SMS; mínimo da palavra-passe (12, pelo ASVS, ou 8, como no mockup 05); idade mínima (18); formatos do NIF e do n.º de conta; validade, tentativas, reenvio e limite de envios do OTP; duração do bloqueio (15 min, do mockup 03); limites por IP; IDs de TC para RF-AUT-01 a 04 e 06.
+4. ~~**Autenticação no Flutter**~~ — **feito a 29/11/2026**:
+   - `kixi_app`: ecrãs 01 (boas-vindas), 02 (entrar), 03 (código: 2FA, verificação do telefone e recuperação), 04–05 (registo em 2 passos); recuperação e `/verificar-email` sem mockup; "Terminar sessão" no perfil;
+   - `kixi_banco`: B01 com TOTP; só entram papéis de banco;
+   - redirecionamento: sem sessão, boas-vindas (app) ou B01 (portal); com sessão, mercado ou validações;
+   - `kixi_core`: `ServicoAutenticacao`, `utilizadorAtualProvider`, uma só renovação do token de cada vez (o backend trata renovações em paralelo como reutilização);
+   - `kixi_ui`: `KixiLogo` (SVG oficial, com um teste que o compara com `docs/identidade/logos`), `KixiCaixa`, `KixiCampoCodigo`, `KixiPassos`, `KixiFundoMarca`;
+   - backend: `GET /bancos` público (caminho novo, para o ecrã 05);
+   - diferenças face aos mockups:
+     - a palavra-passe pede 12 caracteres, e não 8 (a confirmar);
+     - o aviso de bloqueio do 03 não tem números, porque os valores são parâmetros por confirmar;
+     - depois do registo, a app volta ao 02 (o 06 é do S1), por isso o código SMS é pedido duas vezes (a confirmar);
+     - os Termos (v1.0) e a Política de Privacidade ainda não existem.
 5. **Depois:**
 
    | Sprint | Âmbito |
@@ -159,6 +188,31 @@ O plano tem 7 sprints de 2 semanas (secção 15). Estamos no **S0: infraestrutur
 Até haver resposta, usa os valores por omissão de `parametros/domain.py`, marca `# a confirmar` e avisa.
 
 **Figma.** O MCP do Figma está limitado pelo plano Starter. Para consultar ecrãs, usa primeiro os HTML locais e guarda as chamadas ao Figma para o que só existe lá.
+
+**Papéis da BD na VPS (antes de produção).** A revisão de segurança do S0 mostrou que os triggers do razão só protegem se a aplicação não for dona das tabelas nem superutilizador. São precisos os papéis `kixi_owner`, `kixi_app` (sem TEMP) e `kixi_leitura`, e as portas do Postgres, Redis e MinIO não podem ser publicadas na VPS. O detalhe está em `back/migrations/versions/README.md`. Fica para o `devops-infra`.
+
+**Pendentes da revisão de segurança da auditoria (S0, passo 2).**
+- `core/errors.py` não trata `IntegrityError`: o traceback pode levar `Key (email)=(...)` para os logs (RNF-13). Resolver no passo 3, junto com o registo.
+- Na VPS, o Uvicorn tem de correr com `--forwarded-allow-ips=<ip do proxy>`, nunca `*`. Sem isso, o IP auditado é o do proxy.
+- Para o histórico ficar à prova de quem controla a aplicação, encadear os registos por hash ou HMAC. É uma recomendação, não está nos requisitos.
+- Volume: particionar `auditoria` por mês e definir a retenção (10 anos, RNF-12) antes de haver operações em massa (lotes).
+- O `X-Request-ID` do cliente é aceite se for válido. Ponderar gerar sempre o id no servidor e guardar o do cliente à parte.
+
+**Pendentes da revisão de segurança da autenticação (S0, passo 3).**
+- **VPS:** `FORWARDED_ALLOW_IPS` com o IP do proxy, nunca `*`, e a API sem porta pública. O `Dockerfile` e o `docker-compose.yml` já estão preparados.
+- **Bloqueio de contas alheias:** 5 palavras-passe erradas bloqueiam qualquer conta durante 15 min, e os e-mails dos operadores adivinham-se. Proposta: contar as falhas por (conta, IP) e acrescentar um atraso progressivo.
+- **ASVS V3.3.2:** pede reautenticação a cada 12 h, mas os participantes têm 7 dias (RNF-08). A confirmar.
+- **Registos pendentes:** expiram só quando alguém volta a registar os mesmos dados. Falta um job periódico de limpeza (S5, junto com as tarefas agendadas).
+- **AES-GCM:** o dado associado leva só o nome do campo. Ponderar acrescentar o id da linha, para um cifrado não se poder trocar entre linhas.
+- **Refresh em paralelo:** dois pedidos ao mesmo tempo revogam a sessão. É seguro, mas obriga a novo login. Ponderar uma janela de tolerância curta.
+
+**Pendentes da revisão de segurança do Flutter (S0, passo 4).**
+- **Na web, o refresh token fica no `sessionStorage`** (o token de acesso só em memória), por isso fechar o separador termina a sessão. A solução final é um cookie `HttpOnly; Secure; SameSite=Strict` emitido pelo backend.
+- **Proxy da VPS:** servir uma CSP restritiva e `Referrer-Policy: no-referrer` para as 3 apps web.
+- **iOS:** apagar os tokens no primeiro arranque depois de uma reinstalação, porque o Keychain sobrevive à desinstalação.
+- **Capturas de ecrã:** `FLAG_SECURE` no Android e ecrã oculto no app switcher do iOS, nos ecrãs com dados pessoais e financeiros (S1).
+- **Ao terminar a sessão,** invalidar os providers com dados do utilizador, quando existirem.
+- **Secção 11 dos requisitos:** registar os caminhos novos `GET /bancos` e os do passo 3.
 
 **Ícone da app.** O ícone oficial está em `docs/identidade/logos/kixi-icone-app.svg`, mas ainda não foi aplicado aos `mipmap` do Android nem ao `AppIcon` do iOS.
 

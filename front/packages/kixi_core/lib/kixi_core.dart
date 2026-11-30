@@ -6,7 +6,9 @@ library;
 
 export 'src/api/cliente_api.dart';
 export 'src/api/problema_api.dart';
+export 'src/auth/autenticacao.dart';
 export 'src/auth/sessao.dart';
+export 'src/auth/textos_erro.dart';
 export 'src/config.dart';
 export 'src/modelos/kixikila.dart';
 export 'src/modelos/papel.dart';
