@@ -113,7 +113,7 @@ Os mockups estão em `docs/mockups/src/`. Cada ecrã novo deve seguir o mockup c
 
 ## 5. Próximos passos
 
-O plano tem 7 sprints de 2 semanas (secção 15). O **S0** (infraestrutura, CI/CD e login) e o **S1** (validação bancária) estão feitos; segue-se o **S2** (mercado, candidaturas e limites).
+O plano tem 7 sprints de 2 semanas (secção 15). O **S0** (infraestrutura, CI/CD e login), o **S1** (validação bancária) e o **S2** (mercado, candidaturas e limites) estão feitos; segue-se o **S3** (portal do banco e ordem de recebimento).
 
 1. ~~**Persistência base**~~ — **feito a 29/11/2026**:
    - migração `0001_esquema_inicial` com `identidade`, `parametros`, `auditoria`, `razao` e `banco` (dependência de FK);
@@ -164,7 +164,7 @@ O plano tem 7 sprints de 2 semanas (secção 15). O **S0** (infraestrutura, CI/C
    | Sprint | Âmbito |
    | --- | --- |
    | ~~S1~~ | ~~Validação bancária (ONB) e ecrãs B03–B04~~ — **feito a 29/11/2026** (ver abaixo) |
-   | S2 | Mercado, candidaturas e limites |
+   | ~~S2~~ | ~~Mercado, candidaturas e limites~~ — **feito a 29/11/2026** (ver abaixo) |
    | S3 | Portal do banco e ordem de recebimento |
    | S4 | Razão, CLKC e gateway |
    | S5 | Carteira, notificações e taxa anual |
@@ -192,6 +192,27 @@ O plano tem 7 sprints de 2 semanas (secção 15). O **S0** (infraestrutura, CI/C
   - SMS do resultado (o RF-NOT é do S5);
   - IDs de TC para RF-ONB-01 a 05;
   - B04 sem e-mail nem telefone (minimização), ao contrário do mockup.
+
+**S2, mercado e candidaturas, feito a 29/11/2026:**
+- **Backend:**
+  - migração `0005`: `kixikila` (referência por sequência, quatro olhos e autores por CHECK), `participacao` (uma viva por pessoa, chave de idempotência em SHA-256) e `reserva_capacidade` (FK composta para o dono);
+  - backoffice: criar, publicar com quatro olhos, cancelar (liberta tudo na mesma transação) e simular o ciclo;
+  - mercado com vagas, valor a receber, compatibilidade e motivo do bloqueio; `GET /me/capacidade`;
+  - candidatura com o bloqueio da kixikila e um advisory lock do participante (TC-05, TC-06), compromisso global de todos os bancos (TC-04) e limite por hora;
+  - desistência recusada depois da ordem (TC-20).
+- **Flutter:**
+  - `kixi_app`: ecrãs 07, 08, 09, 10, 17, 18 e 19;
+  - `kixi_backoffice`: login (o B01 passou a componente partilhado `KixiEntrarOperador`), O02 e O03.
+- **A confirmar com a equipa Kixi:**
+  - faixas de contribuição por nível (sem valores nos requisitos);
+  - a versão dos parâmetros gravada na criação ou na ativação (secção 6);
+  - o estado "enviada para publicação" do O03, que não existe na secção 4;
+  - cancelamento automático ou só pelo operador, e se o cancelamento deve ter quatro olhos;
+  - o que vê no mercado quem ainda não foi validado (hoje: tudo bloqueado);
+  - se uma vaga reabre depois de uma desistência;
+  - o limite de 20 candidaturas e desistências por hora;
+  - IDs de TC para RF-MKT-01 a 06 e RF-CAN-01.
+- **Para o S3:** decisão do banco sobre as candidaturas (B05, B06), expiração (TC-07), ordem de recebimento (O04, TC-08 em integração) e mandato (14). Manter a ordem de bloqueio kixikila → participação.
 
 **Em cada RF:**
 1. Usa o agente `produto-requisitos` para confirmar o âmbito.

@@ -4,6 +4,7 @@ library;
 export 'src/componentes/caixa.dart';
 export 'src/componentes/campo_codigo.dart';
 export 'src/componentes/cartao_valor.dart';
+export 'src/componentes/entrar_operador.dart';
 export 'src/componentes/estado_chip.dart';
 export 'src/componentes/fundo_marca.dart';
 export 'src/componentes/logo.dart';

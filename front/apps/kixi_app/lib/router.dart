@@ -11,6 +11,8 @@ import 'features/auth/recuperar_pagina.dart';
 import 'features/auth/registo_pagina.dart';
 import 'features/auth/verificar_email_pagina.dart';
 import 'features/carteira/carteira_pagina.dart';
+import 'features/mercado/candidatura_enviada_pagina.dart';
+import 'features/mercado/kixikila_pagina.dart';
 import 'features/mercado/mercado_pagina.dart';
 import 'features/onboarding/inicio_pagina.dart';
 import 'features/onboarding/validacao_pagina.dart';
@@ -100,6 +102,27 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(path: '/', builder: (_, _) => const BoasVindasPagina()),
       GoRoute(path: '/inicio', builder: (_, _) => const InicioPagina()),
       GoRoute(path: '/validacao', builder: (_, _) => const ValidacaoPagina()),
+      GoRoute(
+        path: '/kixikila/:id',
+        builder: (_, state) => KixikilaPagina(id: state.pathParameters['id']!),
+        routes: [
+          GoRoute(
+            path: 'enviada',
+            redirect: (_, state) =>
+                state.extra is (KixikilaMercado, Candidatura)
+                ? null
+                : '/kixikila/${state.pathParameters['id']}',
+            builder: (_, state) {
+              final (kixikila, candidatura) =
+                  state.extra! as (KixikilaMercado, Candidatura);
+              return CandidaturaEnviadaPagina(
+                kixikila: kixikila,
+                candidatura: candidatura,
+              );
+            },
+          ),
+        ],
+      ),
       GoRoute(
         path: '/entrar',
         builder: (_, state) => EntrarPagina(aviso: state.extra as String?),

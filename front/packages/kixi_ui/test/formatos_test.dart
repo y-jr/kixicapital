@@ -30,4 +30,10 @@ void main() {
     expect(aplicarPercentagem(1, '0.5'), 1);
     expect(aplicarPercentagem(3, '0.30'), 1);
   });
+
+  test('meses dos ecrãs 09 e 10', () {
+    expect(formatarMesAno(DateTime(2026, 12)), 'Dezembro 2026');
+    expect(formatarMesAno(DateTime(2027, 2), curto: true), 'Fev 2027');
+    expect(mesDaPosicao(DateTime(2026, 12), 3), DateTime(2027, 2));
+  });
 }

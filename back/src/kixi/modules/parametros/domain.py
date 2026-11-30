@@ -29,6 +29,7 @@ class ParametrosFinanceiros:
     taxa_anual: Centimos = field(default_factory=lambda: kz(1000))  # a confirmar (500 ou 1000)
     prazo_resposta_banco_dias_uteis: int = 2
     dias_antes_instrucao: int = 5  # D-5
+    candidaturas_por_hora: int = 20  # candidaturas + desistências por pessoa (RNF-09); a confirmar
     # Mapeamento pela ordem do inquérito — a confirmar.
     limite_por_nivel: dict[NivelMercado, Decimal] = field(
         default_factory=lambda: {

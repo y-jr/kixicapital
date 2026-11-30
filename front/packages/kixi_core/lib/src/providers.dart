@@ -5,6 +5,7 @@ import 'api/problema_api.dart';
 import 'auth/autenticacao.dart';
 import 'auth/sessao.dart';
 import 'config.dart';
+import 'mercado/mercado.dart';
 import 'onboarding/validacao.dart';
 
 final configProvider = Provider<KixiConfig>((ref) => KixiConfig.doAmbiente());
@@ -29,6 +30,10 @@ final autenticacaoProvider = Provider<ServicoAutenticacao>(
     ref.watch(clienteApiProvider),
     ref.watch(sessaoProvider),
   ),
+);
+
+final mercadoProvider = Provider<ServicoMercado>(
+  (ref) => ServicoMercado(ref.watch(clienteApiProvider)),
 );
 
 final validacaoProvider = Provider<ServicoValidacao>(

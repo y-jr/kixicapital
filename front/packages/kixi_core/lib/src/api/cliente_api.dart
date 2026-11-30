@@ -91,16 +91,22 @@ class ClienteApi {
   Future<T> obter<T>(String caminho, {Map<String, dynamic>? query}) =>
       _executar(() => _dio.get<T>(caminho, queryParameters: query));
 
+  /// Nas escritas financeiras vai sempre uma `Idempotency-Key` (RNF-11). Quem repete o
+  /// mesmo pedido (ex.: falha de rede) passa a mesma [chaveIdempotencia], para não duplicar.
   Future<T> enviar<T>(
     String caminho, {
     Object? corpo,
     bool financeiro = false,
+    String? chaveIdempotencia,
   }) => _executar(
     () => _dio.post<T>(
       caminho,
       data: corpo,
       options: Options(
-        headers: {if (financeiro) 'Idempotency-Key': novaChaveIdempotencia()},
+        headers: {
+          if (financeiro || chaveIdempotencia != null)
+            'Idempotency-Key': chaveIdempotencia ?? novaChaveIdempotencia(),
+        },
       ),
     ),
   );

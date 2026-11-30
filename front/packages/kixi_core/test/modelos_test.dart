@@ -2,8 +2,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:kixi_core/kixi_core.dart';
 
 void main() {
-  test('KixikilaResumo lê o JSON da API e estima a cabeça líquida', () {
-    final k = KixikilaResumo.deJson({
+  test('KixikilaMercado lê o JSON da API; o valor a receber vem da API', () {
+    final k = KixikilaMercado.deJson({
       'id': '0b7c',
       'referencia': 'K-1033',
       'banco_criador': 'BPC',
@@ -13,12 +13,27 @@ void main() {
       'vagas': 2,
       'duracao_meses': 6,
       'data_inicio': '2026-12-01',
-      'data_fim': '2027-05-31',
+      'data_fim': '2027-05-01',
+      'candidaturas_ate': '2026-11-20',
+      'recebes': 148500000,
       'compativel': true,
+      'capacidade_disponivel': 25500000,
     });
     expect(k.nivel, NivelMercado.terciario);
+    expect(k.nivel.mercado, 'Mercado terciário');
     expect(k.cabeca, 150000000);
-    expect(k.cabecaLiquidaEstimada, 148500000);
+    expect(k.comissao, 1500000);
+  });
+
+  test('erro de capacidade traz os valores (ecrã 17)', () {
+    final p = ProblemaApi.deJson(422, {
+      'code': 'fora_da_capacidade',
+      'compromisso_atual': 15000000,
+      'total': 55000000,
+      'limite': 42500000,
+    });
+    expect(p.inteiro('total'), 55000000);
+    expect(p.inteiro('inexistente'), isNull);
   });
 
   test('ProblemaApi lê problem+json', () {

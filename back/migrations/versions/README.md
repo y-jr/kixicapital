@@ -6,6 +6,7 @@
 | `0002_auditoria_transversal` | S0 | trigger de auditoria em todas as tabelas (RF-BKO-06, RNF-12, RNF-13) |
 | `0003_autenticacao` | S0 | campos de verificação, consentimentos e bloqueio; tabela `sessao` (RNF-08) |
 | `0004_validacao_bancaria` | S1 | `validacao_bancaria`: uma pendente por participante, CHECKs de aprovação/rejeição, decisão imutável (RF-ONB) |
+| `0005_mercado_e_candidaturas` | S2 | `kixikila` (sequência das referências, quatro olhos), `participacao` (uma viva por pessoa e kixikila), `reserva_capacidade` (FK composta para o dono) |
 
 ## Regras que a BD garante (0001)
 

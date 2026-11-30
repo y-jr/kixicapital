@@ -134,7 +134,7 @@ void main() {
       expect(find.textContaining('Prazo até 30/10/2026'), findsOneWidget);
       await tester.tap(find.text('Ver o mercado'));
       await tester.pumpAndSettle();
-      expect(find.text('RF-MKT-03'), findsWidgets);
+      expect(find.text('CAPACIDADE MENSAL DISPONÍVEL'), findsOneWidget);
     });
 
     testWidgets('rejeitada: mostra o motivo (sem mockup)', (tester) async {
@@ -154,7 +154,7 @@ void main() {
 
     testWidgets('aprovada: vai direto ao mercado', (tester) async {
       await entrarCom(tester, perfilJson());
-      expect(find.text('RF-MKT-03'), findsWidgets);
+      expect(find.text('CAPACIDADE MENSAL DISPONÍVEL'), findsOneWidget);
     });
 
     testWidgets('perfil mostra a validação e o salário (mockup 16)', (

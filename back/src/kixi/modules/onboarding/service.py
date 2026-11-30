@@ -36,9 +36,11 @@ __all__ = [
     "listar_bancos_ativos",
     "listar_validacoes",
     "nome_do_banco",
+    "nomes_dos_bancos",
     "obter_validacao",
     "pedir_revalidacao",
     "salario_validado_vigente",
+    "validacao_vigente",
 ]
 
 EstadoValidacao = str  # pendente | aprovada | rejeitada | expirada
@@ -114,6 +116,15 @@ async def listar_bancos_ativos(session: AsyncSession) -> list[Banco]:
             await session.scalars(select(Banco).where(Banco.ativo.is_(True)).order_by(Banco.nome))
         ).all()
     )
+
+
+async def nomes_dos_bancos(
+    session: AsyncSession, banco_ids: set[uuid.UUID]
+) -> dict[uuid.UUID, str]:
+    if not banco_ids:
+        return {}
+    linhas = await session.execute(select(Banco.id, Banco.nome).where(Banco.id.in_(banco_ids)))
+    return {banco: nome for banco, nome in linhas.all()}
 
 
 async def nome_do_banco(session: AsyncSession, banco_id: uuid.UUID) -> str:
@@ -322,10 +333,12 @@ async def estado_do_participante(
     )
 
 
-async def salario_validado_vigente(session: AsyncSession, utilizador_id: uuid.UUID) -> int | None:
-    """RF-ONB-03: a única fonte da capacidade. Manda a decisão mais recente: uma
-    revalidação rejeitada anula a aprovação anterior, mesmo que esta ainda não tenha
-    expirado (revisão de segurança S1). Uma revalidação pendente não muda nada."""
+async def _decisao_vigente(
+    session: AsyncSession, utilizador_id: uuid.UUID
+) -> ValidacaoBancaria | None:
+    """Manda a decisão mais recente: uma revalidação rejeitada anula a aprovação anterior,
+    mesmo que esta ainda não tenha expirado (revisão de segurança S1). Uma revalidação
+    pendente não muda nada."""
     decisao = await session.scalar(
         select(ValidacaoBancaria)
         .where(
@@ -337,4 +350,21 @@ async def salario_validado_vigente(session: AsyncSession, utilizador_id: uuid.UU
     )
     if decisao is None or estado_efetivo(decisao, _agora()) != "aprovada":
         return None
-    return decisao.salario_validado
+    return decisao
+
+
+async def salario_validado_vigente(session: AsyncSession, utilizador_id: uuid.UUID) -> int | None:
+    """RF-ONB-03: a única fonte da capacidade."""
+    decisao = await _decisao_vigente(session, utilizador_id)
+    return decisao.salario_validado if decisao else None
+
+
+async def validacao_vigente(
+    session: AsyncSession, utilizador_id: uuid.UUID
+) -> tuple[int, uuid.UUID] | None:
+    """(salário validado, banco que validou) da mesma decisão, numa só leitura. O banco é
+    o que analisa as candidaturas (RF-CAN-04)."""
+    decisao = await _decisao_vigente(session, utilizador_id)
+    if decisao is None or decisao.salario_validado is None:
+        return None
+    return decisao.salario_validado, decisao.banco_id
