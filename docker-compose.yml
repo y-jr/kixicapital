@@ -71,12 +71,21 @@ services:
     depends_on: [redis]
     profiles: [app]
 
+  # Gateway bancário (com gpg). Configuração em back/gateway.env (copiar de
+  # back/gateway.env.example); as chaves de dev geradas pelo simulador ficam em
+  # back/.segredos-dev (fora do git) e entram só de leitura.
   bank-gateway:
-    build: ./back
-    command: celery -A kixi_bank_gateway.worker worker -Q gateway -l info
+    build: {context: ./back, target: gateway}
+    command: celery -A kixi_bank_gateway.worker worker -Q gateway -B -s /tmp/celerybeat-gateway -l info
+    env_file: ./back/gateway.env
     environment:
-      KIXI_REDIS_URL: redis://redis:6379/0
-    depends_on: [redis, sftp-banco]
+      GATEWAY_AMBIENTE: dev
+      GATEWAY_REDIS_URL: redis://redis:6379/0
+      GATEWAY_S3_ENDPOINT: minio:9000
+      GATEWAY_BANCO_BAI_HOST: sftp-banco
+      GATEWAY_BANCO_BAI_PORTA: "22"
+    volumes: ["./back/.segredos-dev:/run/segredos-dev:ro"]
+    depends_on: [redis, sftp-banco, minio]
     profiles: [app]
 
 volumes:

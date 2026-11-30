@@ -1,4 +1,5 @@
 # Uma imagem para kixi-api, kixi-worker e kixi-scheduler (muda só o comando).
+# O alvo `gateway` (kixi-bank-gateway) junta o binário gpg, preciso para o python-gnupg.
 FROM python:3.12-slim AS base
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1
 WORKDIR /app
@@ -20,3 +21,16 @@ EXPOSE 8000
 # no próprio contentor.
 ENV FORWARDED_ALLOW_IPS=127.0.0.1
 CMD ["uvicorn", "kixi.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers"]
+
+# kixi-bank-gateway: `docker build --target gateway`. Só este processo tem rede para o banco.
+FROM base AS gateway
+USER root
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends gnupg \
+    && rm -rf /var/lib/apt/lists/*
+USER kixi
+CMD ["celery", "-A", "kixi_bank_gateway.worker", "worker", "-Q", "gateway", "-B", \
+     "-s", "/tmp/celerybeat-gateway", "-l", "info"]
+
+# Alvo por omissão (o último): kixi-api, kixi-worker e kixi-scheduler, sem o gpg.
+FROM base AS app
