@@ -10,11 +10,13 @@ from datetime import date
 
 from kixi.modules.parametros.domain import (
     PARAMETROS_AUTENTICACAO_PADRAO,
+    PARAMETROS_ORDEM_PADRAO,
     PARAMETROS_PADRAO,
     PARAMETROS_VALIDACAO_PADRAO,
     NivelMercado,
     ParametrosAutenticacao,
     ParametrosFinanceiros,
+    ParametrosOrdem,
     ParametrosValidacao,
     feriados,
 )
@@ -23,10 +25,12 @@ __all__ = [
     "NivelMercado",
     "ParametrosAutenticacao",
     "ParametrosFinanceiros",
+    "ParametrosOrdem",
     "ParametrosValidacao",
     "feriados_entre",
     "parametros_autenticacao",
     "parametros_financeiros",
+    "parametros_ordem",
     "parametros_validacao",
 ]
 
@@ -44,6 +48,11 @@ def parametros_financeiros() -> ParametrosFinanceiros:
 def parametros_validacao() -> ParametrosValidacao:
     # TODO(RF-BKO-03): ler a versão em vigor da tabela `parametro` quando houver a API.
     return PARAMETROS_VALIDACAO_PADRAO
+
+
+def parametros_ordem() -> ParametrosOrdem:
+    # TODO(RF-BKO-03): ler a versão em vigor da tabela `parametro` quando houver a API.
+    return PARAMETROS_ORDEM_PADRAO
 
 
 def feriados_entre(inicio: date, fim: date) -> frozenset[date]:

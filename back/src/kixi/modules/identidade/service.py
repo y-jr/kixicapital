@@ -63,6 +63,7 @@ __all__ = [
     "dados_completos",
     "iniciar_login",
     "login_operador",
+    "nomes_dos_participantes",
     "pedir_recuperacao",
     "reenviar_codigo",
     "registar",
@@ -860,6 +861,18 @@ async def dados_completos(
         nif=decifrar(u.nif_cifrado, "utilizador.nif"),
         numero_conta=decifrar(c.numero_cifrado, "conta_bancaria.numero"),
     )
+
+
+async def nomes_dos_participantes(
+    session: AsyncSession, utilizador_ids: set[uuid.UUID]
+) -> dict[uuid.UUID, str]:
+    """Só o nome (B05, O04): sem BI, conta nem contactos (RNF-13)."""
+    if not utilizador_ids:
+        return {}
+    linhas = await session.execute(
+        select(Utilizador.id, Utilizador.nome_completo).where(Utilizador.id.in_(utilizador_ids))
+    )
+    return {u: nome for u, nome in linhas.all()}
 
 
 async def telefone_de(session: AsyncSession, utilizador_id: uuid.UUID) -> str | None:

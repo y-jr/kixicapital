@@ -2,7 +2,10 @@
 
 import re
 import uuid
+from datetime import date, timedelta
 from typing import Any
+
+import httpx
 
 from kixi.core.db import uuid7
 from kixi.modules.notificacoes.service import MensageiroMemoria
@@ -128,3 +131,53 @@ async def validar(
         },
     )
     assert r.status_code == 204, r.text
+
+
+KZ = 100  # cêntimos
+
+
+def kixikila_nova(banco_id: uuid.UUID, **alteracoes: Any) -> dict[str, Any]:
+    hoje = date.today()
+    dados = {
+        "banco_criador_id": str(banco_id),
+        "nivel": "terciario",
+        "contribuicao_mensal": 100_000 * KZ,
+        "participantes": 4,
+        "data_inicio": (hoje + timedelta(days=40)).isoformat(),
+        "candidaturas_ate": (hoje + timedelta(days=20)).isoformat(),
+        "dia_liquidacao": 25,
+    }
+    dados.update(alteracoes)
+    return dados
+
+
+async def kixikila_publicada(
+    api: httpx.AsyncClient,
+    criador: dict[str, str],
+    publicador: dict[str, str],
+    banco_id: uuid.UUID,
+    **alteracoes: Any,
+) -> dict[str, Any]:
+    r = await api.post(
+        "/api/v1/admin/kixikilas", headers=cab(criador), json=kixikila_nova(banco_id, **alteracoes)
+    )
+    assert r.status_code == 201, r.text
+    k = r.json()
+    r = await api.post(f"/api/v1/admin/kixikilas/{k['id']}/publicar", headers=cab(publicador))
+    assert r.status_code == 200, r.text
+    published: dict[str, Any] = r.json()
+    return published
+
+
+async def candidatar(
+    api: httpx.AsyncClient,
+    quem: dict[str, Any],
+    kixikila: str,
+    chave: str | None = None,
+    preferencias: list[int] | None = None,
+) -> httpx.Response:
+    return await api.post(
+        f"/api/v1/kixikilas/{kixikila}/candidaturas",
+        headers={**cab(quem), "Idempotency-Key": chave or uuid.uuid4().hex},
+        json={"preferencias": preferencias or [1, 2]},
+    )

@@ -1,19 +1,31 @@
 import uuid
 from datetime import date, datetime
 
-from sqlalchemy import DateTime, ForeignKey, SmallInteger, String, UniqueConstraint
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, SmallInteger, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from kixi.core.db import Base, ComDatas, ComId
 
 
 class Ciclo(ComId, ComDatas, Base):
-    __tablename__ = "ciclo"
-    __table_args__ = (UniqueConstraint("kixikila_id", "numero"),)
+    """Um mês da kixikila: quem recebe e em que datas (RF-ORD-02). Gerado com a ordem
+    (S3); a cobrança e o pagamento (estados seguintes) são do S4."""
 
-    kixikila_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("kixikila.id"))
+    __tablename__ = "ciclo"
+    __table_args__ = (
+        UniqueConstraint("kixikila_id", "numero"),
+        UniqueConstraint("kixikila_id", "beneficiario_id"),
+        CheckConstraint("numero BETWEEN 1 AND 12", name="numero"),
+        CheckConstraint("data_instrucao < data_liquidacao", name="datas"),
+        CheckConstraint(
+            "estado IN ('agendado', 'em_cobranca', 'reconciliado', 'suspenso', 'pago', 'fechado')",
+            name="estado_valido",
+        ),
+    )
+
+    kixikila_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("kixikila.id"), index=True)
     numero: Mapped[int] = mapped_column(SmallInteger)
-    data_instrucao: Mapped[date]   # D-5
+    data_instrucao: Mapped[date]  # D-5
     data_liquidacao: Mapped[date]  # D0 (já ajustada a dia útil)
     beneficiario_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("participacao.id"))
     # agendado | em_cobranca | reconciliado | suspenso | pago | fechado

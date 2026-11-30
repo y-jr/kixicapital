@@ -113,3 +113,25 @@ class ParametrosValidacao:
 
 
 PARAMETROS_VALIDACAO_PADRAO = ParametrosValidacao()
+
+
+@dataclass(frozen=True, slots=True)
+class ParametrosOrdem:
+    """Decisão do banco, ordem de recebimento e mandato (RF-CAN-04, 05, 07, RF-ORD)."""
+
+    versao: int = 1
+    # Motivos do B06. Os requisitos só pedem "com motivo"; a lista é a do mockup. A confirmar.
+    motivos_rejeicao: tuple[str, ...] = (
+        "capacidade_insuficiente",
+        "situacao_de_credito",
+        "dados_inconsistentes",
+        "outro",
+    )
+    mensagem_max: int = 500  # "Mensagem para o cliente" (B06); a confirmar
+    # Versão do texto do mandato (ecrã 14) gravada com a aceitação, como os Termos
+    # (RF-AUT-06). Muda quando o texto mudar. A confirmar o texto com o jurídico.
+    versao_texto_mandato: str = "1.0"
+    decisoes_por_minuto: int = 60  # por operador do banco (RNF-09); a confirmar
+
+
+PARAMETROS_ORDEM_PADRAO = ParametrosOrdem()

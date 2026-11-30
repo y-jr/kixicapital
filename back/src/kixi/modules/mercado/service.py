@@ -25,26 +25,39 @@ from kixi.modules.onboarding.service import banco_ativo
 from kixi.modules.parametros.service import NivelMercado, parametros_financeiros
 
 __all__ = [
+    "ESTADOS_COM_ORDEM",
     "DadosKixikila",
     "ErroNegocio",
     "Kixikila",
+    "adiar",
+    "ativar",
     "bloquear",
     "cancelar",
     "criar",
     "data_fim",
+    "definir_ordem",
+    "hoje",
     "listar_admin",
     "listar_no_mercado",
     "obter",
     "obter_para_candidatura",
+    "por_ids",
     "publicar",
 ]
 
 # Antes da ordem de recebimento, a kixikila ainda pode ser cancelada (RF-MKT-06, secção 4).
 ESTADOS_CANCELAVEIS = ("rascunho", "publicada", "completa")
+# Com a ordem sorteada (RF-ORD-01): posições e calendário fixos.
+ESTADOS_COM_ORDEM = ("ordem_definida", "ativa", "suspensa", "concluida")
 
 
 def _hoje() -> date:
     return datetime.now(ZoneInfo(get_settings().fuso_horario)).date()
+
+
+def hoje() -> date:
+    """Hoje no fuso de Angola (prazos e data de fecho do sorteio)."""
+    return _hoje()
 
 
 def _nao_encontrada() -> ErroNegocio:
@@ -171,6 +184,78 @@ async def cancelar(
         kixikila.cancelada_por = operador_id
         kixikila.motivo_cancelamento = motivo[:500]
     return kixikila
+
+
+async def adiar(
+    session: AsyncSession,
+    kixikila_id: uuid.UUID,
+    *,
+    data_inicio: date,
+    candidaturas_ate: date,
+) -> Kixikila:
+    """RF-ORD-04: a kixikila não encheu e o operador dá-lhe mais tempo. Só enquanto está
+    publicada (antes do sorteio). As candidaturas e as reservas mantêm-se, e os prazos de
+    análise do banco não mudam. A confirmar: quatro olhos, limite de adiamentos e se os
+    candidatos podem desistir sem custo. Faz commit."""
+    kixikila = await bloquear(session, kixikila_id)
+    if kixikila.estado != "publicada":
+        raise ErroNegocio(
+            "estado_invalido", "Só se adia uma kixikila publicada e por encher.", status=409
+        )
+    if not _hoje() <= candidaturas_ate < data_inicio:
+        raise ErroNegocio(
+            "datas_invalidas",
+            "O prazo das candidaturas tem de ser a partir de hoje e antes do início.",
+        )
+    if data_inicio <= kixikila.data_inicio:
+        raise ErroNegocio("datas_invalidas", "A nova data de início tem de ser posterior.")
+    async with com_acao(session, "adiar_kixikila"):
+        kixikila.data_inicio = data_inicio
+        kixikila.candidaturas_ate = candidaturas_ate
+    await session.commit()
+    return kixikila
+
+
+async def definir_ordem(
+    session: AsyncSession,
+    kixikila: Kixikila,
+    *,
+    fechada_em: date,
+    semente: str,
+    ordem_sorteio: list[uuid.UUID],
+) -> None:
+    """RF-ORD-01: publicada → completa → ordem_definida, com a semente e a ordem do
+    sorteio. A kixikila tem de vir bloqueada (`bloquear`). **Sem commit** (na transação da
+    última aprovação). As duas transições ficam na auditoria."""
+    if kixikila.estado != "publicada":
+        raise ErroNegocio("estado_invalido", "A kixikila já não está publicada.", status=409)
+    async with com_acao(session, "kixikila_completa"):
+        kixikila.estado = "completa"
+        kixikila.fechada_em = fechada_em
+        await session.flush()
+    async with com_acao(session, "sortear_ordem"):
+        kixikila.estado = "ordem_definida"
+        kixikila.semente_sorteio = semente
+        kixikila.ordem_sorteio = ordem_sorteio
+        kixikila.ordem_definida_em = datetime.now(ZoneInfo(get_settings().fuso_horario))
+        await session.flush()
+
+
+async def ativar(session: AsyncSession, kixikila: Kixikila) -> None:
+    """Secção 4: ordem_definida → ativa com todos os mandatos aceites. A kixikila tem de vir
+    bloqueada. **Sem commit**. A confirmar: gravar aqui a versão dos parâmetros (secção 6)."""
+    if kixikila.estado != "ordem_definida":
+        raise ErroNegocio("estado_invalido", "A kixikila não está à espera de ativação.", 409)
+    async with com_acao(session, "ativar_kixikila"):
+        kixikila.estado = "ativa"
+        kixikila.ativada_em = datetime.now(ZoneInfo(get_settings().fuso_horario))
+        await session.flush()
+
+
+async def por_ids(session: AsyncSession, ids: set[uuid.UUID]) -> dict[uuid.UUID, Kixikila]:
+    if not ids:
+        return {}
+    return {k.id: k for k in await session.scalars(select(Kixikila).where(Kixikila.id.in_(ids)))}
 
 
 async def listar_admin(session: AsyncSession, estado: str | None = None) -> list[Kixikila]:

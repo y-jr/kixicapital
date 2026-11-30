@@ -30,6 +30,8 @@ TABELAS_MIGRADAS = frozenset(
         "kixikila",
         "participacao",
         "reserva_capacidade",
+        # S3 — ordem de recebimento (calendário)
+        "ciclo",
     }
 )
 

@@ -27,7 +27,7 @@ celery_app.conf.beat_schedule = {
     "liquidar-ciclos-do-dia": {"task": "kixi.liquidacao.liquidar_ciclos_d0",
                                "schedule": crontab(hour=8, minute=0)},
     "expirar-candidaturas": {"task": "kixi.candidaturas.expirar",
-                             "schedule": crontab(minute="*/30")},
+                             "schedule": crontab(minute="*/15")},  # a confirmar
     "cobrar-taxa-anual": {"task": "kixi.faturacao.taxa_anual",
                           "schedule": crontab(hour=5, minute=30)},
     "balancete-diario": {"task": "kixi.razao.balancete_diario",

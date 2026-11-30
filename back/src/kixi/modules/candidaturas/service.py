@@ -7,8 +7,11 @@ escrevem auditoria e nunca fazem commit parcial de operações financeiras.
 """
 
 import hashlib
+import re
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, datetime, time
+from typing import Literal
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, or_, select, text, update
@@ -19,23 +22,40 @@ from kixi.core.excecoes import ErroNegocio
 from kixi.core.money import formatar_kz
 from kixi.modules.auditoria.service import com_acao
 from kixi.modules.candidaturas.models import ESTADOS_VIVOS, Participacao, ReservaCapacidade
+from kixi.modules.candidaturas.ordem import atribuir_posicoes
 from kixi.modules.elegibilidade.service import MotivoRecusa, verificar_candidatura
+from kixi.modules.liquidacao import service as liquidacao
 from kixi.modules.liquidacao.service import somar_dias_uteis
 from kixi.modules.mercado import service as mercado
 from kixi.modules.onboarding.service import validacao_vigente
-from kixi.modules.parametros.service import NivelMercado, parametros_financeiros
+from kixi.modules.parametros.service import (
+    NivelMercado,
+    parametros_financeiros,
+    parametros_ordem,
+)
 
 __all__ = [
     "ESTADOS_VIVOS",
     "Participacao",
+    "aceitar_mandato",
     "cancelar_kixikila",
     "candidatar",
     "compromisso_global",
+    "compromissos_globais",
+    "contagens_do_banco",
+    "decidir",
     "desistir",
+    "escolha_satisfeita",
+    "estado_efetivo",
+    "expirar",
     "libertar_por_cancelamento",
+    "listar_para_banco",
+    "minha_participacao",
     "minhas_participacoes",
     "ocupacao",
+    "ordenadas_da_kixikila",
     "participacoes_vivas_de",
+    "reproduzir_ordem",
 ]
 
 # Antes da ordem de recebimento a desistência é livre (secção 4); depois, não (TC-20).
@@ -60,18 +80,28 @@ async def _bloquear_capacidade(session: AsyncSession, utilizador_id: uuid.UUID) 
 async def compromisso_global(session: AsyncSession, utilizador_id: uuid.UUID) -> int:
     """G da regra 6.3: participações vivas com reserva por libertar, em todos os bancos
     (TC-04). Conta pelo estado das duas: um caminho que liberte só uma delas não baixa G."""
-    total = await session.scalar(
-        select(func.coalesce(func.sum(ReservaCapacidade.valor), 0))
+    return (await compromissos_globais(session, {utilizador_id})).get(utilizador_id, 0)
+
+
+async def compromissos_globais(
+    session: AsyncSession, utilizador_ids: set[uuid.UUID]
+) -> dict[uuid.UUID, int]:
+    """G de vários participantes numa só consulta (fila B05)."""
+    if not utilizador_ids:
+        return {}
+    linhas = await session.execute(
+        select(Participacao.utilizador_id, func.sum(ReservaCapacidade.valor))
         .join(Participacao, Participacao.id == ReservaCapacidade.participacao_id)
         .where(
-            Participacao.utilizador_id == utilizador_id,
+            Participacao.utilizador_id.in_(utilizador_ids),
             or_(
                 Participacao.estado.in_(ESTADOS_VIVOS),
                 ReservaCapacidade.estado.in_(_RESERVAS_QUE_CONTAM),
             ),
         )
+        .group_by(Participacao.utilizador_id)
     )
-    return int(total or 0)
+    return {utilizador: int(total or 0) for utilizador, total in linhas.all()}
 
 
 async def ocupacao(session: AsyncSession, kixikila_ids: list[uuid.UUID]) -> dict[uuid.UUID, int]:
@@ -326,3 +356,393 @@ async def minhas_participacoes(
             )
         ).all()
     )
+
+
+# --- RF-CAN-04, RF-BKO-01: decisão do banco ---------------------------------------------------
+
+_CONTROLO = re.compile("[\x00-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2066-\u2069]")
+_DECIDIDAS = ("aprovada", "rejeitada", "expirada", "mandato_aceite", "ativa", "concluida")
+_POR_PAGINA = 100
+
+
+def estado_efetivo(participacao: Participacao, agora: datetime | None = None) -> str:
+    """Em análise com o prazo passado já conta como expirada, mesmo antes de o job correr
+    (RF-CAN-05)."""
+    if participacao.estado == "em_analise" and participacao.analise_ate < (agora or _agora()):
+        return "expirada"
+    return participacao.estado
+
+
+async def listar_para_banco(
+    session: AsyncSession,
+    banco_id: uuid.UUID,
+    filtro: Literal["pendentes", "decididas"],
+    pagina: int = 0,
+) -> list[Participacao]:
+    """B05: só as candidaturas dos clientes do banco (TC-17). Pendentes pelo prazo; as
+    decididas, as mais recentes primeiro. 100 por página."""
+    consulta = select(Participacao).where(Participacao.banco_id == banco_id)
+    if filtro == "pendentes":
+        consulta = consulta.where(Participacao.estado == "em_analise").order_by(
+            Participacao.analise_ate, Participacao.id
+        )
+    else:
+        consulta = consulta.where(Participacao.estado.in_(_DECIDIDAS)).order_by(
+            Participacao.atualizado_em.desc(), Participacao.id
+        )
+    return list(
+        (await session.scalars(consulta.offset(pagina * _POR_PAGINA).limit(_POR_PAGINA))).all()
+    )
+
+
+async def contagens_do_banco(session: AsyncSession, banco_id: uuid.UUID) -> tuple[int, int]:
+    """B02: (candidaturas pendentes, clientes com participação ativa ou a caminho)."""
+    pendentes = await session.scalar(
+        select(func.count()).where(
+            Participacao.banco_id == banco_id,
+            Participacao.estado == "em_analise",
+            Participacao.analise_ate >= _agora(),
+        )
+    )
+    clientes = await session.scalar(
+        select(func.count(func.distinct(Participacao.utilizador_id))).where(
+            Participacao.banco_id == banco_id,
+            Participacao.estado.in_(("aprovada", "mandato_aceite", "ativa")),
+        )
+    )
+    return int(pendentes or 0), int(clientes or 0)
+
+
+def _mensagem(texto: str | None) -> str | None:
+    texto = _CONTROLO.sub("", texto or "").strip()
+    return texto[: parametros_ordem().mensagem_max] or None
+
+
+async def _bloquear_do_banco(
+    session: AsyncSession, banco_id: uuid.UUID, participacao_id: uuid.UUID
+) -> tuple[mercado.Kixikila, Participacao]:
+    """Bloqueios pela ordem de sempre: kixikila, depois a participação. De outro banco, 404
+    (TC-17)."""
+    alvo = await session.scalar(
+        select(Participacao.kixikila_id).where(
+            Participacao.id == participacao_id, Participacao.banco_id == banco_id
+        )
+    )
+    if alvo is None:
+        raise ErroNegocio("nao_encontrado", "Candidatura não encontrada.", status=404)
+    kixikila = await mercado.bloquear(session, alvo)
+    participacao = await session.scalar(
+        select(Participacao).where(Participacao.id == participacao_id).with_for_update()
+    )
+    if participacao is None:  # a participação não se apaga; só por segurança
+        raise ErroNegocio("nao_encontrado", "Candidatura não encontrada.", status=404)
+    return kixikila, participacao
+
+
+async def decidir(
+    session: AsyncSession,
+    *,
+    banco_id: uuid.UUID,
+    operador_id: uuid.UUID,
+    participacao_id: uuid.UUID,
+    aprovado: bool,
+    motivo_codigo: str | None = None,
+    mensagem: str | None = None,
+) -> Participacao:
+    """RF-CAN-04. Aprovar volta a verificar a validação e a capacidade (podem ter mudado
+    desde a candidatura); a última vaga aprovada fecha a kixikila e sorteia a ordem na
+    mesma transação (RF-ORD-01). Rejeitar exige o motivo e liberta a vaga e a capacidade.
+    Repetir a mesma decisão devolve o resultado (RNF-11). Faz commit."""
+    kixikila, participacao = await _bloquear_do_banco(session, banco_id, participacao_id)
+    agora = _agora()
+
+    if participacao.estado != "em_analise":
+        if participacao.decidido_por is not None and aprovado == (
+            participacao.estado != "rejeitada"
+        ):
+            return participacao  # a mesma decisão outra vez
+        raise ErroNegocio("ja_decidida", "Esta candidatura já não está em análise.", 409)
+    if participacao.analise_ate < agora:
+        await _expirar_bloqueadas(session, [participacao])
+        await session.commit()
+        raise ErroNegocio(
+            "prazo_esgotado",
+            "O prazo de análise terminou e a candidatura expirou (RF-CAN-05).",
+            status=409,
+        )
+
+    if aprovado:
+        await _aprovar(session, kixikila, participacao, operador_id, agora)
+    else:
+        codigo = (motivo_codigo or "").strip()
+        if codigo not in parametros_ordem().motivos_rejeicao:
+            raise ErroNegocio("motivo_obrigatorio", "Escolha o motivo da rejeição.")
+        texto = _mensagem(mensagem)
+        if codigo == "outro" and texto is None:
+            raise ErroNegocio("mensagem_obrigatoria", "Explique o motivo ao cliente.")
+        async with com_acao(session, "rejeitar_candidatura"):
+            participacao.estado = "rejeitada"
+            participacao.motivo_codigo = codigo
+            participacao.motivo = texto
+            participacao.decidido_por = operador_id
+            participacao.decidido_em = agora
+            await _libertar(session, [participacao.id])
+    await session.commit()
+    return participacao
+
+
+async def _aprovar(
+    session: AsyncSession,
+    kixikila: mercado.Kixikila,
+    participacao: Participacao,
+    operador_id: uuid.UUID,
+    agora: datetime,
+) -> None:
+    if kixikila.estado != "publicada":
+        raise ErroNegocio("estado_invalido", "A kixikila já não aceita aprovações.", 409)
+    await _bloquear_capacidade(session, participacao.utilizador_id)
+    vigente = await validacao_vigente(session, participacao.utilizador_id)
+    if vigente is None or vigente[1] != participacao.banco_id:
+        raise ErroNegocio(
+            "validacao_caducada",
+            "A validação do cliente já não está em vigor: só é possível rejeitar.",
+            status=409,
+        )
+    # G já inclui a reserva desta candidatura: verifica-se G − c + c ≤ L × S (regra 6.3).
+    compromisso = await compromisso_global(session, participacao.utilizador_id)
+    resultado = verificar_candidatura(
+        salario_validado=vigente[0],
+        compromisso_atual=compromisso - kixikila.contribuicao_mensal,
+        contribuicao=kixikila.contribuicao_mensal,
+        nivel=NivelMercado(kixikila.nivel),
+    )
+    if not resultado.elegivel:
+        raise ErroNegocio(
+            "fora_da_capacidade",
+            "O compromisso do cliente já excede o limite deste nível: só é possível rejeitar.",
+            status=409,
+        )
+    async with com_acao(session, "aprovar_candidatura"):
+        participacao.estado = "aprovada"
+        participacao.decidido_por = operador_id
+        participacao.decidido_em = agora
+        await session.flush()
+    await _sortear_se_completa(session, kixikila)
+
+
+async def _sortear_se_completa(session: AsyncSession, kixikila: mercado.Kixikila) -> None:
+    """RF-ORD-01, regra 6.4: com as n vagas aprovadas, sorteia com a semente da referência
+    e da data de fecho (hoje), grava as posições e gera o calendário (RF-ORD-02)."""
+    aprovadas = list(
+        (
+            await session.scalars(
+                select(Participacao)
+                .where(
+                    Participacao.kixikila_id == kixikila.id,
+                    Participacao.estado == "aprovada",
+                )
+                .order_by(Participacao.id)
+                .with_for_update()
+            )
+        ).all()
+    )
+    if len(aprovadas) < kixikila.participantes:
+        return
+    fecho = mercado.hoje()
+    resultado = atribuir_posicoes(
+        kixikila.referencia, fecho, {str(p.id): list(p.preferencias) for p in aprovadas}
+    )
+    async with com_acao(session, "sortear_ordem"):
+        for p in aprovadas:
+            p.posicao = resultado.posicoes[str(p.id)]
+        await session.flush()
+    await mercado.definir_ordem(
+        session,
+        kixikila,
+        fechada_em=fecho,
+        semente=resultado.semente,
+        ordem_sorteio=[uuid.UUID(c) for c in resultado.ordem_sorteio],
+    )
+    por_posicao = sorted(aprovadas, key=lambda p: p.posicao or 0)
+    async with com_acao(session, "gerar_calendario"):
+        await liquidacao.gerar_ciclos(
+            session,
+            kixikila.id,
+            kixikila.data_inicio,
+            kixikila.dia_liquidacao,
+            [p.id for p in por_posicao],
+        )
+
+
+# --- RF-CAN-05: expiração ----------------------------------------------------------------------
+
+
+async def _expirar_bloqueadas(session: AsyncSession, participacoes: list[Participacao]) -> None:
+    async with com_acao(session, "expirar_candidatura"):
+        for p in participacoes:
+            p.estado = "expirada"
+        await _libertar(session, [p.id for p in participacoes])
+
+
+async def expirar(session: AsyncSession, agora: datetime | None = None) -> int:
+    """Job (kixi.candidaturas.expirar): candidaturas sem resposta do banco no prazo
+    expiram e libertam a vaga e a capacidade (TC-07). Uma transação por kixikila, com os
+    bloqueios pela ordem de sempre; reexecutar não muda nada (RF-LIQ-06). Devolve quantas."""
+    agora = agora or _agora()
+    vencidas = await session.execute(
+        select(Participacao.kixikila_id).where(
+            Participacao.estado == "em_analise", Participacao.analise_ate < agora
+        )
+    )
+    total = 0
+    for kixikila_id in sorted({k for (k,) in vencidas.all()}):
+        await mercado.bloquear(session, kixikila_id)
+        participacoes = list(
+            (
+                await session.scalars(
+                    select(Participacao)
+                    .where(
+                        Participacao.kixikila_id == kixikila_id,
+                        Participacao.estado == "em_analise",
+                        Participacao.analise_ate < agora,
+                    )
+                    .with_for_update()
+                )
+            ).all()
+        )
+        await _expirar_bloqueadas(session, participacoes)
+        await session.commit()
+        total += len(participacoes)
+    return total
+
+
+# --- RF-CAN-07: mandato e ativação ------------------------------------------------------------
+
+
+async def minha_participacao(
+    session: AsyncSession, utilizador_id: uuid.UUID, participacao_id: uuid.UUID
+) -> Participacao:
+    participacao = await session.scalar(
+        select(Participacao).where(
+            Participacao.id == participacao_id, Participacao.utilizador_id == utilizador_id
+        )
+    )
+    if participacao is None:
+        raise ErroNegocio("nao_encontrado", "Candidatura não encontrada.", status=404)
+    return participacao
+
+
+async def aceitar_mandato(
+    session: AsyncSession,
+    utilizador_id: uuid.UUID,
+    participacao_id: uuid.UUID,
+    versao_texto: str,
+) -> Participacao:
+    """RF-CAN-07 (ecrã 14): com a ordem sorteada, o participante autoriza os débitos e
+    aceita o calendário. Grava a data e a versão do texto (como os Termos, RF-AUT-06). Com
+    os n mandatos aceites, a kixikila fica ativa e as reservas também (secção 4).
+    Repetir devolve o mesmo resultado (RNF-11). Faz commit."""
+    alvo = await minha_participacao(session, utilizador_id, participacao_id)
+    kixikila = await mercado.bloquear(session, alvo.kixikila_id)
+    participacao = await session.scalar(
+        select(Participacao).where(Participacao.id == participacao_id).with_for_update()
+    )
+    if participacao is None:
+        raise ErroNegocio("nao_encontrado", "Candidatura não encontrada.", status=404)
+    if participacao.mandato_aceite_em is not None:
+        return participacao
+    if (
+        participacao.estado != "aprovada"
+        or participacao.posicao is None
+        or kixikila.estado != "ordem_definida"
+    ):
+        raise ErroNegocio(
+            "mandato_indisponivel",
+            "O mandato só se assina depois de aprovada a candidatura e sorteada a ordem.",
+            status=409,
+        )
+    if versao_texto != parametros_ordem().versao_texto_mandato:
+        raise ErroNegocio(
+            "versao_desatualizada",
+            "O texto do mandato mudou. Volta a abrir o mandato e lê-o outra vez.",
+            status=409,
+        )
+    async with com_acao(session, "aceitar_mandato"):
+        participacao.estado = "mandato_aceite"
+        participacao.mandato_aceite_em = _agora()
+        participacao.mandato_versao = versao_texto
+        await session.flush()
+
+    da_kixikila = list(
+        (
+            await session.scalars(
+                select(Participacao)
+                .where(Participacao.kixikila_id == kixikila.id, Participacao.posicao.is_not(None))
+                .with_for_update()
+            )
+        ).all()
+    )
+    if len(da_kixikila) == kixikila.participantes and all(
+        p.estado == "mandato_aceite" for p in da_kixikila
+    ):
+        await mercado.ativar(session, kixikila)
+        async with com_acao(session, "ativar_kixikila"):
+            for p in da_kixikila:
+                p.estado = "ativa"
+            await session.execute(
+                update(ReservaCapacidade)
+                .where(ReservaCapacidade.participacao_id.in_([p.id for p in da_kixikila]))
+                .values(estado="ativa")
+            )
+    await session.commit()
+    return participacao
+
+
+# --- O04: a ordem no backoffice -----------------------------------------------------------------
+
+
+async def ordenadas_da_kixikila(
+    session: AsyncSession, kixikila_id: uuid.UUID
+) -> list[Participacao]:
+    """As participações com posição, pela posição."""
+    return list(
+        (
+            await session.scalars(
+                select(Participacao)
+                .where(Participacao.kixikila_id == kixikila_id, Participacao.posicao.is_not(None))
+                .order_by(Participacao.posicao)
+            )
+        ).all()
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class Reproducao:
+    coincide: bool
+    semente: str
+
+
+async def reproduzir_ordem(session: AsyncSession, kixikila: mercado.Kixikila) -> Reproducao:
+    """ "Reproduzir sorteio" (O04, regra 6.4.4): volta a correr o sorteio com a semente da
+    referência e da data de fecho e compara com o que ficou gravado. Só lê."""
+    if kixikila.fechada_em is None or kixikila.semente_sorteio is None:
+        raise ErroNegocio("sem_ordem", "Esta kixikila ainda não tem ordem.", status=409)
+    participacoes = await ordenadas_da_kixikila(session, kixikila.id)
+    resultado = atribuir_posicoes(
+        kixikila.referencia,
+        kixikila.fechada_em,
+        {str(p.id): list(p.preferencias) for p in participacoes},
+    )
+    gravadas = {str(p.id): p.posicao for p in participacoes}
+    coincide = (
+        resultado.semente == kixikila.semente_sorteio
+        and resultado.posicoes == gravadas
+        and [uuid.UUID(c) for c in resultado.ordem_sorteio] == list(kixikila.ordem_sorteio or [])
+    )
+    return Reproducao(coincide=coincide, semente=resultado.semente)
+
+
+def escolha_satisfeita(participacao: Participacao) -> int | None:
+    """Em que escolha ficou (1 = 1.ª escolha; None = nenhuma das escolhidas estava livre)."""
+    lista = list(participacao.preferencias)
+    return lista.index(participacao.posicao) + 1 if participacao.posicao in lista else None

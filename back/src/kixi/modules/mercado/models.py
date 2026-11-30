@@ -1,7 +1,16 @@
 import uuid
-from datetime import date
+from datetime import date, datetime
 
-from sqlalchemy import CheckConstraint, ForeignKey, SmallInteger, String, text
+from sqlalchemy import (
+    ARRAY,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    SmallInteger,
+    String,
+    Uuid,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from kixi.core.db import Base, ComDatas, ComId
@@ -34,6 +43,18 @@ class Kixikila(ComId, ComDatas, Base):
             " 'suspensa', 'concluida', 'cancelada')",
             name="estado_valido",
         ),
+        # RF-ORD-01: a partir do sorteio, a semente, a data de fecho e a ordem ficam gravadas
+        # (e imutáveis, por trigger da migração 0006).
+        CheckConstraint(
+            "estado NOT IN ('ordem_definida', 'ativa', 'suspensa', 'concluida')"
+            " OR (semente_sorteio IS NOT NULL AND fechada_em IS NOT NULL"
+            " AND ordem_sorteio IS NOT NULL AND ordem_definida_em IS NOT NULL)",
+            name="ordem_com_sorteio",
+        ),
+        CheckConstraint(
+            "estado NOT IN ('ativa', 'suspensa', 'concluida') OR ativada_em IS NOT NULL",
+            name="ativa_com_data",
+        ),
     )
 
     # K-1029: gerada pela BD (sequência da migração 0005).
@@ -57,4 +78,11 @@ class Kixikila(ComId, ComDatas, Base):
     publicada_por: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("operador.id"))
     cancelada_por: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("operador.id"))
     motivo_cancelamento: Mapped[str | None] = mapped_column(String(500))
+    # Regra 6.4: semente = SHA-256(referência | data de fecho). A data de fecho é o dia em
+    # que a última vaga é aprovada (a confirmar).
     semente_sorteio: Mapped[str | None] = mapped_column(String(64))
+    fechada_em: Mapped[date | None]
+    # Ids das participações pela ordem do sorteio (O04, "Reproduzir sorteio").
+    ordem_sorteio: Mapped[list[uuid.UUID] | None] = mapped_column(ARRAY(Uuid))
+    ordem_definida_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    ativada_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

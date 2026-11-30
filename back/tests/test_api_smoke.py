@@ -1,5 +1,3 @@
-import uuid
-
 from fastapi.testclient import TestClient
 
 from kixi.core.redis_cliente import get_redis
@@ -24,10 +22,10 @@ client = TestClient(app)
 
 
 def _capacidade(token: str) -> int:
-    """Um endpoint protegido do participante (o mandato ainda é 501): 401 se o token não serve."""
-    return client.post(
-        f"/api/v1/candidaturas/{uuid.uuid4()}/mandato",
-        headers={"Authorization": f"Bearer {token}"},
+    """Um endpoint protegido do participante (os movimentos ainda são 501): 401 se o token não
+    serve."""
+    return client.get(
+        "/api/v1/me/movimentos", headers={"Authorization": f"Bearer {token}"}
     ).status_code
 
 
@@ -43,10 +41,7 @@ def test_endpoint_protegido_exige_token() -> None:
 
 def test_endpoint_por_implementar_devolve_problem_json() -> None:
     token = emitir_token_acesso("0193-u", Papel.PARTICIPANTE, sessao_id="s-1")
-    r = client.post(
-        f"/api/v1/candidaturas/{uuid.uuid4()}/mandato",
-        headers={"Authorization": f"Bearer {token}"},
-    )
+    r = client.get("/api/v1/me/movimentos", headers={"Authorization": f"Bearer {token}"})
     assert r.status_code == 501
     assert r.headers["content-type"].startswith("application/problem+json")
 
