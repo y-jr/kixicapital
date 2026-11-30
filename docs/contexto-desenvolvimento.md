@@ -321,6 +321,13 @@ Várias decisões ainda têm de ser validadas pelo banco piloto, pelo jurista ou
 
 **Papéis da BD na VPS (antes de produção).** A revisão do S3 voltou a lembrá-lo: com o mesmo papel dono das tabelas, um SQLi ou credenciais roubadas chegam para `ALTER TABLE ... DISABLE TRIGGER`. A revisão de segurança do S0 mostrou que os triggers do razão só protegem se a aplicação não for dona das tabelas nem superutilizador. São precisos os papéis `kixi_owner`, `kixi_app` (sem TEMP) e `kixi_leitura`, e as portas do Postgres, Redis e MinIO não podem ser publicadas na VPS. O detalhe está em `back/migrations/versions/README.md`. Fica para o `devops-infra`.
 
+**gpg do Ubuntu 26.04 (30/11/2026).** Com o gpg 2.4.8 e a libgcrypt 1.12, a decifragem PGP falha com "Bad passphrase" com chaves cv25519 protegidas por senha. Acontece também na linha de comandos e de forma intermitente, por isso não é do nosso código. Já foram testados:
+- Ubuntu 24.04, com o gpg 2.4.4: funciona;
+- Debian trixie, com o gpg 2.4.7, que é a imagem do gateway: funciona;
+- Fedora 43, com o gpg 2.4.9: funciona.
+
+Por isso o job do backend na CI está fixo em `ubuntu-24.04`. Enquanto não se confirmar uma correção, não usar o Ubuntu 26.04 nem o gpg 2.4.8 com a libgcrypt 1.12 no host nem na imagem do gateway.
+
 **Redis e redes na VPS (revisão de segurança do S4, M4).** O `docker-compose.yml` de dev já tem um utilizador ACL por serviço (`kixi`, `gateway`; `default` desligado; sem `@admin` nem `@dangerous`) e três redes (`interna`, `gateway`, `banco`): a app não alcança o banco e o gateway só alcança o Redis, o MinIO e o SFTP. Na VPS falta:
 - palavras-passe do Redis vindas do Vault, nunca as de dev (o gateway recusa arrancar fora de dev sem utilizador e palavra-passe em `GATEWAY_REDIS_URL`);
 - se possível, restringir as chaves por utilizador. O Celery/kombu usa as filas (`gateway`, `kixi`), `_kombu.binding.*`, `unacked*` e canais `pidbox`, e o gateway usa `gateway:trinco:*`; a lista exata tem de ser confirmada com um worker real antes de passar de `~*` para padrões;
