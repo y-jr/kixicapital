@@ -113,7 +113,7 @@ Os mockups estão em `docs/mockups/src/`. Cada ecrã novo deve seguir o mockup c
 
 ## 5. Próximos passos
 
-O plano tem 7 sprints de 2 semanas (secção 15). O **S0** (infraestrutura, CI/CD e login), o **S1** (validação bancária) e o **S2** (mercado, candidaturas e limites) estão feitos; segue-se o **S3** (portal do banco e ordem de recebimento).
+O plano tem 7 sprints de 2 semanas (secção 15). O **S0** (infraestrutura, CI/CD e login), o **S1** (validação bancária), o **S2** (mercado, candidaturas e limites) e o **S3** (portal do banco e ordem de recebimento) estão feitos; segue-se o **S4** (razão, CLKC e gateway).
 
 1. ~~**Persistência base**~~ — **feito a 29/11/2026**:
    - migração `0001_esquema_inicial` com `identidade`, `parametros`, `auditoria`, `razao` e `banco` (dependência de FK);
@@ -165,7 +165,7 @@ O plano tem 7 sprints de 2 semanas (secção 15). O **S0** (infraestrutura, CI/C
    | --- | --- |
    | ~~S1~~ | ~~Validação bancária (ONB) e ecrãs B03–B04~~ — **feito a 29/11/2026** (ver abaixo) |
    | ~~S2~~ | ~~Mercado, candidaturas e limites~~ — **feito a 29/11/2026** (ver abaixo) |
-   | S3 | Portal do banco e ordem de recebimento |
+   | ~~S3~~ | ~~Portal do banco e ordem de recebimento~~ — **feito a 30/11/2026** (ver abaixo) |
    | S4 | Razão, CLKC e gateway |
    | S5 | Carteira, notificações e taxa anual |
    | S6 | Desempenho e segurança |
@@ -214,6 +214,44 @@ O plano tem 7 sprints de 2 semanas (secção 15). O **S0** (infraestrutura, CI/C
   - IDs de TC para RF-MKT-01 a 06 e RF-CAN-01.
 - **Para o S3:** decisão do banco sobre as candidaturas (B05, B06), expiração (TC-07), ordem de recebimento (O04, TC-08 em integração) e mandato (14). Manter a ordem de bloqueio kixikila → participação.
 
+**S3, portal do banco e ordem de recebimento, feito a 30/11/2026:**
+- **Backend:**
+  - migração `0006`: tabela `ciclo` (o calendário), sorteio e mandato na `kixikila` e na `participacao`, CHECKs por estado e triggers que tornam a ordem, as preferências e o calendário imutáveis (RF-ORD-03);
+  - decisão do banco (RF-CAN-04): fila só com os clientes do banco (TC-17), aprovação que volta a verificar a validação e a capacidade, rejeição com código e mensagem;
+  - a última vaga aprovada fecha a kixikila e sorteia a ordem na mesma transação (RF-ORD-01), com as posições e os ciclos (D−5 e D0 em dias úteis, RF-ORD-02); "Reproduzir sorteio" no O04;
+  - expiração (RF-CAN-05, TC-07): job de 15 em 15 minutos e recusa da decisão fora do prazo;
+  - mandato (RF-CAN-07) com data e versão do texto; com todos os mandatos, a kixikila e as reservas ficam ativas;
+  - adiar uma kixikila que não encheu (RF-ORD-04); o O02 assinala-a;
+  - painel do banco (B02) com as filas e os prazos.
+- **Revisão de segurança aplicada** (2 altos, 5 médios, 5 baixos; nenhum crítico):
+  - sorteio com compromisso e revelação: na publicação gera-se um segredo (cifrado, fora da auditoria) e publica-se o seu SHA-256; a semente leva o segredo, que só é revelado no O04; a ordem base deixa de seguir a ordem de chegada;
+  - prazo para os mandatos (5 dias úteis); passado o prazo, o operador cancela a kixikila e os ciclos ficam cancelados;
+  - o sorteio só corre se houver tempo para os mandatos antes do primeiro D−5; senão a kixikila fica "por decidir" e o adiamento sorteia; criar, publicar e adiar exigem essa folga;
+  - o mandato assina-se com código SMS (step-up) e grava o SHA-256 do texto servido pelo backend;
+  - o banco só vê o salário que ele próprio validou;
+  - adiar exige motivo; depois do sorteio o estado da kixikila não volta atrás (trigger);
+  - a mensagem do banco não aceita números de documentos, contas ou telefones, e-mails nem ligações, e não é cortada em silêncio;
+  - limite próprio para o mandato; repetir uma decisão só devolve 200 se o estado for o dessa decisão;
+  - `dnspython` e `opentelemetry-api` com versões mínimas corrigidas (pip-audit).
+- **Flutter:**
+  - `kixi_app`: ordens (12), mandato (14) e calendário (13);
+  - `kixi_banco`: painel (B02, página inicial), candidaturas (B05) e rejeição (B06);
+  - `kixi_backoffice`: ordem sorteada (O04) e, no O02, estados novos, "Por decidir" e "Adiar".
+- **A confirmar com a equipa Kixi:**
+  - **a regra 6.4 muda:** a semente passa a levar um segredo comprometido na publicação (compromisso e revelação), por causa da revisão de segurança; a equipa tem de aceitar a alteração ao requisito e ao TC-08;
+  - data de fecho da semente: hoje é o dia da última aprovação;
+  - quatro olhos no adiamento e no cancelamento por mandatos em falta (hoje um só operador, com motivo);
+  - o prazo de 5 dias úteis para os mandatos e o step-up por SMS na assinatura;
+  - lista dos motivos de rejeição do B06 e limite da mensagem (500 caracteres);
+  - o primeiro D0: hoje é o dia de liquidação do mês de início, mesmo que calhe antes da data de início (secção 16, Datas);
+  - adiar: que campos muda, se precisa de quatro olhos e se os candidatos podem desistir sem custo (hoje as candidaturas mantêm-se);
+  - frequência do job de expiração (15 min);
+  - versão dos parâmetros gravada na ativação (secção 6);
+  - texto jurídico do mandato (versão 1.0) e a frase do mockup 14 "depois de assinares, a ordem fica fixa" (a ordem já é fixa desde o sorteio);
+  - notificação "sorteio feito, assina o mandato" (ecrã 15; o RF-NOT é do S5);
+  - IDs de TC para RF-CAN-04, RF-CAN-07 e RF-ORD-02 a 04.
+- **Para o S4:** os ciclos já existem (tabela `ciclo`, estado `agendado`); os lotes de D−5 partem deles. O B02 ganha as contribuições e o próximo ciclo (RF-BKO-02).
+
 **Em cada RF:**
 1. Usa o agente `produto-requisitos` para confirmar o âmbito.
 2. Implementa com o agente da área.
@@ -233,7 +271,7 @@ Até haver resposta, usa os valores por omissão de `parametros/domain.py`, marc
 
 **Figma.** O MCP do Figma está limitado pelo plano Starter. Para consultar ecrãs, usa primeiro os HTML locais e guarda as chamadas ao Figma para o que só existe lá.
 
-**Papéis da BD na VPS (antes de produção).** A revisão de segurança do S0 mostrou que os triggers do razão só protegem se a aplicação não for dona das tabelas nem superutilizador. São precisos os papéis `kixi_owner`, `kixi_app` (sem TEMP) e `kixi_leitura`, e as portas do Postgres, Redis e MinIO não podem ser publicadas na VPS. O detalhe está em `back/migrations/versions/README.md`. Fica para o `devops-infra`.
+**Papéis da BD na VPS (antes de produção).** A revisão do S3 voltou a lembrá-lo: com o mesmo papel dono das tabelas, um SQLi ou credenciais roubadas chegam para `ALTER TABLE ... DISABLE TRIGGER`. A revisão de segurança do S0 mostrou que os triggers do razão só protegem se a aplicação não for dona das tabelas nem superutilizador. São precisos os papéis `kixi_owner`, `kixi_app` (sem TEMP) e `kixi_leitura`, e as portas do Postgres, Redis e MinIO não podem ser publicadas na VPS. O detalhe está em `back/migrations/versions/README.md`. Fica para o `devops-infra`.
 
 **Pendentes da revisão de segurança da auditoria (S0, passo 2).**
 - `core/errors.py` não trata `IntegrityError`: o traceback pode levar `Key (email)=(...)` para os logs (RNF-13). Resolver no passo 3, junto com o registo.
