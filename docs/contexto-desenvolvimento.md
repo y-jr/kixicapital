@@ -113,7 +113,7 @@ Os mockups estão em `docs/mockups/src/`. Cada ecrã novo deve seguir o mockup c
 
 ## 5. Próximos passos
 
-O plano tem 7 sprints de 2 semanas (secção 15). Estamos no **S0: infraestrutura, CI/CD e login**.
+O plano tem 7 sprints de 2 semanas (secção 15). O **S0** (infraestrutura, CI/CD e login) e o **S1** (validação bancária) estão feitos; segue-se o **S2** (mercado, candidaturas e limites).
 
 1. ~~**Persistência base**~~ — **feito a 29/11/2026**:
    - migração `0001_esquema_inicial` com `identidade`, `parametros`, `auditoria`, `razao` e `banco` (dependência de FK);
@@ -163,12 +163,35 @@ O plano tem 7 sprints de 2 semanas (secção 15). Estamos no **S0: infraestrutur
 
    | Sprint | Âmbito |
    | --- | --- |
-   | S1 | Validação bancária (ONB) e ecrãs B03–B04 |
+   | ~~S1~~ | ~~Validação bancária (ONB) e ecrãs B03–B04~~ — **feito a 29/11/2026** (ver abaixo) |
    | S2 | Mercado, candidaturas e limites |
    | S3 | Portal do banco e ordem de recebimento |
    | S4 | Razão, CLKC e gateway |
    | S5 | Carteira, notificações e taxa anual |
    | S6 | Desempenho e segurança |
+
+**S1, validação bancária, feito a 29/11/2026:**
+- **Backend:**
+  - migração `0004_validacao_bancaria`, com uma só validação pendente por participante, CHECKs e decisão imutável;
+  - o pedido nasce quando o telefone é verificado (RF-ONB-01);
+  - fila do banco mascarada e paginada; detalhe com os dados completos só enquanto o pedido está pendente, auditado e limitado;
+  - decisão com salário, titularidade e crédito confirmados, ou com motivo;
+  - validade de 12 meses e revalidação (RF-ONB-04);
+  - `GET /me` com o estado da validação (RF-ONB-05);
+  - SMS do resultado, provisório (`TODO(RF-NOT)`);
+  - o salário que conta é o da decisão mais recente (`salario_validado_vigente`), a ligar à elegibilidade no S2.
+- **Flutter:** ecrã 06 (rejeitada e expirada sem mockup), perfil 16 com a validação, B03 e B04 no portal; o B02 fica para o S3.
+- **A confirmar com a equipa Kixi:**
+  - prazo de decisão (2 dias úteis) e o que acontece quando passa;
+  - lista oficial de feriados, incluindo os móveis;
+  - o critério "conta-salário ativa há mais de 6 meses" do B04, que não está nos requisitos;
+  - lista de motivos de rejeição;
+  - se o participante pode pedir nova validação depois de uma rejeição;
+  - se o analista pode encurtar a validade;
+  - teto do salário (100.000.000 Kz) e limite de consultas aos dados completos (60 por hora);
+  - SMS do resultado (o RF-NOT é do S5);
+  - IDs de TC para RF-ONB-01 a 05;
+  - B04 sem e-mail nem telefone (minimização), ao contrário do mockup.
 
 **Em cada RF:**
 1. Usa o agente `produto-requisitos` para confirmar o âmbito.

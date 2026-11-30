@@ -12,6 +12,8 @@ import 'features/auth/registo_pagina.dart';
 import 'features/auth/verificar_email_pagina.dart';
 import 'features/carteira/carteira_pagina.dart';
 import 'features/mercado/mercado_pagina.dart';
+import 'features/onboarding/inicio_pagina.dart';
+import 'features/onboarding/validacao_pagina.dart';
 import 'features/ordens/ordens_pagina.dart';
 import 'features/perfil/perfil_pagina.dart';
 
@@ -69,11 +71,12 @@ String? redirecionar(AsyncValue<Utilizador?> sessao, Uri uri) {
     if (destino != null && destino != '/a-carregar') {
       return redirecionar(sessao, Uri.parse(destino)) ?? destino;
     }
-    return entrou ? '/mercado' : '/';
+    return entrou ? '/inicio' : '/';
   }
   if (caminho == '/verificar-email') return null;
   if (!entrou && !_publica(caminho)) return '/';
-  if (entrou && _publica(caminho)) return '/mercado';
+  // Ao entrar, o /inicio decide entre o mercado e o estado da validação (mockup 06).
+  if (entrou && _publica(caminho)) return '/inicio';
   return null;
 }
 
@@ -95,6 +98,8 @@ final routerProvider = Provider<GoRouter>((ref) {
             const Scaffold(body: Center(child: KixiLogo(altura: 40))),
       ),
       GoRoute(path: '/', builder: (_, _) => const BoasVindasPagina()),
+      GoRoute(path: '/inicio', builder: (_, _) => const InicioPagina()),
+      GoRoute(path: '/validacao', builder: (_, _) => const ValidacaoPagina()),
       GoRoute(
         path: '/entrar',
         builder: (_, state) => EntrarPagina(aviso: state.extra as String?),

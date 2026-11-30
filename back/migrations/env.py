@@ -24,6 +24,8 @@ TABELAS_MIGRADAS = frozenset(
         "transacao_razao",
         "lancamento",
         "sessao",  # S0 passo 3 — refresh tokens (RNF-08)
+        # S1 — validação bancária
+        "validacao_bancaria",
     }
 )
 

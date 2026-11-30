@@ -21,6 +21,13 @@ app.dependency_overrides[get_redis] = lambda: redis_falso
 client = TestClient(app)
 
 
+def _capacidade(token: str) -> int:
+    """Um endpoint protegido do participante (ainda 501): 401 quando o token não serve."""
+    return client.get(
+        "/api/v1/me/capacidade", headers={"Authorization": f"Bearer {token}"}
+    ).status_code
+
+
 def test_health() -> None:
     r = client.get("/health")
     assert r.status_code == 200
@@ -33,7 +40,7 @@ def test_endpoint_protegido_exige_token() -> None:
 
 def test_endpoint_por_implementar_devolve_problem_json() -> None:
     token = emitir_token_acesso("0193-u", Papel.PARTICIPANTE, sessao_id="s-1")
-    r = client.get("/api/v1/me", headers={"Authorization": f"Bearer {token}"})
+    r = client.get("/api/v1/me/capacidade", headers={"Authorization": f"Bearer {token}"})
     assert r.status_code == 501
     assert r.headers["content-type"].startswith("application/problem+json")
 
@@ -59,20 +66,15 @@ def test_token_de_outro_tipo_nao_serve_de_acesso() -> None:
         get_settings().jwt_segredo.get_secret_value(),
         algorithm="HS256",
     )
-    assert client.get("/api/v1/me", headers={"Authorization": f"Bearer {falso}"}).status_code == 401
+    assert _capacidade(falso) == 401
 
 
 def test_token_sem_sessao_ou_de_sessao_revogada_e_recusado() -> None:
     sem_sessao = emitir_token_acesso("0193-u", Papel.PARTICIPANTE)
-    assert (
-        client.get("/api/v1/me", headers={"Authorization": f"Bearer {sem_sessao}"}).status_code
-        == 401
-    )
+    assert _capacidade(sem_sessao) == 401
     revogado = emitir_token_acesso("0193-u", Papel.PARTICIPANTE, sessao_id="s-revogada")
     redis_falso.chaves.add(chave_sessao_revogada("s-revogada"))
-    assert (
-        client.get("/api/v1/me", headers={"Authorization": f"Bearer {revogado}"}).status_code == 401
-    )
+    assert _capacidade(revogado) == 401
 
 
 def test_token_de_outro_emissor_e_recusado() -> None:
@@ -95,4 +97,4 @@ def test_token_de_outro_emissor_e_recusado() -> None:
         get_settings().jwt_segredo.get_secret_value(),
         algorithm="HS256",
     )
-    assert client.get("/api/v1/me", headers={"Authorization": f"Bearer {falso}"}).status_code == 401
+    assert _capacidade(falso) == 401

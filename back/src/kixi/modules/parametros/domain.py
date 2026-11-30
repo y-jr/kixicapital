@@ -6,6 +6,7 @@ na sua ativação. Os itens marcados "a confirmar" estão na secção 16 dos req
 """
 
 from dataclasses import dataclass, field
+from datetime import date
 from decimal import Decimal
 from enum import StrEnum
 
@@ -74,3 +75,40 @@ class ParametrosAutenticacao:
 
 
 PARAMETROS_AUTENTICACAO_PADRAO = ParametrosAutenticacao()
+
+
+# Feriados nacionais fixos de Angola (dia, mês). A confirmar com a lista oficial em vigor e
+# acrescentar os móveis (Carnaval, Sexta-feira Santa) e as pontes decretadas em cada ano.
+FERIADOS_FIXOS_ANGOLA: tuple[tuple[int, int], ...] = (
+    (1, 1),  # Ano Novo
+    (4, 2),  # Início da Luta Armada
+    (8, 3),  # Dia Internacional da Mulher
+    (4, 4),  # Dia da Paz
+    (1, 5),  # Dia do Trabalhador
+    (17, 9),  # Dia do Fundador da Nação e do Herói Nacional
+    (2, 11),  # Dia dos Finados
+    (11, 11),  # Dia da Independência
+    (25, 12),  # Dia de Natal
+)
+
+
+def feriados(anos: range) -> frozenset[date]:
+    return frozenset(date(ano, mes, dia) for ano in anos for dia, mes in FERIADOS_FIXOS_ANGOLA)
+
+
+@dataclass(frozen=True, slots=True)
+class ParametrosValidacao:
+    """Validação bancária do participante (RF-ONB-02 a 04)."""
+
+    versao: int = 1
+    # Mockup 06 ("normalmente em até 2 dias úteis") e métrica da secção 13.2. A confirmar:
+    # o que acontece quando o prazo passa (hoje só fica assinalado na fila do banco).
+    prazo_decisao_dias_uteis: int = 2
+    validade_meses: int = 12  # RF-ONB-04
+    # Teto do salário mensal líquido validado: protege contra enganos (ex.: Kz em vez de
+    # cêntimos) e valores absurdos. 100.000.000 Kz; a confirmar.
+    salario_maximo_centimos: int = 100_000_000 * 100
+    consultas_dados_completos_por_hora: int = 60  # B04, por operador; a confirmar
+
+
+PARAMETROS_VALIDACAO_PADRAO = ParametrosValidacao()

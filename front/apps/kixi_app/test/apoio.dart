@@ -65,6 +65,7 @@ Future<(ServidorFalso, ArmazenamentoSessaoEmMemoria)> abrirApp(
   addTearDown(tester.view.reset);
 
   final servidor = ServidorFalso();
+  servidor.respostas['/me'] = (_) => json(200, perfilJson());
   final sessao = ArmazenamentoSessaoEmMemoria();
   if (papelComSessao != null) {
     await sessao.guardar(acesso: tokenDe(papelComSessao), refresh: 'r-0');
@@ -92,3 +93,27 @@ Future<(ServidorFalso, ArmazenamentoSessaoEmMemoria)> abrirApp(
   await tester.pumpAndSettle();
   return (servidor, sessao);
 }
+
+/// Resposta do GET /me (RF-ONB-05).
+Map<String, dynamic> perfilJson({
+  String estado = 'aprovada',
+  String? motivo,
+  int? salario = 85000000,
+}) => {
+  'id': 'u-1',
+  'nome_completo': 'Joana Tchikuteni',
+  'email': 'joana@email.ao',
+  'email_verificado': true,
+  'telefone': '+244923555121',
+  'conta_mascarada': '0040 •••• 8901',
+  'validacao': {
+    'estado': estado,
+    'banco_nome': 'BAI',
+    'pedido_em': '2026-10-28T14:02:00Z',
+    'prazo_decisao': '2026-10-30',
+    'decidido_em': estado == 'pendente' ? null : '2026-10-29T10:00:00Z',
+    'salario_validado': estado == 'aprovada' ? salario : null,
+    'expira_em': estado == 'aprovada' ? '2027-10-29T10:00:00Z' : null,
+    'motivo': motivo,
+  },
+};

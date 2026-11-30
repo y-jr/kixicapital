@@ -1,9 +1,11 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'api/cliente_api.dart';
+import 'api/problema_api.dart';
 import 'auth/autenticacao.dart';
 import 'auth/sessao.dart';
 import 'config.dart';
+import 'onboarding/validacao.dart';
 
 final configProvider = Provider<KixiConfig>((ref) => KixiConfig.doAmbiente());
 
@@ -28,6 +30,23 @@ final autenticacaoProvider = Provider<ServicoAutenticacao>(
     ref.watch(sessaoProvider),
   ),
 );
+
+final validacaoProvider = Provider<ServicoValidacao>(
+  (ref) => ServicoValidacao(ref.watch(clienteApiProvider)),
+);
+
+/// Perfil do participante com a validação (GET /me). Recarrega quando muda a sessão.
+final perfilProvider = FutureProvider.autoDispose<Perfil>((ref) async {
+  // Sem sessão não se pede o perfil (ao sair, a página ainda se reconstrói uma vez).
+  if (await ref.watch(utilizadorAtualProvider.future) == null) {
+    throw const ProblemaApi(
+      status: 401,
+      codigo: 'sessao_invalida',
+      titulo: 'Sem sessão',
+    );
+  }
+  return ref.watch(validacaoProvider).perfil();
+});
 
 /// Quem tem a sessão aberta neste dispositivo (null = ninguém). Lido do armazenamento
 /// seguro ao arrancar; a navegação das apps redireciona para a entrada quando é null.
