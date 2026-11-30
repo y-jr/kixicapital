@@ -6,6 +6,7 @@ import 'package:kixi_ui/kixi_ui.dart';
 
 import 'features/auth/entrar_pagina.dart';
 import 'features/candidaturas/candidaturas_pagina.dart';
+import 'features/ciclos/ciclo_detalhe_pagina.dart';
 import 'features/ciclos/ciclos_pagina.dart';
 import 'features/painel/painel_pagina.dart';
 import 'features/validacoes/validacao_detalhe_pagina.dart';
@@ -107,7 +108,17 @@ final routerProvider = Provider<GoRouter>((ref) {
             path: '/candidaturas',
             builder: (_, _) => const CandidaturasPagina(),
           ),
-          GoRoute(path: '/ciclos', builder: (_, _) => const CiclosPagina()),
+          GoRoute(
+            path: '/ciclos',
+            builder: (_, _) => const CiclosPagina(),
+            routes: [
+              GoRoute(
+                path: ':id',
+                builder: (_, state) =>
+                    CicloDetalhePagina(id: state.pathParameters['id']!),
+              ),
+            ],
+          ),
         ],
       ),
     ],

@@ -1,3 +1,6 @@
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -19,12 +22,28 @@ from kixi.modules.relatorios import api as relatorios
 API_V1 = "/api/v1"
 
 
+@asynccontextmanager
+async def _arranque(app: FastAPI) -> AsyncIterator[None]:
+    """Fora de dev, a API não arranca sem conta de destino para cada banco ativo e para a
+    Kixi (M3, revisão S4; o esquema já foi validado em `config.py`)."""
+    if get_settings().ambiente != "dev":
+        from kixi.core.db import SessionLocal
+        from kixi.modules.liquidacao.service import contas_destino_em_falta
+
+        async with SessionLocal() as session:
+            em_falta = await contas_destino_em_falta(session)
+        if em_falta:
+            raise RuntimeError(f"KIXI_CONTAS_DESTINO sem conta para: {', '.join(em_falta)}")
+    yield
+
+
 def create_app() -> FastAPI:
     settings = get_settings()
     app = FastAPI(
         title="Kixi Capital API",
         version="0.1.0",
         description="Poupança coletiva rotativa (kixikila) integrada com os bancos.",
+        lifespan=_arranque,
     )
     app.add_middleware(
         CORSMiddleware,
@@ -37,8 +56,19 @@ def create_app() -> FastAPI:
     app.add_middleware(MiddlewareContexto)
     registar_handlers(app)
 
-    for modulo in (identidade, onboarding, mercado, candidaturas, elegibilidade, liquidacao,
-                   razao, faturacao, relatorios, auditoria, parametros):
+    for modulo in (
+        identidade,
+        onboarding,
+        mercado,
+        candidaturas,
+        elegibilidade,
+        liquidacao,
+        razao,
+        faturacao,
+        relatorios,
+        auditoria,
+        parametros,
+    ):
         app.include_router(modulo.router, prefix=API_V1)
 
     @app.get("/health", tags=["sistema"])

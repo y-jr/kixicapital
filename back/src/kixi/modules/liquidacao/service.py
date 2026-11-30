@@ -4,34 +4,80 @@ CLKC: calendário, lotes, reconciliação, exceções e pagamentos (RF-LIQ).
 
 Outros módulos importam apenas este ficheiro. Casos de uso recebem uma `AsyncSession`,
 escrevem auditoria e nunca fazem commit parcial de operações financeiras.
+
+Duas camadas, por causa das dependências entre módulos:
+
+- o calendário, os ciclos e as consultas às tabelas deste módulo estão aqui e não usam
+  outros módulos: `mercado`, `onboarding` e `candidaturas` dependem delas;
+- os casos de uso da CLKC (`clkc.py`) usam os serviços desses módulos (a kixikila, as
+  participações, as contas, os bancos e o razão). As funções no fim deste ficheiro
+  delegam neles, com uma importação tardia para não criar um ciclo de importações.
 """
 
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
+from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from kixi.core.money import Centimos, percentagem
-from kixi.modules.liquidacao.calendario import datas_dos_ciclos, dias_uteis_depois
-from kixi.modules.liquidacao.models import Ciclo
+from kixi.core.money import Centimos, imposto_incluido, percentagem
+from kixi.modules.liquidacao.calendario import (
+    datas_dos_ciclos,
+    dias_uteis_depois,
+    e_dia_util,
+    primeiro_dia_util_do_mes,
+)
+from kixi.modules.liquidacao.models import Ciclo, Contribuicao, Excecao
 from kixi.modules.parametros.service import feriados_entre, parametros_financeiros
+
+if TYPE_CHECKING:
+    from kixi.core.fila import Fila
+    from kixi.modules.liquidacao.clkc import (
+        ConferenciaFlg,
+        ResultadoCobranca,
+        ResultadoD0,
+        ResultadoExtrato,
+        ResultadoReparticao,
+        ResultadoRetorno,
+    )
+    from kixi.modules.razao.service import Verificacao
 
 __all__ = [
     "Ciclo",
     "DatasCiclo",
+    "ResumoBanco",
     "SimulacaoCiclo",
     "calendario",
     "cancelar_ciclos",
     "ciclos_da_kixikila",
     "ciclos_dos_beneficiarios",
+    "conferir_flg",
+    "contas_destino_em_falta",
+    "dia_util",
+    "enviar_lotes_aprovados",
     "gerar_ciclos",
+    "gerar_lotes_cobranca",
+    "importar_extrato",
+    "importar_retorno",
+    "liquidar_ciclos_d0",
     "liquido_do_beneficiario",
+    "primeiro_dia_util",
+    "registar_envio",
+    "registar_mensagem_recusada",
+    "reparticao_mensal",
+    "resumo_do_banco",
     "simular_ciclo",
     "somar_dias_uteis",
+    "utilizadores_com_incumprimento",
+    "verificar_balancete",
 ]
+
+
+def _feriados_a_volta(dia: date, dias: int = 60) -> frozenset[date]:
+    return feriados_entre(dia - timedelta(days=dias), dia + timedelta(days=dias))
 
 
 def somar_dias_uteis(inicio: date, dias: int) -> date:
@@ -39,6 +85,14 @@ def somar_dias_uteis(inicio: date, dias: int) -> date:
     return dias_uteis_depois(
         inicio, dias, feriados_entre(inicio, inicio + timedelta(days=dias * 3 + 30))
     )
+
+
+def dia_util(dia: date) -> bool:
+    return e_dia_util(dia, _feriados_a_volta(dia, 1))
+
+
+def primeiro_dia_util(ano: int, mes: int) -> date:
+    return primeiro_dia_util_do_mes(ano, mes, _feriados_a_volta(date(ano, mes, 1), 20))
 
 
 def liquido_do_beneficiario(contribuicao: int, participantes: int) -> Centimos:
@@ -51,9 +105,11 @@ def liquido_do_beneficiario(contribuicao: int, participantes: int) -> Centimos:
 class SimulacaoCiclo:
     cabeca: int
     comissao: int
-    parte_kixi: int
+    parte_kixi: int  # K, com o IVA incluído
     parte_bancos: int
     liquido_beneficiario: int
+    iva: int  # contido em K (regras 6.1 e 6.6)
+    receita_kixi: int  # K − IVA
 
 
 def simular_ciclo(contribuicao: int, participantes: int) -> SimulacaoCiclo:
@@ -62,7 +118,10 @@ def simular_ciclo(contribuicao: int, participantes: int) -> SimulacaoCiclo:
     cabeca = contribuicao * participantes
     comissao = percentagem(cabeca, p.comissao_sobre_cabeca)
     kixi = percentagem(comissao, p.parte_kixi_da_comissao)
-    return SimulacaoCiclo(cabeca, comissao, kixi, comissao - kixi, cabeca - comissao)
+    iva = imposto_incluido(kixi, p.iva_taxa)
+    return SimulacaoCiclo(
+        cabeca, comissao, kixi, comissao - kixi, cabeca - comissao, iva, kixi - iva
+    )
 
 
 # --- RF-ORD-02: calendário ------------------------------------------------------------------
@@ -75,16 +134,24 @@ class DatasCiclo:
     data_liquidacao: date  # D0, já em dia útil
 
 
-def calendario(data_inicio: date, dia_liquidacao: int, ciclos: int) -> list[DatasCiclo]:
-    """As datas de cada ciclo, com os feriados de Angola (regra 6.2, TC-21)."""
+def calendario(data_inicio: date, dia_salario: int, ciclos: int) -> list[DatasCiclo]:
+    """As datas de cada ciclo (regra 6.2, TC-21): D0 = D-salário do banco criador + 2 dias
+    úteis, o primeiro igual ou posterior à data de início; D−5 = 5 dias úteis antes."""
     p = parametros_financeiros()
     feriados = feriados_entre(
-        data_inicio - timedelta(days=40), data_inicio + timedelta(days=31 * (ciclos + 1))
+        data_inicio - timedelta(days=40), data_inicio + timedelta(days=31 * (ciclos + 2))
     )
     return [
         DatasCiclo(numero, instrucao, liquidacao)
         for numero, (instrucao, liquidacao) in enumerate(
-            datas_dos_ciclos(data_inicio, dia_liquidacao, ciclos, p.dias_antes_instrucao, feriados),
+            datas_dos_ciclos(
+                data_inicio,
+                dia_salario,
+                ciclos,
+                p.dias_antes_instrucao,
+                feriados,
+                p.dias_uteis_apos_salario,
+            ),
             start=1,
         )
     ]
@@ -94,7 +161,7 @@ async def gerar_ciclos(
     session: AsyncSession,
     kixikila_id: uuid.UUID,
     data_inicio: date,
-    dia_liquidacao: int,
+    dia_salario: int,
     beneficiarios: Sequence[uuid.UUID],
 ) -> list[Ciclo]:
     """Um ciclo por posição: `beneficiarios[k - 1]` recebe no ciclo k. **Sem commit** (na
@@ -109,7 +176,7 @@ async def gerar_ciclos(
             estado="agendado",
         )
         for datas, beneficiario in zip(
-            calendario(data_inicio, dia_liquidacao, len(beneficiarios)),
+            calendario(data_inicio, dia_salario, len(beneficiarios)),
             beneficiarios,
             strict=True,
         )
@@ -149,3 +216,187 @@ async def cancelar_ciclos(session: AsyncSession, kixikila_id: uuid.UUID) -> None
         .where(Ciclo.kixikila_id == kixikila_id, Ciclo.estado == "agendado")
         .values(estado="cancelado")
     )
+
+
+# --- Regra 6.5: incumprimento reportado pelo banco --------------------------------------------
+
+
+async def utilizadores_com_incumprimento(
+    session: AsyncSession, utilizador_ids: set[uuid.UUID]
+) -> set[uuid.UUID]:
+    """Quem tem um incumprimento reportado pelo banco e ainda por resolver: não pode fazer
+    novas candidaturas (regra 6.3)."""
+    if not utilizador_ids:
+        return set()
+    linhas = await session.scalars(
+        select(Excecao.utilizador_id)
+        .where(
+            Excecao.tipo == "incumprimento_reportado",
+            Excecao.estado != "resolvida",
+            Excecao.utilizador_id.in_(utilizador_ids),
+        )
+        .distinct()
+    )
+    return {u for u in linhas if u is not None}
+
+
+# --- B02: o painel do banco (RF-BKO-02) -------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class ProximoCiclo:
+    ciclo_id: uuid.UUID
+    kixikila_id: uuid.UUID
+    numero: int
+    data_instrucao: date
+    data_liquidacao: date
+    estado: str
+
+
+@dataclass(frozen=True, slots=True)
+class ResumoBanco:
+    contribuicoes_mes: int  # dos clientes do banco, em ciclos com D0 neste mês
+    creditadas_mes: int
+    em_falta_mes: int  # pendentes ou em falha com o D0 já passado
+    valor_mes: int  # cêntimos
+    proximo: ProximoCiclo | None
+
+
+async def resumo_do_banco(
+    session: AsyncSession, banco_id: uuid.UUID, kixikila_ids: set[uuid.UUID], hoje: date
+) -> ResumoBanco:
+    """As contribuições do mês dos clientes do banco e o próximo ciclo das kixikilas em que
+    o banco tem clientes (`kixikila_ids`, vindos das participações)."""
+    inicio = hoje.replace(day=1)
+    fim = (inicio + timedelta(days=32)).replace(day=1)
+    passou = (Ciclo.data_liquidacao < hoje).label("passou")
+    linhas = (
+        await session.execute(
+            select(
+                Contribuicao.estado,
+                passou,
+                func.count(),
+                func.coalesce(func.sum(Contribuicao.valor), 0),
+            )
+            .join(Ciclo, Ciclo.id == Contribuicao.ciclo_id)
+            .where(
+                Contribuicao.banco_id == banco_id,
+                Ciclo.data_liquidacao >= inicio,
+                Ciclo.data_liquidacao < fim,
+            )
+            .group_by(Contribuicao.estado, passou)
+        )
+    ).all()
+    total = creditadas = em_falta = valor = 0
+    for estado, passou, n, soma in linhas:
+        total += int(n)
+        valor += int(soma)
+        if estado == "creditada":
+            creditadas += int(n)
+        elif passou or estado == "falha":
+            em_falta += int(n)
+    proximo = None
+    if kixikila_ids:
+        ciclo = await session.scalar(
+            select(Ciclo)
+            .where(
+                Ciclo.kixikila_id.in_(kixikila_ids),
+                Ciclo.data_liquidacao >= hoje,
+                Ciclo.estado.not_in(("cancelado", "fechado")),
+            )
+            .order_by(Ciclo.data_liquidacao, Ciclo.id)
+            .limit(1)
+        )
+        if ciclo is not None:
+            proximo = ProximoCiclo(
+                ciclo.id,
+                ciclo.kixikila_id,
+                ciclo.numero,
+                ciclo.data_instrucao,
+                ciclo.data_liquidacao,
+                ciclo.estado,
+            )
+    return ResumoBanco(total, creditadas, em_falta, valor, proximo)
+
+
+# --- Casos de uso da CLKC (clkc.py) -----------------------------------------------------------
+# Importação tardia: a CLKC usa mercado, candidaturas, identidade e onboarding, que usam
+# este ficheiro (calendário e ciclos).
+
+
+def _clkc() -> Any:
+    from kixi.modules.liquidacao import clkc
+
+    return clkc
+
+
+async def gerar_lotes_cobranca(
+    session: AsyncSession, fila: "Fila", hoje: date | None = None
+) -> "ResultadoCobranca":
+    """RF-LIQ-01 (D−5): ver `clkc.gerar_lotes_cobranca`."""
+    resultado: ResultadoCobranca = await _clkc().gerar_lotes_cobranca(session, fila, hoje)
+    return resultado
+
+
+async def liquidar_ciclos_d0(session: AsyncSession, hoje: date | None = None) -> "ResultadoD0":
+    """RF-LIQ-03, 05 (D0): ver `clkc.liquidar_ciclos_d0`."""
+    resultado: ResultadoD0 = await _clkc().liquidar_ciclos_d0(session, hoje)
+    return resultado
+
+
+async def reparticao_mensal(
+    session: AsyncSession, hoje: date | None = None
+) -> "ResultadoReparticao":
+    """RF-LIQ-07: ver `clkc.reparticao_mensal`."""
+    resultado: ResultadoReparticao = await _clkc().reparticao_mensal(session, hoje)
+    return resultado
+
+
+async def registar_envio(session: AsyncSession, envelope: object) -> None:
+    """`kixi.liquidacao.registar_envio` (contrato da fila): ver `clkc.registar_envio`."""
+    await _clkc().registar_envio(session, envelope)
+
+
+async def importar_retorno(session: AsyncSession, envelope: object) -> "ResultadoRetorno":
+    """`kixi.liquidacao.importar_retorno` (RF-LIQ-02, 06): ver `clkc.importar_retorno`."""
+    resultado: ResultadoRetorno = await _clkc().importar_retorno(session, envelope)
+    return resultado
+
+
+async def enviar_lotes_aprovados(
+    session: AsyncSession, fila: "Fila", agora: datetime | None = None
+) -> int:
+    """Volta a pôr na fila os lotes aprovados que o gateway ainda não confirmou."""
+    enviados: int = await _clkc().enviar_lotes_aprovados(session, fila, agora)
+    return enviados
+
+
+async def verificar_balancete(session: AsyncSession) -> "Verificacao":
+    """RF-RAZ-05: ver `clkc.verificar_balancete`."""
+    verificacao: Verificacao = await _clkc().verificar_balancete(session)
+    return verificacao
+
+
+async def importar_extrato(session: AsyncSession, envelope: object) -> "ResultadoExtrato":
+    """`kixi.liquidacao.importar_extrato` (contrato v1.1, A2): ver `clkc.importar_extrato`."""
+    resultado: ResultadoExtrato = await _clkc().importar_extrato(session, envelope)
+    return resultado
+
+
+async def registar_mensagem_recusada(
+    session: AsyncSession, tarefa: str, envelope: object, motivo: str
+) -> None:
+    """Contrato v1.1: abre `mensagem_recusada` só com os metadados. Faz commit."""
+    await _clkc().registar_mensagem_recusada(session, tarefa, envelope, motivo)
+
+
+async def conferir_flg(session: AsyncSession, ate: date | None = None) -> "ConferenciaFlg | None":
+    """A2: o último extrato do FLG (até `ate`) e o saldo do razão nessa data."""
+    conferencia: ConferenciaFlg | None = await _clkc().conferir_flg(session, ate=ate)
+    return conferencia
+
+
+async def contas_destino_em_falta(session: AsyncSession) -> list[str]:
+    """M3: códigos sem conta de destino configurada (bancos ativos e KIXI)."""
+    em_falta: list[str] = await _clkc().contas_destino_em_falta(session)
+    return em_falta

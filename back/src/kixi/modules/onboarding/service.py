@@ -22,15 +22,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from kixi.config import get_settings
 from kixi.core.excecoes import ErroNegocio
 from kixi.modules.auditoria.service import com_acao
-from kixi.modules.liquidacao.service import somar_dias_uteis
+from kixi.modules.liquidacao import service as liquidacao
 from kixi.modules.onboarding.models import Banco, ValidacaoBancaria
 from kixi.modules.parametros.service import parametros_validacao
 
 __all__ = [
+    "Banco",
     "EstadoValidacao",
     "ResumoValidacao",
     "apagar_pedidos_de",
     "banco_ativo",
+    "banco_custodia",
+    "banco_por_codigo",
+    "bancos_por_ids",
     "criar_pedido",
     "decidir",
     "estado_do_participante",
@@ -134,6 +138,29 @@ async def nome_do_banco(session: AsyncSession, banco_id: uuid.UUID) -> str:
     return (await session.scalar(select(Banco.nome).where(Banco.id == banco_id))) or ""
 
 
+async def bancos_por_ids(
+    session: AsyncSession, banco_ids: set[uuid.UUID]
+) -> dict[uuid.UUID, Banco]:
+    """Código, nome, D-salário e custódia (CLKC). Só leitura."""
+    if not banco_ids:
+        return {}
+    return {b.id: b for b in await session.scalars(select(Banco).where(Banco.id.in_(banco_ids)))}
+
+
+async def banco_por_codigo(session: AsyncSession, codigo: str) -> Banco | None:
+    """O banco de um ficheiro de retorno (contrato da fila: o gateway manda o código)."""
+    return await session.scalar(select(Banco).where(Banco.codigo == codigo))
+
+
+async def banco_custodia(session: AsyncSession) -> Banco | None:
+    """O banco de custódia do FLG (questão 3 da secção 16: o banco piloto). Se houver mais
+    do que um marcado, é um erro de configuração e não se escolhe nenhum."""
+    custodia = list(
+        (await session.scalars(select(Banco).where(Banco.custodia_flg.is_(True)).limit(2))).all()
+    )
+    return custodia[0] if len(custodia) == 1 else None
+
+
 # --- RF-ONB-01: pedido de validação ----------------------------------------------------------
 
 
@@ -152,7 +179,7 @@ async def criar_pedido(
         banco_id=banco_id,
         conta_bancaria_id=conta_bancaria_id,
         estado="pendente",
-        prazo_decisao=somar_dias_uteis(_hoje(), p.prazo_decisao_dias_uteis),
+        prazo_decisao=liquidacao.somar_dias_uteis(_hoje(), p.prazo_decisao_dias_uteis),
     )
     session.add(validacao)
     await session.flush()

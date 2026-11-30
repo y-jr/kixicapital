@@ -19,7 +19,7 @@ Map<String, dynamic> kixikila({
   'candidaturas': 0,
   'data_inicio': '2027-01-05',
   'candidaturas_ate': '2026-12-20',
-  'dia_liquidacao': 25,
+  'dia_salario': 23,
   'estado': estado,
   'criada_por': criadaPor,
   'publicada_por': null,
@@ -123,6 +123,8 @@ void main() {
           'parte_kixi': 420000,
           'parte_bancos': 180000,
           'liquido_beneficiario': 59400000,
+          'iva': 51579,
+          'receita_kixi': 368421,
         }),
         '/admin/kixikilas': () => json(201, kixikila()),
       },
@@ -143,6 +145,16 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('594.000,00 Kz'), findsOneWidget);
     expect(find.text('4.200,00 Kz'), findsOneWidget);
+    // A parte da Kixi inclui o IVA: a decomposição vem da API.
+    expect(find.text('Kixi (IVA incluído)'), findsOneWidget);
+    expect(find.text('515,79 Kz'), findsOneWidget);
+    expect(find.text('3.684,21 Kz'), findsOneWidget);
+    // O dia de liquidação já não se escolhe (regra 6.2).
+    expect(find.text('Dia de liquidação (D0)'), findsNothing);
+    expect(
+      find.textContaining('dia de salários do banco criador'),
+      findsOneWidget,
+    );
 
     await tester.enterText(
       find.widgetWithText(TextField, 'Data de início'),
@@ -163,9 +175,59 @@ void main() {
     final corpo = criar.$2! as Map<String, dynamic>;
     expect(corpo['contribuicao_mensal'], 10000000);
     expect(corpo['participantes'], 6);
-    expect(corpo['dia_liquidacao'], 25);
+    expect(corpo.containsKey('dia_liquidacao'), isFalse);
     expect(corpo['banco_criador_id'], 'b-1');
     expect(corpo['data_inicio'], '2027-01-05');
     expect(corpo['candidaturas_ate'], '2026-12-20');
+  });
+
+  testWidgets('O03: 422 contribuicao_fora_da_faixa mostra a faixa do nível', (
+    tester,
+  ) async {
+    var aCriar = false;
+    await abrir(
+      tester,
+      papel: 'kixi_operador',
+      respostas: {
+        '/admin/kixikilas/simulacao': () => json(422, {'code': 'x'}),
+        '/admin/kixikilas': () => aCriar
+            ? json(422, {
+                'code': 'contribuicao_fora_da_faixa',
+                'status': 422,
+                'detail': 'Fora da faixa.',
+                'minimo': 1000000,
+                'maximo': 15000000,
+              })
+            : json(200, []),
+      },
+    );
+    await tester.tap(find.text('Nova kixikila'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Banco criador'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('BPC — Banco de Poupança e Crédito').last);
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Contribuição mensal'),
+      '200.000,00',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Data de início'),
+      '05012027',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Candidaturas até'),
+      '20122026',
+    );
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+    aCriar = true;
+    await tester.ensureVisible(find.text('Guardar rascunho'));
+    await tester.tap(find.text('Guardar rascunho'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Fora da faixa do terciário: de 10.000,00 Kz a 150.000,00 Kz.'),
+      findsOneWidget,
+    );
   });
 }

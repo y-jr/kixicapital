@@ -53,4 +53,84 @@ void main() {
       matches(RegExp(r'^[0-9a-f]{32}$')),
     );
   });
+
+  test('S4: KixikilaAdmin e Mandato com dia_salario; simulação com IVA', () {
+    final s = SimulacaoCiclo.deJson({
+      'cabeca': 60000000,
+      'comissao': 600000,
+      'parte_kixi': 420000,
+      'parte_bancos': 180000,
+      'liquido_beneficiario': 59400000,
+      'iva': 51579,
+      'receita_kixi': 368421,
+    });
+    expect(s.receitaKixi + s.iva, s.parteKixi);
+    final c = Capacidade.deJson({
+      'salario_validado': 85000000,
+      'compromisso_global': 0,
+      'capacidade_por_nivel': {'terciario': 25500000},
+      'disponivel_por_nivel': {'terciario': 25500000},
+      'niveis_comprometidos': ['primario'],
+    });
+    expect(c.niveisComprometidos, {NivelMercado.primario});
+  });
+
+  test('S4: lote, balancete e contribuição do banco', () {
+    final l = LoteResumo.deJson({
+      'id': '3f2a9c1b-0000-4000-8000-000000000031',
+      'banco_id': 'b-1',
+      'banco': 'BAI',
+      'tipo': 'comissoes',
+      'estado': 'gerado',
+      'data_valor': '2026-10-29',
+      'total': 6480000,
+      'registos': 4,
+      'gerado_por': 'job:comissoes',
+      'gerado_por_operador_id': null,
+      'gerado_em': '2026-10-28T23:40:00Z',
+      'por_aprovar': true,
+      'pode_aprovar': true,
+    });
+    expect(l.codigo, 'L-3F2A9C1B');
+    expect(l.rotuloTipo, 'Comissões aos bancos');
+    expect(l.autor, 'kixi-worker');
+    final b = Balancete.deJson({
+      'data': '2026-10-28',
+      'contas': [
+        {
+          'codigo': 'flg_custodia',
+          'tipo': 'flg_custodia',
+          'dono': null,
+          'saldo': 1000,
+          'natureza_certa': true,
+        },
+        {
+          'codigo': 'iva_a_pagar',
+          'tipo': 'iva_a_pagar',
+          'dono': null,
+          'saldo': -1000,
+          'natureza_certa': true,
+        },
+      ],
+      'total': 0,
+      'kixikilas_em_liquidacao': <Object>[],
+      'verificacoes': <Object>[],
+      'equilibrado': true,
+    });
+    expect(b.totalDevedor, b.totalCredor);
+    expect(b.contas.last.rotulo, 'IVA a pagar');
+    final contribuicao = ContribuicaoCliente.deJson({
+      'participacao_id': 'p-1',
+      'contribuicao_id': 'co-1',
+      'cliente': 'Ana',
+      'referencia': 'C1',
+      'valor': 100,
+      'estado': 'falha',
+      'retorno': null,
+      'excecoes': [
+        {'id': 'e', 'tipo': 'incumprimento_reportado', 'estado': 'aberta'},
+      ],
+    });
+    expect(contribuicao.podeReportar, isFalse);
+  });
 }

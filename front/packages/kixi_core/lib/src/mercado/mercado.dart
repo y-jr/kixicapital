@@ -77,7 +77,8 @@ class KixikilaMercado {
   final bool compativel;
   final int capacidadeDisponivel;
 
-  /// RF-MKT-05: sem_salario_validado | excede_limite | taxa_anual_em_atraso | excecao_aberta
+  /// RF-MKT-05: sem_salario_validado | salario_abaixo_do_minimo | excede_limite |
+  /// taxa_anual_em_atraso | incumprimento_reportado | excecao_aberta
   final String? motivoBloqueio;
   final String? minhaCandidatura;
   final String? minhaCandidaturaEstado;
@@ -93,6 +94,7 @@ class Capacidade {
     required this.compromissoGlobal,
     required this.capacidadePorNivel,
     required this.disponivelPorNivel,
+    this.niveisComprometidos = const {},
   });
 
   factory Capacidade.deJson(Map<String, dynamic> json) {
@@ -105,6 +107,10 @@ class Capacidade {
       compromissoGlobal: json['compromisso_global'] as int,
       capacidadePorNivel: mapa(json['capacidade_por_nivel']),
       disponivelPorNivel: mapa(json['disponivel_por_nivel']),
+      niveisComprometidos: {
+        for (final n in (json['niveis_comprometidos'] as List?) ?? const [])
+          NivelMercado.deValor(n as String),
+      },
     );
   }
 
@@ -112,6 +118,10 @@ class Capacidade {
   final int compromissoGlobal;
   final Map<NivelMercado, int> capacidadePorNivel;
   final Map<NivelMercado, int> disponivelPorNivel;
+
+  /// Regra 6.3: os níveis em que já participa. A capacidade usa o L mais restritivo entre
+  /// o nível da kixikila e estes (min(L) × S), por isso já vem aplicada em cada nível.
+  final Set<NivelMercado> niveisComprometidos;
 }
 
 DateTime? _dataOuNull(Object? valor) =>
@@ -227,7 +237,7 @@ class Mandato {
     required this.contribuicaoMensal,
     required this.debitos,
     required this.total,
-    required this.diaLiquidacao,
+    required this.diaSalario,
     required this.primeiroDebito,
     required this.ultimoDebito,
     required this.posicao,
@@ -250,7 +260,7 @@ class Mandato {
     contribuicaoMensal: json['contribuicao_mensal'] as int,
     debitos: json['debitos'] as int,
     total: json['total'] as int,
-    diaLiquidacao: json['dia_liquidacao'] as int,
+    diaSalario: json['dia_salario'] as int,
     primeiroDebito: _data(json['primeiro_debito']),
     ultimoDebito: _data(json['ultimo_debito']),
     posicao: json['posicao'] as int,
@@ -275,7 +285,10 @@ class Mandato {
   final int contribuicaoMensal;
   final int debitos;
   final int total;
-  final int diaLiquidacao;
+
+  /// Regra 6.2: o dia de processamento de salários do banco criador. Cada D0 é este dia
+  /// mais os dias úteis dos parâmetros (fins de semana e feriados não contam).
+  final int diaSalario;
   final DateTime primeiroDebito;
   final DateTime ultimoDebito;
   final int posicao;
@@ -309,7 +322,7 @@ class KixikilaAdmin {
     required this.candidaturas,
     required this.dataInicio,
     required this.candidaturasAte,
-    required this.diaLiquidacao,
+    required this.diaSalario,
     required this.estado,
     required this.criadaPor,
     this.publicadaPor,
@@ -327,7 +340,7 @@ class KixikilaAdmin {
     candidaturas: json['candidaturas'] as int,
     dataInicio: _data(json['data_inicio']),
     candidaturasAte: _data(json['candidaturas_ate']),
-    diaLiquidacao: json['dia_liquidacao'] as int,
+    diaSalario: json['dia_salario'] as int,
     estado: json['estado'] as String,
     criadaPor: json['criada_por'] as String,
     publicadaPor: json['publicada_por'] as String?,
@@ -344,7 +357,10 @@ class KixikilaAdmin {
   final int candidaturas;
   final DateTime dataInicio;
   final DateTime candidaturasAte;
-  final int diaLiquidacao;
+
+  /// Regra 6.2: o dia de processamento de salários do banco criador. Cada D0 é este dia
+  /// mais os dias úteis dos parâmetros (fins de semana e feriados não contam).
+  final int diaSalario;
   final String estado;
   final String criadaPor;
   final String? publicadaPor;
@@ -451,7 +467,8 @@ class OrdemKixikila {
   final int comissaoBancosPorCiclo;
 }
 
-/// Pré-visualização do ciclo (O03), com as percentagens dos parâmetros.
+/// Pré-visualização do ciclo (O03), com as percentagens dos parâmetros. Os valores vêm
+/// todos da API (regra 8): a app só os mostra.
 class SimulacaoCiclo {
   const SimulacaoCiclo({
     required this.cabeca,
@@ -459,6 +476,8 @@ class SimulacaoCiclo {
     required this.parteKixi,
     required this.parteBancos,
     required this.liquidoBeneficiario,
+    required this.iva,
+    required this.receitaKixi,
   });
 
   factory SimulacaoCiclo.deJson(Map<String, dynamic> json) => SimulacaoCiclo(
@@ -467,13 +486,23 @@ class SimulacaoCiclo {
     parteKixi: json['parte_kixi'] as int,
     parteBancos: json['parte_bancos'] as int,
     liquidoBeneficiario: json['liquido_beneficiario'] as int,
+    iva: json['iva'] as int,
+    receitaKixi: json['receita_kixi'] as int,
   );
 
   final int cabeca;
   final int comissao;
+
+  /// K, com o IVA incluído (regra 6.1).
   final int parteKixi;
   final int parteBancos;
   final int liquidoBeneficiario;
+
+  /// IVA contido em K (questão 10), calculado pela API.
+  final int iva;
+
+  /// K − IVA.
+  final int receitaKixi;
 }
 
 String _iso(DateTime d) =>
@@ -574,7 +603,6 @@ class ServicoMercado {
     required int participantes,
     required DateTime dataInicio,
     required DateTime candidaturasAte,
-    required int diaLiquidacao,
   }) async => KixikilaAdmin.deJson(
     await _api.enviar(
       '/admin/kixikilas',
@@ -585,7 +613,6 @@ class ServicoMercado {
         'participantes': participantes,
         'data_inicio': _iso(dataInicio),
         'candidaturas_ate': _iso(candidaturasAte),
-        'dia_liquidacao': diaLiquidacao,
       },
     ),
   );

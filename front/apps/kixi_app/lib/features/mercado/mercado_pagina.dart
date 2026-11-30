@@ -249,6 +249,8 @@ class _LinhaNivel extends StatelessWidget {
 /// Motivos de bloqueio (RF-MKT-05) em texto.
 String motivoBloqueio(String? motivo) => switch (motivo) {
   'sem_salario_validado' => 'Disponível depois da validação do banco',
+  'salario_abaixo_do_minimo' => 'Salário abaixo do mínimo do nível',
+  'incumprimento_reportado' => 'Contribuição por regularizar',
   'excede_limite' => 'Fora da capacidade',
   'taxa_anual_em_atraso' => 'Taxa anual em atraso',
   'excecao_aberta' => 'Há uma situação por resolver',

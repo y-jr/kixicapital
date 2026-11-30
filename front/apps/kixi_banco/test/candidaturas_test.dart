@@ -148,6 +148,13 @@ void main() {
               'prazo': '2099-11-03',
             },
           ],
+          'contribuicoes_mes': {
+            'total': 0,
+            'creditadas': 0,
+            'em_falta': 0,
+            'valor': 0,
+          },
+          'proximo_ciclo': null,
         }),
       },
     );

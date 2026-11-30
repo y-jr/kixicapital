@@ -30,6 +30,7 @@ from kixi.core.contexto import em_contexto
 from kixi.core.db import SessaoKixi
 from kixi.core.security import Papel
 from kixi.modules.candidaturas import service as candidaturas
+from kixi.modules.liquidacao import service as liquidacao
 from kixi.modules.mercado import service as mercado_service
 from kixi.modules.notificacoes.service import MensageiroMemoria
 
@@ -135,7 +136,7 @@ async def _assinar(
     mensageiro: MensageiroMemoria,
     quem: dict[str, Any],
     candidatura: str,
-    versao: str = "1.0",
+    versao: str = "1.1",
 ) -> httpx.Response:
     """Ecrã 14: pede o código SMS (step-up) e assina com ele."""
     r = await api.post(f"/api/v1/candidaturas/{candidatura}/mandato/codigo", headers=cab(quem))
@@ -384,12 +385,13 @@ async def test_tc08_ultima_aprovacao_sorteia_a_ordem(
     assert sorted(ordem["ordem_sorteio"]) == sorted([ana["nome_completo"], rui["nome_completo"]])
     assert ordem["mandatos_aceites"] == 0
     assert ordem["comissao_bancos_por_ciclo"] == 600 * KZ  # 30% de 1% de 200.000
-    # Calendário (RF-ORD-02): D0 no dia 25 ou no dia útil seguinte, um por mês.
+    # Calendário (RF-ORD-02, regra 6.2 do S4): D0 = D-salário do banco criador (25) + 2 dias
+    # úteis, o primeiro não antes do início, um por mês.
     datas = [date.fromisoformat(linha["recebe_em"]) for linha in ordem["linhas"]]
     inicio = date.fromisoformat(kixikila["data_inicio"])
-    assert datas[0].day >= 25 and datas[0].weekday() < 5
-    assert (datas[0].year, datas[0].month) == (inicio.year, inicio.month)
-    assert datas[1] > datas[0]
+    assert kixikila["dia_salario"] == 25
+    assert datas == [c.data_liquidacao for c in liquidacao.calendario(inicio, 25, 2)]
+    assert datas[0] >= inicio and datas[0].weekday() < 5 and datas[1] > datas[0]
 
     # Reproduzível a partir da semente (regra 6.4.4) e na auditoria.
     r = await api.get(
@@ -508,7 +510,7 @@ async def test_rf_can_07_mandatos_ativam_a_kixikila(
     assert (await _assinar(api, mensageiro, rui, r_)).status_code == 200  # o próprio, sim
     # Sem o código SMS certo não se assina (step-up, revisão S3).
     desafio = (await api.post(f"{url}/codigo", headers=cab(ana))).json()["desafio_id"]
-    errado = {"aceito": True, "versao_texto": "1.0", "desafio_id": desafio, "codigo": "000000"}
+    errado = {"aceito": True, "versao_texto": "1.1", "desafio_id": desafio, "codigo": "000000"}
     r = await api.post(url, headers=cab(ana), json=errado)
     assert (r.status_code, r.json()["code"]) == (400, "codigo_invalido")
     r = await api.post(url, headers=cab(ana), json={**errado, "aceito": False})
@@ -694,7 +696,7 @@ async def test_sorteio_espera_se_ja_nao_ha_tempo_ate_ao_primeiro_debito(
     async with engine.begin() as conn:
         await conn.execute(
             text(
-                "UPDATE kixikila SET dia_liquidacao = 1,"
+                "UPDATE kixikila SET dia_salario = 1,"
                 " data_inicio = date_trunc('month', current_date)::date,"
                 " candidaturas_ate = date_trunc('month', current_date)::date - 1"
                 " WHERE id = :k"

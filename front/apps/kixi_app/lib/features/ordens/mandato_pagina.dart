@@ -10,10 +10,13 @@ final mandatoProvider = FutureProvider.autoDispose.family<Mandato, String>(
   (ref, id) => ref.watch(mercadoProvider).mandato(id),
 );
 
-/// "Dia 25 · dez 2026 a mai 2027" (ecrã 14).
+/// "Depois do salário (dia 23) · dez 2026 a mai 2027" (ecrã 14). Regra 6.2: o débito é
+/// no dia de salários do banco ou nos dias úteis seguintes; as datas exatas estão no
+/// calendário (ecrã 13).
 String periodoDosDebitos(Mandato m) {
   String mes(DateTime d) => formatarMesAno(d, curto: true).toLowerCase();
-  return 'Dia ${m.diaLiquidacao} · ${mes(m.primeiroDebito)} a ${mes(m.ultimoDebito)}';
+  return 'Depois do salário (dia ${m.diaSalario}) · '
+      '${mes(m.primeiroDebito)} a ${mes(m.ultimoDebito)}';
 }
 
 /// Mockup 14 · Mandato de débito (RF-CAN-07). Guarda-se a data e a versão do texto aceite.

@@ -26,6 +26,17 @@ def percentagem(valor: int, taxa: Decimal) -> Centimos:
     return Centimos(int(resultado))
 
 
+def imposto_incluido(valor: int, taxa: Decimal) -> Centimos:
+    """O imposto contido num valor que já o inclui: round(valor × taxa / (1 + taxa)).
+    Ex.: IVA de 14% em 10.500,00 Kz = round(1.050.000 × 14/114) = 128.947 cêntimos."""
+    if valor < 0:
+        raise ValueError("valor negativo")
+    if taxa < 0:
+        raise ValueError("taxa negativa")
+    resultado = (Decimal(valor) * taxa / (1 + taxa)).quantize(Decimal(1), rounding=ROUND_HALF_UP)
+    return Centimos(int(resultado))
+
+
 def formatar_kz(valor: int) -> str:
     """Formato pt-AO: 1500000000 -> '1.500.000,00 Kz' (RNF-17)."""
     sinal = "-" if valor < 0 else ""

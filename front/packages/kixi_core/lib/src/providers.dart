@@ -6,6 +6,7 @@ import 'auth/autenticacao.dart';
 import 'auth/sessao.dart';
 import 'banco/candidaturas_banco.dart';
 import 'config.dart';
+import 'liquidacao/liquidacao.dart';
 import 'mercado/mercado.dart';
 import 'onboarding/validacao.dart';
 
@@ -39,6 +40,16 @@ final mercadoProvider = Provider<ServicoMercado>(
 
 final candidaturasBancoProvider = Provider<ServicoCandidaturasBanco>(
   (ref) => ServicoCandidaturasBanco(ref.watch(clienteApiProvider)),
+);
+
+/// Portal do banco: ciclos (B07, B08) e incumprimentos.
+final ciclosBancoProvider = Provider<ServicoCiclosBanco>(
+  (ref) => ServicoCiclosBanco(ref.watch(clienteApiProvider)),
+);
+
+/// Backoffice: painel (O01), lotes (O05, O06), exceções (O07) e balancete (O08).
+final liquidacaoProvider = Provider<ServicoLiquidacao>(
+  (ref) => ServicoLiquidacao(ref.watch(clienteApiProvider)),
 );
 
 final validacaoProvider = Provider<ServicoValidacao>(

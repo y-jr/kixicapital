@@ -26,7 +26,7 @@ class Kixikila(ComId, ComDatas, Base):
         CheckConstraint("participantes >= 2", name="participantes"),
         CheckConstraint("contribuicao_mensal > 0", name="contribuicao"),
         CheckConstraint("candidaturas_ate < data_inicio", name="prazo_antes_do_inicio"),
-        CheckConstraint("dia_liquidacao BETWEEN 1 AND 28", name="dia_liquidacao"),
+        CheckConstraint("dia_salario BETWEEN 1 AND 31", name="dia_salario"),
         # RF-MKT-02 e regra 6: quem cria não publica.
         CheckConstraint(
             "publicada_por IS NULL OR publicada_por <> criada_por", name="quatro_olhos"
@@ -77,7 +77,9 @@ class Kixikila(ComId, ComDatas, Base):
     participantes: Mapped[int] = mapped_column(SmallInteger)
     data_inicio: Mapped[date]
     candidaturas_ate: Mapped[date]
-    dia_liquidacao: Mapped[int] = mapped_column(SmallInteger)  # D0 do mês (regra 6.2)
+    # D-salário do banco criador, copiado na criação (regra 6.2, questão 4): o D0 de cada mês
+    # é este dia + 2 dias úteis. Até ao S3 era o dia de liquidação escolhido pelo operador.
+    dia_salario: Mapped[int] = mapped_column(SmallInteger)
     estado: Mapped[str] = mapped_column(String(20), default="rascunho", index=True)
     # Versão dos parâmetros financeiros gravada na criação; a confirmar se deve ser a da
     # ativação (secção 6).

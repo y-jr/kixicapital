@@ -11,6 +11,7 @@ export 'src/auth/sessao.dart';
 export 'src/auth/textos_erro.dart';
 export 'src/banco/candidaturas_banco.dart';
 export 'src/config.dart';
+export 'src/liquidacao/liquidacao.dart';
 export 'src/mercado/mercado.dart';
 export 'src/modelos/papel.dart';
 export 'src/onboarding/validacao.dart';

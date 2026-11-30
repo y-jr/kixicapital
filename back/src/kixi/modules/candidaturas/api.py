@@ -19,7 +19,7 @@ from kixi.core.money import formatar_kz
 from kixi.core.redis_cliente import get_redis, limitar
 from kixi.core.security import Papel, chave_idempotencia, exige_papel
 from kixi.modules.candidaturas import service
-from kixi.modules.elegibilidade.service import capacidade_por_nivel
+from kixi.modules.elegibilidade.service import capacidade_no_nivel
 from kixi.modules.identidade import service as identidade
 from kixi.modules.liquidacao import service as liquidacao
 from kixi.modules.mercado import service as mercado
@@ -183,7 +183,8 @@ class Mandato(BaseModel):
     contribuicao_mensal: int
     debitos: int  # n
     total: int  # n × c
-    dia_liquidacao: int
+    # S4 (regra 6.2): o D-salário do banco criador; cada D0 é este dia + 2 dias úteis.
+    dia_salario: int
     primeiro_debito: date
     ultimo_debito: date
     posicao: int
@@ -225,8 +226,9 @@ def _texto_do_mandato(
         conta=conta or "principal",
         valor=formatar_kz(k.contribuicao_mensal),
         debitos=k.participantes,
-        periodo=f"dia {k.dia_liquidacao}, de {ciclos[0].data_liquidacao:%m/%Y} "
-        f"a {ciclos[-1].data_liquidacao:%m/%Y}",
+        periodo=f"no dia de salários ({k.dia_salario}) ou até "
+        f"{parametros_financeiros().dias_uteis_apos_salario} dias úteis depois, de "
+        f"{ciclos[0].data_liquidacao:%m/%Y} a {ciclos[-1].data_liquidacao:%m/%Y}",
         referencia=k.referencia,
         posicao=posicao,
         recebes=formatar_kz(recebes),
@@ -254,7 +256,7 @@ async def _mandato(session: AsyncSession, participacao: service.Participacao) ->
         contribuicao_mensal=k.contribuicao_mensal,
         debitos=k.participantes,
         total=k.contribuicao_mensal * k.participantes,
-        dia_liquidacao=k.dia_liquidacao,
+        dia_salario=k.dia_salario,
         primeiro_debito=ciclos[0].data_liquidacao,
         ultimo_debito=ciclos[-1].data_liquidacao,
         posicao=participacao.posicao,
@@ -364,7 +366,7 @@ class CandidaturaNaFila(BaseModel):
     # Regra 6.3, em todos os bancos e já com esta candidatura enquanto está viva; só o
     # total, sem dizer em que bancos (B05).
     compromisso_global: int
-    limite: int | None  # L(nível) × S
+    limite: int | None  # min(L) × S, com os níveis em que o cliente já participa
     prazo: datetime
     estado: str
     motivo_codigo: str | None
@@ -386,6 +388,7 @@ async def _fila(
         k = kixikilas[p.kixikila_id]
         nivel = NivelMercado(k.nivel)
         salario = salarios.get(p.utilizador_id)
+        compromisso = compromissos.get(p.utilizador_id, service.Compromisso())
         fila.append(
             CandidaturaNaFila(
                 id=p.id,
@@ -397,8 +400,8 @@ async def _fila(
                 nivel=nivel,
                 meses=k.participantes,
                 contribuicao_mensal=k.contribuicao_mensal,
-                compromisso_global=compromissos.get(p.utilizador_id, 0),
-                limite=capacidade_por_nivel(salario)[nivel] if salario else None,
+                compromisso_global=compromisso.total,
+                limite=capacidade_no_nivel(salario, nivel, compromisso.niveis) if salario else None,
                 prazo=p.analise_ate,
                 estado=service.estado_efetivo(p, agora),
                 motivo_codigo=p.motivo_codigo,
@@ -458,19 +461,42 @@ class Prazo(BaseModel):
     prazo: date
 
 
+class ContribuicoesDoMes(BaseModel):
+    """RF-BKO-02: as contribuições dos clientes do banco nos ciclos com D0 neste mês."""
+
+    total: int
+    creditadas: int
+    em_falta: int  # pendentes com o D0 já passado, ou recusadas
+    valor: int  # cêntimos
+
+
+class ProximoCicloBanco(BaseModel):
+    ciclo_id: UUID
+    kixikila_id: UUID
+    referencia: str
+    numero: int
+    data_instrucao: date  # D−5
+    data_liquidacao: date  # D0
+    estado: str
+    contribuicoes: int  # dos clientes deste banco
+    valor: int  # cêntimos
+
+
 class PainelBanco(BaseModel):
     validacoes_pendentes: int
     candidaturas_pendentes: int
     clientes_ativos: int  # com participação aprovada, com mandato ou ativa
     prazos: list[Prazo]  # os mais curtos primeiro
+    contribuicoes_mes: ContribuicoesDoMes  # S4
+    proximo_ciclo: ProximoCicloBanco | None  # S4
 
 
 @router.get("/banco/painel")
 async def painel_banco(
     user: Annotated[dict[str, Any], Depends(_banco)], session: Sessao
 ) -> PainelBanco:
-    """B02 (parcial): filas e prazos. As contribuições e o próximo ciclo são do S4
-    (RF-BKO-02) e o relatório do RF-BKO-05. Caminho novo."""
+    """B02: filas, prazos, as contribuições do mês e o próximo ciclo (RF-BKO-02), só com os
+    clientes do banco (TC-17). O relatório é do RF-BKO-05. Caminho novo."""
     banco = _banco_do(user)
     validacoes, urgentes = await validacoes_pendentes(session, banco)
     candidaturas_pendentes, clientes = await service.contagens_do_banco(session, banco)
@@ -480,7 +506,13 @@ async def painel_banco(
     nomes = await identidade.nomes_dos_participantes(
         session, {v.utilizador_id for v in urgentes} | {p.utilizador_id for p in candidaturas}
     )
-    kixikilas = await mercado.por_ids(session, {p.kixikila_id for p in candidaturas})
+    clientes_em_curso = await service.participacoes_do_banco(session, banco)
+    por_kixikila: dict[uuid.UUID, int] = {}
+    for p in clientes_em_curso:
+        por_kixikila[p.kixikila_id] = por_kixikila.get(p.kixikila_id, 0) + 1
+    kixikilas = await mercado.por_ids(
+        session, {p.kixikila_id for p in candidaturas} | set(por_kixikila)
+    )
     zona = ZoneInfo(get_settings().fuso_horario)
     prazos = [
         Prazo(
@@ -504,9 +536,32 @@ async def painel_banco(
         for p in candidaturas
     ]
     prazos.sort(key=lambda x: (x.prazo, x.pedido_em))
+    resumo = await liquidacao.resumo_do_banco(session, banco, set(por_kixikila), mercado.hoje())
+    proximo = None
+    if resumo.proximo is not None:
+        k = kixikilas[resumo.proximo.kixikila_id]
+        n = por_kixikila.get(k.id, 0)
+        proximo = ProximoCicloBanco(
+            ciclo_id=resumo.proximo.ciclo_id,
+            kixikila_id=k.id,
+            referencia=k.referencia,
+            numero=resumo.proximo.numero,
+            data_instrucao=resumo.proximo.data_instrucao,
+            data_liquidacao=resumo.proximo.data_liquidacao,
+            estado=resumo.proximo.estado,
+            contribuicoes=n,
+            valor=n * k.contribuicao_mensal,
+        )
     return PainelBanco(
         validacoes_pendentes=validacoes,
         candidaturas_pendentes=candidaturas_pendentes,
         clientes_ativos=clientes,
         prazos=prazos[:5],
+        contribuicoes_mes=ContribuicoesDoMes(
+            total=resumo.contribuicoes_mes,
+            creditadas=resumo.creditadas_mes,
+            em_falta=resumo.em_falta_mes,
+            valor=resumo.valor_mes,
+        ),
+        proximo_ciclo=proximo,
     )

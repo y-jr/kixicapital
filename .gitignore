@@ -1,5 +1,7 @@
 # Segredos
 .env
+gateway.env
+.segredos-dev/
 *.pem
 *.key
 *.asc

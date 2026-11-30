@@ -26,8 +26,9 @@ dependencies = [
 
 [project.optional-dependencies]
 gateway = [
-    "paramiko>=3.4",
-    "python-gnupg>=0.5",
+    "paramiko>=3.4",  # SFTP com verificação da chave de host (RF-BAN-01)
+    "python-gnupg>=0.5.4",  # assinatura e cifragem PGP dos ficheiros (precisa do binário gpg)
+    "minio>=7.2",  # arquivo de 10 anos com object lock (RF-BAN-04)
 ]
 dev = [
     "pytest>=8.3",
@@ -124,3 +125,9 @@ name = "O backend não importa o gateway bancário (fala por fila)"
 type = "forbidden"
 source_modules = ["kixi"]
 forbidden_modules = ["kixi_bank_gateway"]
+
+[[tool.importlinter.contracts]]
+name = "O gateway bancário não importa o backend (fala por fila)"
+type = "forbidden"
+source_modules = ["kixi_bank_gateway"]
+forbidden_modules = ["kixi"]

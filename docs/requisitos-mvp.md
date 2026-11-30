@@ -33,7 +33,7 @@ O MVP da Kixi Capital permite criar kixikilas de até 6 participantes, validar c
 
 ## 2. Decisões do inquérito
 
-O inquérito “Respostas Financeiras Para Desenvolvimento” fixa as regras abaixo. Onde havia duas respostas ou nenhuma, adotei a hipótese indicada, que fica na secção 16 para confirmação.
+O inquérito “Respostas Financeiras Para Desenvolvimento” fixa as regras abaixo. Onde havia duas respostas ou nenhuma, adotei a hipótese indicada. As questões que ficaram em aberto foram fechadas a 30/11/2026 (secção 16).
 
 | Tema | Decisão | Impacto no sistema |
 | --- | --- | --- |
@@ -236,7 +236,8 @@ Todos os valores são guardados em cêntimos de Kz (inteiros) e todos os parâme
 
 - n = participantes, c = contribuição mensal, C = comissão, K = parte Kixi, B = parte dos bancos.
 - O beneficiário recebe cabeça − C.
-- B divide-se em partes iguais pelos bancos distintos dos participantes da kixikila; os cêntimos que sobram vão para o banco criador.
+- B divide-se em partes iguais pelos bancos distintos dos participantes da kixikila; os cêntimos que sobram vão para o banco com mais participantes e, em caso de empate, para o banco criador.
+- O 1% inclui o IVA (secção 16): o razão separa o IVA da parte Kixi numa conta “IVA a pagar”.
 - Arredondamento: meio para cima, ao cêntimo.
 
 | Exemplo: 6 participantes × 250.000 Kz, participantes de 2 bancos | Kz |
@@ -250,18 +251,20 @@ Todos os valores são guardados em cêntimos de Kz (inteiros) e todos os parâme
 ### 6.2 Calendário
 
 - Duração da kixikila = n meses; um recebimento por mês.
-- Cada banco define o seu dia de processamento de salários (D-salário). As contribuições do ciclo são creditadas no FLG até ao D0, a data de liquidação comum da kixikila.
+- Cada banco define o seu dia de processamento de salários (D-salário). No MVP há um só D0 por banco, igual para todas as suas kixikilas: D0 = D-salário + 2 dias úteis. As contribuições do ciclo são creditadas no FLG até ao D0.
+- O primeiro D0 é o primeiro dia de liquidação igual ou posterior à data de início da kixikila.
 - Instruções enviadas em D−5; pagamento da cabeça em D0, após reconciliação completa.
 - Datas que caem em fim de semana ou feriado passam para o dia útil seguinte (calendário de feriados de Angola configurável).
 
 ### 6.3 Elegibilidade e compromisso global
 
 ```latex
-G + c \le L_{\text{nível}} \times S
+G + c \le \min(L) \times S
 ```
 
 - G = soma das contribuições mensais de todas as participações ativas ou reservadas do utilizador, em qualquer banco; S = salário mensal validado pelo banco.
-- L: terciário 30%, secundário 40%, primário 50% (mapeamento pela ordem do inquérito, a confirmar).
+- L: terciário 30%, secundário 40%, primário 50%. min(L) é o limite mais restritivo entre o nível da nova kixikila e os níveis das participações ativas ou reservadas do utilizador.
+- Faixas de contribuição mensal (proposta inicial, parâmetro): terciário 10.000 a 100.000 Kz; secundário 100.001 a 500.000 Kz; primário 500.001 a 2.000.000 Kz. Cada nível pode ter também um salário mínimo (parâmetro).
 - Exemplo com S = 850.000 Kz: capacidade de 255.000 (terciário), 340.000 (secundário) e 425.000 Kz (primário).
 - A capacidade é reservada ao submeter a candidatura e libertada se for rejeitada, expirar ou houver desistência.
 - Utilizador com taxa anual em atraso ou exceção aberta não pode fazer novas candidaturas.
@@ -269,7 +272,7 @@ G + c \le L_{\text{nível}} \times S
 ### 6.4 Ordem de recebimento
 
 1. Cada candidato ordena as posições que prefere (pelo menos uma).
-2. Quando todas as vagas estão aprovadas, os candidatos são ordenados por sorteio auditável: semente = hash da referência da kixikila e da data de fecho, publicada antes do sorteio.
+2. Quando todas as vagas estão aprovadas, os candidatos são ordenados por sorteio auditável com compromisso e revelação: na publicação gera-se um segredo e publica-se o seu SHA-256; a semente = hash da referência da kixikila, da data de fecho e do segredo, que é revelado depois do sorteio.
 3. Pela ordem do sorteio, cada candidato recebe a posição livre mais alta na sua lista; sem nenhuma livre, recebe a primeira posição livre.
 4. O resultado e a semente ficam na auditoria e qualquer pessoa pode reproduzi-lo.
 
@@ -277,11 +280,12 @@ G + c \le L_{\text{nível}} \times S
 
 - Contribuição não creditada no FLG até D0: o pagamento do ciclo fica suspenso, o banco do participante e o Financeiro Kixi são alertados e é aberta uma exceção.
 - Exceção resolvida (crédito recebido): o pagamento segue no dia útil seguinte.
-- Quem cobre um incumprimento definitivo está por definir (secção 16); o sistema regista a exceção e bloqueia o participante.
+- O banco do participante cobre o incumprimento: pelo convénio, credita o FLG até D0 quer o cliente pague quer não, e recupera o valor fora da plataforma. Para o sistema, uma contribuição em falta é um atraso do banco: abre exceção contra o banco e, quando o banco reportar o incumprimento do cliente, bloqueia o participante.
+- Um fundo de reserva fica fora do MVP.
 
 ### 6.6 Taxa anual
 
-- 1.000 Kz por utilizador e por ano, cobrada no aniversário da primeira ativação, no mesmo lote de débitos do banco.
+- 1.000 Kz por utilizador e por ano, IVA incluído, cobrada no aniversário da primeira ativação, no mesmo lote de débitos do banco.
 - A falha na cobrança bloqueia novas candidaturas, mas não as participações em curso.
 
 ## 7. Requisitos não funcionais
@@ -452,6 +456,7 @@ São 22 tabelas em PostgreSQL. Os valores são `BIGINT` em cêntimos, os ids sã
 | Comissão a pagar ao banco | Passivo | banco |
 | Receita Kixi — comissões | Receita | sistema |
 | Receita Kixi — taxa anual | Receita | sistema |
+| IVA a pagar | Passivo | sistema |
 | Conta operacional Kixi | Ativo | sistema |
 
 ### 10.3 Lançamentos de um ciclo
@@ -678,20 +683,22 @@ Eixo em semanas a contar do arranque.
 
 Cada sprint termina com uma demonstração em staging. A definição de pronto inclui testes, revisão de código, documentação da API e auditoria das ações novas.
 
-## 16. Questões em aberto
+## 16. Questões fechadas
 
-As 4 primeiras bloqueiam o desenvolvimento da liquidação (sprint 4). As restantes podem ser fechadas em paralelo, porque o sistema trata-as como parâmetros.
+Fechadas a 30/11/2026. As 4 primeiras desbloqueiam a liquidação (sprint 4). Onde a decisão depende de terceiros, a coluna “Validar com” diz quem tem de a confirmar; até lá, o sistema usa a decisão como parâmetro.
 
-- [ ] **Incumprimento:** quem cobre uma contribuição que não chega ao FLG — o banco do participante (garantia), um fundo de reserva, ou outro mecanismo? (a Simulação 3 ficou sem resposta)
-- [ ] **Banco piloto e canal:** qual o banco, e se a troca será por ficheiro SFTP, API do banco ou EMIS; formato dos ficheiros
-- [ ] **Banco de custódia do FLG** e o modelo jurídico aprovado
-- [ ] **Datas:** dia de liquidação D0 de cada kixikila e dia de processamento de salários do banco piloto
-- [ ] **Taxa anual:** confirmar 1.000 Kz (o inquérito também refere 500 Kz)
-- [ ] **Limites por nível:** confirmar terciário 30%, secundário 40%, primário 50%, e as faixas de contribuição de cada nível
-- [ ] **Ordem de recebimento:** aprovar o critério de desempate por sorteio auditável, ou indicar outro
-- [ ] **Duração:** confirmar que a duração é igual ao n.º de participantes (1 recebimento por mês)
-- [ ] **Bancos envolvidos:** confirmar que são os bancos dos participantes, e que os cêntimos sobrantes vão para o banco criador
-- [ ] **Impostos:** tratamento do IVA sobre a comissão e a taxa anual
-- [ ] **Custos de transação:** valores por débito e transferência, e quem os suporta
-- [ ] **Dados pessoais:** parecer sobre a Lei 22/11 — alojamento em Angola e registo na agência de proteção de dados
-- [ ] **Substituição:** se um participante sair antes do início, a vaga reabre ou a kixikila é adiada?
+| # | Questão | Decisão | Validar com |
+| --- | --- | --- | --- |
+| 1 | Incumprimento | O banco do participante cobre: pelo convénio, credita o FLG até D0 quer o cliente pague quer não, e recupera o valor no salário, fora da plataforma (a apresentação já diz que os bancos disponibilizam os recursos para o FLG). Sem fundo de reserva no MVP. Exposição máxima numa kixikila de 6 × 250.000 Kz: 2.250.000 Kz no 3.º mês | Banco piloto (pode tratar a exposição como crédito, com provisões e reporte à CIRC) |
+| 2 | Banco piloto e canal | Ficheiros em lote por SFTP com PGP. Formato preferido ISO 20022 (pain.008 para débitos, pain.001 para pagamentos, camt.054 para retorno); se o banco não o suportar, CSV com cabeçalho e trailer. EMIS só com vários bancos | Banco piloto (a escolher pela Kixi) |
+| 3 | Custódia do FLG | O banco de custódia é o banco piloto, para os fluxos ficarem dentro do mesmo banco. Conta segregada (conta de clientes ou escrow) em nome da Kixi, movimentada só por instruções que o banco executa | Jurista e BNA (Lei 40/20, Lei 14/21; ponderar o sandbox regulatório) |
+| 4 | Datas | Um D0 por banco, igual para todas as kixikilas: D-salário + 2 dias úteis. Primeiro D0 = primeiro dia de liquidação igual ou posterior à data de início | Banco piloto (dia de salários) |
+| 5 | Taxa anual | 1.000 Kz por utilizador e por ano, IVA incluído (a “última decisão” do inquérito) | — |
+| 6 | Limites por nível | Terciário 30%, secundário 40%, primário 50% (ordem do inquérito). Aplica-se o limite mais restritivo entre os níveis do utilizador (regra 6.3). Faixas de contribuição iniciais: terciário 10.000 a 100.000 Kz; secundário 100.001 a 500.000 Kz; primário 500.001 a 2.000.000 Kz | Banco piloto (compatibilidade com a sua taxa de esforço) |
+| 7 | Ordem de recebimento | Sorteio auditável com compromisso e revelação (regra 6.4, como implementado no S3). Sem ordem de inscrição nem leilão de posições | — |
+| 8 | Duração | Igual ao n.º de participantes, com 1 recebimento por mês | — |
+| 9 | Bancos envolvidos | Os bancos distintos dos participantes, em partes iguais. Os cêntimos sobrantes vão para o banco com mais participantes e, em empate, para o banco criador | — |
+| 10 | Impostos | IVA a 14% incluído no 1% e nos 1.000 Kz; a receita líquida da Kixi fica em cerca de 0,61% da cabeça. O razão ganha a conta “IVA a pagar”. Cada comissão e cada taxa anual exigem fatura por software certificado pela AGT (fora do âmbito atual; a planear) | Fiscalista (também o Imposto do Selo) |
+| 11 | Custos de transação | Débitos e transferências dentro do banco a custo zero, suportados pelo banco no convénio; a Kixi suporta os SMS. Parâmetros de custo a zero | Banco piloto |
+| 12 | Dados pessoais | Produção alojada em Angola. Notificação e pedido de autorização à APD já (dados de crédito e solvabilidade). O IP é tratado como dado pessoal, com retenção definida | Jurista ou DPO |
+| 13 | Substituição | Antes do sorteio, a vaga reabre e a kixikila volta a “Publicada”. Depois do sorteio e antes da ativação, o substituto fica com a posição de quem saiu, sem novo sorteio; sem substituto até ao prazo dos mandatos, o operador adia uma vez e depois cancela. Depois da ativação, ninguém sai | — |

@@ -1,5 +1,7 @@
 import base64
 import binascii
+import json
+import re
 from functools import lru_cache
 from typing import Literal, Self
 
@@ -7,6 +9,32 @@ from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _SEGREDOS_DE_EXEMPLO = ("trocar", "gerar", "exemplo", "changeme")
+# Chave de dev da fila do gateway (docs/contrato-fila-gateway.md): igual nos dois lados para o
+# ambiente local funcionar sem configuração. Fora de dev é recusada.
+CHAVE_FILA_DEV = base64.b64encode(b"kixi-dev-chave-fila-gateway-32b!").decode("ascii")
+
+
+_CODIGO_DESTINO = re.compile(r"[A-Z0-9]{2,10}")
+_NUMERO_CONTA = re.compile(r"\d{6,25}")
+CONTA_KIXI = "KIXI"
+
+
+def ler_contas_destino(texto: str) -> dict[str, str]:
+    """`KIXI_CONTAS_DESTINO`: um objeto JSON {"KIXI": "<conta>", "<código do banco>":
+    "<conta>"}, com os códigos em `[A-Z0-9]{2,10}` e as contas só com 6 a 25 algarismos.
+    Lança ValueError se não respeitar o esquema (sem mostrar os números)."""
+    try:
+        contas = json.loads(texto or "{}")
+    except ValueError as exc:
+        raise ValueError("KIXI_CONTAS_DESTINO não é JSON válido") from exc
+    if not isinstance(contas, dict):
+        raise ValueError("KIXI_CONTAS_DESTINO tem de ser um objeto JSON")
+    for codigo, conta in contas.items():
+        if not (isinstance(codigo, str) and _CODIGO_DESTINO.fullmatch(codigo)):
+            raise ValueError("KIXI_CONTAS_DESTINO tem um código de banco inválido")
+        if not (isinstance(conta, str) and _NUMERO_CONTA.fullmatch(conta)):
+            raise ValueError(f"KIXI_CONTAS_DESTINO: a conta de {codigo} não é válida")
+    return dict(contas)
 
 
 def _chave_32_bytes(valor: str) -> bool:
@@ -38,6 +66,19 @@ class Settings(BaseSettings):
     # os.urandom(32)).decode())"`). Em dev, qualquer texto serve (deriva-se uma chave).
     chave_cifragem_campos: SecretStr = SecretStr("trocar-em-dev")  # BI, NIF, n.º de conta
     chave_hmac_pesquisa: SecretStr = SecretStr("trocar-em-dev-hmac")  # bi_hash, numero_hash
+    # Envelope AES-256-GCM das mensagens com o gateway bancário (contrato da fila, RNF-07):
+    # 32 bytes em base64, a mesma que GATEWAY_CHAVE_FILA no gateway.
+    chave_fila_gateway: SecretStr = SecretStr(CHAVE_FILA_DEV)
+    # Rotação (contrato v1.1): a chave anterior continua a abrir mensagens até sair.
+    chave_fila_gateway_anterior: SecretStr | None = None
+    # Contas de destino das transferências do FLG (RF-LIQ-07): JSON {"KIXI": "<conta
+    # operacional>", "<código do banco>": "<conta para a comissão>"}. Segredo (Vault).
+    # A confirmar com o banco de custódia e com cada banco. Fora de dev, valida-se o esquema
+    # no arranque (`ler_contas_destino`, com a conta KIXI) e, na app, que há uma conta por
+    # banco ativo. Em dev, sem nenhuma conta configurada, usa-se uma conta fictícia.
+    # TODO(RF-BKO-03): passar para `parametros`, versionadas e com quatro olhos, quando
+    # existir o O10.
+    contas_destino: SecretStr = SecretStr("{}")
 
     # Mensagens (RF-AUT-02, RF-NOT). Fornecedor de SMS a confirmar com a equipa Kixi; em dev
     # os SMS vão para o Mailpit como e-mail, para se verem sem registar códigos em logs.
@@ -65,6 +106,26 @@ class Settings(BaseSettings):
                 raise ValueError(f"{nome} tem de ser uma chave aleatória de 32 bytes em base64")
         if len(set(segredos.values())) != len(segredos):
             raise ValueError("as chaves do JWT, da cifragem e do HMAC têm de ser diferentes")
+        fila = self.chave_fila_gateway.get_secret_value()
+        if not _chave_32_bytes(fila) or fila == CHAVE_FILA_DEV:
+            raise ValueError(
+                "KIXI_CHAVE_FILA_GATEWAY tem de ser uma chave aleatória de 32 bytes em base64"
+            )
+        if fila in segredos.values():
+            raise ValueError("a chave da fila tem de ser diferente das outras chaves")
+        anterior = (
+            self.chave_fila_gateway_anterior.get_secret_value()
+            if self.chave_fila_gateway_anterior
+            else ""
+        )
+        if anterior and (
+            not _chave_32_bytes(anterior)
+            or anterior == CHAVE_FILA_DEV
+            or anterior in (*segredos.values(), fila)
+        ):
+            raise ValueError("KIXI_CHAVE_FILA_GATEWAY_ANTERIOR tem de ser outra chave de 32 bytes")
+        if CONTA_KIXI not in ler_contas_destino(self.contas_destino.get_secret_value()):
+            raise ValueError("KIXI_CONTAS_DESTINO tem de ter a conta KIXI")
         if self.sms_driver == "mailpit":
             raise ValueError("KIXI_SMS_DRIVER=mailpit só é permitido em dev")
         return self

@@ -19,9 +19,19 @@ class ServidorFalso implements HttpClientAdapter {
       'candidaturas_pendentes': 0,
       'clientes_ativos': 0,
       'prazos': <Object>[],
+      'contribuicoes_mes': {
+        'total': 0,
+        'creditadas': 0,
+        'em_falta': 0,
+        'valor': 0,
+      },
+      'proximo_ciclo': null,
     }),
   };
-  final pedidos = <(String, Object?, Map<String, dynamic>)>[];
+
+  /// (caminho, corpo, query, cabeçalhos).
+  final pedidos =
+      <(String, Object?, Map<String, dynamic>, Map<String, dynamic>)>[];
 
   @override
   Future<ResponseBody> fetch(
@@ -29,7 +39,12 @@ class ServidorFalso implements HttpClientAdapter {
     Stream<Uint8List>? corpo,
     Future<void>? cancelar,
   ) async {
-    pedidos.add((opcoes.path, opcoes.data, opcoes.queryParameters));
+    pedidos.add((
+      opcoes.path,
+      opcoes.data,
+      opcoes.queryParameters,
+      opcoes.headers,
+    ));
     return respostas[opcoes.path]?.call() ??
         ResponseBody.fromString('{"code":"nao_existe"}', 404);
   }

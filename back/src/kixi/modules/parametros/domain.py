@@ -30,7 +30,9 @@ class ParametrosFinanceiros:
     prazo_resposta_banco_dias_uteis: int = 2
     dias_antes_instrucao: int = 5  # D-5
     candidaturas_por_hora: int = 20  # candidaturas + desistências por pessoa (RNF-09); a confirmar
-    # Mapeamento pela ordem do inquérito — a confirmar.
+    # Limite L por nível (regra 6.3, questão 6 da secção 16; a validar com o banco piloto).
+    # Aplica-se o mais restritivo entre o nível da nova kixikila e os níveis das
+    # participações ativas ou reservadas do utilizador: min(L).
     limite_por_nivel: dict[NivelMercado, Decimal] = field(
         default_factory=lambda: {
             NivelMercado.TERCIARIO: Decimal("0.30"),
@@ -38,6 +40,24 @@ class ParametrosFinanceiros:
             NivelMercado.PRIMARIO: Decimal("0.50"),
         }
     )
+    # Faixas da contribuição mensal por nível, em cêntimos, com os dois extremos incluídos
+    # (regra 6.3, questão 6; proposta inicial a validar com o banco piloto).
+    faixas_contribuicao: dict[NivelMercado, tuple[Centimos, Centimos]] = field(
+        default_factory=lambda: {
+            NivelMercado.TERCIARIO: (kz(10_000), kz(100_000)),
+            NivelMercado.SECUNDARIO: (kz(100_001), kz(500_000)),
+            NivelMercado.PRIMARIO: (kz(500_001), kz(2_000_000)),
+        }
+    )
+    # Salário mínimo validado para entrar em cada nível (regra 6.3). Sem valores: a confirmar.
+    salario_minimo_por_nivel: dict[NivelMercado, Centimos] = field(default_factory=dict)
+    # IVA de 14% incluído no 1% (regras 6.1 e 6.6, questão 10): IVA = round(K × 14/114).
+    iva_taxa: Decimal = Decimal("0.14")
+    # A confirmar com o fiscalista: o IVA sobre os 0,3% dos bancos. Hoje fica fora (False).
+    iva_sobre_parte_bancos: bool = False
+    # D0 = D-salário do banco criador + 2 dias úteis (regra 6.2, questão 4). A confirmar com
+    # o banco piloto (dia de salários).
+    dias_uteis_apos_salario: int = 2
 
 
 PARAMETROS_PADRAO = ParametrosFinanceiros()
@@ -130,7 +150,9 @@ class ParametrosOrdem:
     mensagem_max: int = 500  # "Mensagem para o cliente" (B06); a confirmar
     # Versão do texto do mandato (ecrã 14) gravada com a aceitação e o SHA-256 do texto,
     # como os Termos (RF-AUT-06). Muda quando o texto mudar. A confirmar com o jurídico.
-    versao_texto_mandato: str = "1.0"
+    # 1.1 (S4): o D0 passou a ser o D-salário do banco criador + 2 dias úteis (regra 6.2),
+    # por isso o período deixou de ser "dia N" de cada mês.
+    versao_texto_mandato: str = "1.1"
     texto_mandato: str = (
         "Autorizo o {banco} a debitar da conta {conta} {valor} por mês, em {debitos} "
         "débitos ({periodo}; quando o dia calha num fim de semana ou feriado, passa para o "
@@ -146,3 +168,33 @@ class ParametrosOrdem:
 
 
 PARAMETROS_ORDEM_PADRAO = ParametrosOrdem()
+
+
+@dataclass(frozen=True, slots=True)
+class ParametrosLiquidacao:
+    """CLKC: lotes, reconciliação e exceções (RF-LIQ, secção 12, regra 6.5)."""
+
+    versao: int = 1
+    # Secção 12: só os lotes de pagamento, comissões, receita (e taxas, S5) precisam da
+    # aprovação do Financeiro. Os de cobrança (D−5) saem sem aprovação. A confirmar.
+    cobranca_sem_aprovacao: bool = True
+    # Limites de pedidos (RNF-09) por operador; a confirmar.
+    aprovacoes_por_minuto: int = 20
+    incumprimentos_por_minuto: int = 30
+    excecoes_por_minuto: int = 60
+    # Comprimento máximo das notas de escalada e resolução das exceções (O07); a confirmar.
+    nota_max: int = 500
+    # Ciclos que contam para "falhas nos últimos 6 ciclos" (B07).
+    ciclos_no_kpi_de_falhas: int = 6
+    # Lotes aprovados há mais do que isto e ainda não enviados voltam à fila (o gateway é
+    # idempotente pelo lote_id). A confirmar.
+    reenvio_lote_minutos: int = 10
+    # M2 (revisão S4): acima destes totais, um lote de cobrança fica por aprovar em vez de
+    # sair sozinho. Cêntimos. A confirmar com a equipa Kixi e o banco piloto.
+    cobranca_max_por_lote: int = 500_000_000 * 100  # 500.000.000 Kz
+    cobranca_max_diaria_por_banco: int = 2_000_000_000 * 100  # 2.000.000.000 Kz
+    # A2: a idade máxima do extrato para aprovar e se o banco envia extratos intradiários
+    # estão por confirmar; hoje basta um extrato com data ≥ à data-valor do lote.
+
+
+PARAMETROS_LIQUIDACAO_PADRAO = ParametrosLiquidacao()
