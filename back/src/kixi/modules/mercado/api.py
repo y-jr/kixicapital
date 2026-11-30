@@ -14,7 +14,12 @@ from kixi.core.db import get_session
 from kixi.core.security import Papel, exige_papel
 from kixi.modules.candidaturas import service as candidaturas
 from kixi.modules.elegibilidade.service import verificar_candidatura
-from kixi.modules.liquidacao.service import liquido_do_beneficiario, simular_ciclo
+from kixi.modules.identidade.service import nomes_dos_participantes
+from kixi.modules.liquidacao.service import (
+    ciclos_da_kixikila,
+    liquido_do_beneficiario,
+    simular_ciclo,
+)
 from kixi.modules.mercado import service
 from kixi.modules.onboarding.service import nomes_dos_bancos, salario_validado_vigente
 from kixi.modules.parametros.service import NivelMercado
@@ -43,6 +48,8 @@ class KixikilaResumo(BaseModel):
     capacidade_disponivel: int  # no nível da kixikila, antes de te candidatares
     minha_candidatura: UUID | None = None
     minha_candidatura_estado: str | None = None
+    # Regra 6.4: SHA-256 do segredo do sorteio, publicado antes do sorteio (revisão S3).
+    compromisso_sorteio: str | None = None
 
 
 async def _resumos(
@@ -83,6 +90,7 @@ async def _resumos(
                 capacidade_disponivel=resultado.capacidade_disponivel,
                 minha_candidatura=minha.id if minha else None,
                 minha_candidatura_estado=minha.estado if minha else None,
+                compromisso_sorteio=k.compromisso_sorteio,
             )
         )
     return resumos
@@ -147,11 +155,17 @@ class KixikilaAdmin(BaseModel):
     publicada_por: UUID | None
     criado_em: datetime
     motivo_cancelamento: str | None
+    # RF-ORD-04: publicada com o prazo das candidaturas passado (sem encher, ou cheia tarde
+    # demais para o primeiro D−5), ou com a ordem definida e o prazo dos mandatos passado:
+    # o operador adia ou cancela.
+    precisa_decisao: bool
+    mandatos_ate: date | None
 
 
 async def _admin(session: AsyncSession, kixikilas: list[service.Kixikila]) -> list[KixikilaAdmin]:
     ocupadas = await candidaturas.ocupacao(session, [k.id for k in kixikilas])
     bancos = await nomes_dos_bancos(session, {k.banco_criador_id for k in kixikilas})
+    hoje = service.hoje()
     return [
         KixikilaAdmin(
             id=k.id,
@@ -170,6 +184,13 @@ async def _admin(session: AsyncSession, kixikilas: list[service.Kixikila]) -> li
             publicada_por=k.publicada_por,
             criado_em=k.criado_em,
             motivo_cancelamento=k.motivo_cancelamento,
+            precisa_decisao=(k.estado == "publicada" and k.candidaturas_ate < hoje)
+            or (
+                k.estado == "ordem_definida"
+                and k.mandatos_ate is not None
+                and k.mandatos_ate < hoje
+            ),
+            mandatos_ate=k.mandatos_ate,
         )
         for k in kixikilas
     ]
@@ -245,3 +266,118 @@ async def cancelar(
     )
     [admin] = await _admin(session, [kixikila])
     return admin
+
+
+class Adiamento(BaseModel):
+    data_inicio: date
+    candidaturas_ate: date
+    motivo: str = Field(min_length=3, max_length=500)
+
+
+@router.post("/admin/kixikilas/{kixikila_id}/adiar")
+async def adiar(
+    kixikila_id: UUID, pedido: Adiamento, user: OperadorKixi, session: Sessao
+) -> KixikilaAdmin:
+    """RF-ORD-04: a kixikila não encheu e o operador dá-lhe mais tempo (a alternativa é
+    cancelar). Caminho novo (a secção 11 não tem nenhum para adiar)."""
+    kixikila = await candidaturas.adiar_kixikila(
+        session,
+        kixikila_id,
+        data_inicio=pedido.data_inicio,
+        candidaturas_ate=pedido.candidaturas_ate,
+        motivo=pedido.motivo,
+    )
+    [admin] = await _admin(session, [kixikila])
+    return admin
+
+
+# --- O04: ordem sorteada -----------------------------------------------------------------------
+
+
+class LinhaDaOrdem(BaseModel):
+    posicao: int
+    recebe_em: date  # D0, já em dia útil (RF-ORD-02)
+    participante: str
+    banco: str
+    preferencias: list[int]
+    escolha: int | None  # 1 = 1.ª escolha; None = nenhuma das escolhidas estava livre
+    mandato: str  # por_assinar | aceite
+
+
+class OrdemKixikila(BaseModel):
+    kixikila: KixikilaAdmin
+    fechada_em: date
+    # Regra 6.4: o compromisso publicado antes, o segredo revelado agora e a semente
+    # SHA-256(referência | fecho | segredo); qualquer pessoa pode verificar.
+    compromisso: str
+    segredo: str
+    semente: str
+    assinar_ate: date | None  # prazo dos mandatos
+    ordem_sorteio: list[str]  # nomes, pela ordem do sorteio
+    linhas: list[LinhaDaOrdem]
+    mandatos_aceites: int
+    bancos: dict[str, int]  # banco -> participantes
+    comissao_bancos_por_ciclo: int  # a dividir pelos bancos envolvidos (regra 6.1)
+
+
+@router.get("/admin/kixikilas/{kixikila_id}/ordem")
+async def ordem(kixikila_id: UUID, user: OperadorKixi, session: Sessao) -> OrdemKixikila:
+    """O04: posições, datas, preferências, mandatos e os dados do sorteio. Caminho novo."""
+    kixikila = await service.obter(session, kixikila_id)
+    if kixikila.estado not in service.ESTADOS_COM_ORDEM or kixikila.semente_sorteio is None:
+        raise service.ErroNegocio("sem_ordem", "Esta kixikila ainda não tem ordem.", status=409)
+    participacoes = await candidaturas.ordenadas_da_kixikila(session, kixikila_id)
+    ciclos = {c.beneficiario_id: c for c in await ciclos_da_kixikila(session, kixikila_id)}
+    nomes = await nomes_dos_participantes(session, {p.utilizador_id for p in participacoes})
+    bancos = await nomes_dos_bancos(session, {p.banco_id for p in participacoes})
+    por_id = {p.id: p for p in participacoes}
+    contagem: dict[str, int] = {}
+    for p in participacoes:
+        contagem[bancos.get(p.banco_id, "")] = contagem.get(bancos.get(p.banco_id, ""), 0) + 1
+    [admin] = await _admin(session, [kixikila])
+    return OrdemKixikila(
+        kixikila=admin,
+        fechada_em=kixikila.fechada_em,
+        compromisso=kixikila.compromisso_sorteio or "",
+        segredo=service.segredo_do_sorteio(kixikila),
+        semente=kixikila.semente_sorteio,
+        assinar_ate=kixikila.mandatos_ate,
+        ordem_sorteio=[
+            nomes.get(por_id[i].utilizador_id, "") for i in kixikila.ordem_sorteio or []
+        ],
+        linhas=[
+            LinhaDaOrdem(
+                posicao=p.posicao,
+                recebe_em=ciclos[p.id].data_liquidacao,
+                participante=nomes.get(p.utilizador_id, ""),
+                banco=bancos.get(p.banco_id, ""),
+                preferencias=list(p.preferencias),
+                escolha=candidaturas.escolha_satisfeita(p),
+                mandato="por_assinar" if p.mandato_aceite_em is None else "aceite",
+            )
+            for p in participacoes
+        ],
+        mandatos_aceites=sum(p.mandato_aceite_em is not None for p in participacoes),
+        bancos=contagem,
+        comissao_bancos_por_ciclo=simular_ciclo(
+            kixikila.contribuicao_mensal, kixikila.participantes
+        ).parte_bancos,
+    )
+
+
+class Reproducao(BaseModel):
+    coincide: bool
+    semente: str
+    segredo: str
+
+
+@router.get("/admin/kixikilas/{kixikila_id}/ordem/reproducao")
+async def reproduzir(kixikila_id: UUID, user: OperadorKixi, session: Sessao) -> Reproducao:
+    """O04 · "Reproduzir sorteio" (regra 6.4.4): volta a correr o sorteio a partir da
+    semente e compara com o que ficou gravado. Só lê. Caminho novo."""
+    resultado = await candidaturas.reproduzir_ordem(
+        session, await service.obter(session, kixikila_id)
+    )
+    return Reproducao(
+        coincide=resultado.coincide, semente=resultado.semente, segredo=resultado.segredo
+    )

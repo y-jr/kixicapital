@@ -7,6 +7,7 @@ Map<String, dynamic> kixikila({
   String id = 'k-1',
   String estado = 'rascunho',
   String criadaPor = 'o-2',
+  bool precisaDecisao = false,
 }) => {
   'id': id,
   'referencia': 'K-1053',
@@ -24,6 +25,7 @@ Map<String, dynamic> kixikila({
   'publicada_por': null,
   'criado_em': '2026-11-29T10:00:00Z',
   'motivo_cancelamento': null,
+  'precisa_decisao': precisaDecisao,
 };
 
 void main() {

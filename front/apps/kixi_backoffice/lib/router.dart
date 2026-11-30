@@ -9,6 +9,7 @@ import 'features/auth/entrar_pagina.dart';
 import 'features/excecoes/excecoes_pagina.dart';
 import 'features/kixikilas/kixikilas_pagina.dart';
 import 'features/kixikilas/nova_kixikila_pagina.dart';
+import 'features/kixikilas/ordem_pagina.dart';
 import 'features/lotes/lotes_pagina.dart';
 import 'features/parametros/parametros_pagina.dart';
 import 'features/razao/razao_pagina.dart';
@@ -111,6 +112,11 @@ final routerProvider = Provider<GoRouter>((ref) {
               GoRoute(
                 path: 'nova',
                 builder: (_, _) => const NovaKixikilaPagina(),
+              ),
+              GoRoute(
+                path: ':id/ordem',
+                builder: (_, state) =>
+                    OrdemPagina(id: state.pathParameters['id']!),
               ),
             ],
           ),

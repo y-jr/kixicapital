@@ -5,12 +5,14 @@ RF-MKT-01 a 06 e RF-CAN-01 não têm TC na secção 14; os testes têm o nome do
 
 import asyncio
 import uuid
-from datetime import date, timedelta
 from typing import Any
 
 import httpx
 import pytest
 from apoio import cab, operador, participante_com_sessao, validar
+from apoio import candidatar as _candidatar
+from apoio import kixikila_nova as _nova
+from apoio import kixikila_publicada as _publicada
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -50,53 +52,6 @@ async def validado(
     p = await participante_com_sessao(api, mensageiro, banco_id)
     await validar(api, analista, p)
     return p
-
-
-def _nova(banco_id: uuid.UUID, **alteracoes: Any) -> dict[str, Any]:
-    hoje = date.today()
-    dados = {
-        "banco_criador_id": str(banco_id),
-        "nivel": "terciario",
-        "contribuicao_mensal": 100_000 * KZ,
-        "participantes": 4,
-        "data_inicio": (hoje + timedelta(days=40)).isoformat(),
-        "candidaturas_ate": (hoje + timedelta(days=20)).isoformat(),
-        "dia_liquidacao": 25,
-    }
-    dados.update(alteracoes)
-    return dados
-
-
-async def _publicada(
-    api: httpx.AsyncClient,
-    criador: dict[str, str],
-    publicador: dict[str, str],
-    banco_id: uuid.UUID,
-    **alteracoes: Any,
-) -> dict[str, Any]:
-    r = await api.post(
-        "/api/v1/admin/kixikilas", headers=cab(criador), json=_nova(banco_id, **alteracoes)
-    )
-    assert r.status_code == 201, r.text
-    k = r.json()
-    r = await api.post(f"/api/v1/admin/kixikilas/{k['id']}/publicar", headers=cab(publicador))
-    assert r.status_code == 200, r.text
-    published: dict[str, Any] = r.json()
-    return published
-
-
-async def _candidatar(
-    api: httpx.AsyncClient,
-    quem: dict[str, Any],
-    kixikila: str,
-    chave: str | None = None,
-    preferencias: list[int] | None = None,
-) -> httpx.Response:
-    return await api.post(
-        f"/api/v1/kixikilas/{kixikila}/candidaturas",
-        headers={**cab(quem), "Idempotency-Key": chave or uuid.uuid4().hex},
-        json={"preferencias": preferencias or [1, 2]},
-    )
 
 
 async def _capacidade(api: httpx.AsyncClient, quem: dict[str, Any]) -> dict[str, Any]:
@@ -422,8 +377,11 @@ async def test_nao_se_desiste_por_outra_pessoa_nem_depois_da_ordem(
     # TC-20: com a posição atribuída (ordem definida, S3), já não se desiste.
     async with engine.begin() as conn:
         await conn.execute(
-            text("UPDATE participacao SET estado = 'aprovada', posicao = 1 WHERE id = :c"),
-            {"c": c["id"]},
+            text(
+                "UPDATE participacao SET estado = 'aprovada', posicao = 1,"
+                " decidido_por = :a, decidido_em = now() WHERE id = :c"
+            ),
+            {"c": c["id"], "a": analista["id"]},
         )
     r = await api.delete(f"/api/v1/candidaturas/{c['id']}", headers=cab(validado))
     assert (r.status_code, r.json()["code"]) == (409, "desistencia_recusada")

@@ -159,3 +159,72 @@ Map<String, dynamic> kixikilaJson({
   'minha_candidatura': minha,
   'minha_candidatura_estado': minha == null ? null : 'em_analise',
 };
+
+/// Uma candidatura de GET /me/participacoes (ecrãs 10 e 12).
+Map<String, dynamic> candidaturaJson({
+  String id = 'c-1',
+  String estado = 'em_analise',
+  List<int> preferencias = const [1, 3],
+  int? posicao,
+  String kixikilaEstado = 'publicada',
+  String? motivo,
+  String? mandatoAceiteEm,
+}) => {
+  'id': id,
+  'kixikila_id': 'k-1',
+  'estado': estado,
+  'preferencias': preferencias,
+  'analise_ate': '2026-11-03T23:59:59+01:00',
+  'banco': 'BAI',
+  'referencia': 'K-1045',
+  'banco_criador': 'BPC',
+  'contribuicao_mensal': 10000000,
+  'participantes': 6,
+  'kixikila_estado': kixikilaEstado,
+  'posicao': posicao,
+  'recebe_em': posicao == null ? null : '2027-02-25',
+  'recebes': 59400000,
+  'motivo': motivo,
+  'mandato_aceite_em': mandatoAceiteEm,
+};
+
+/// GET /candidaturas/{id}/mandato (ecrãs 13 e 14), como no mockup 14.
+Map<String, dynamic> mandatoJson({String? aceiteEm}) => {
+  'candidatura_id': 'c-1',
+  'referencia': 'K-1045',
+  'banco_criador': 'BPC',
+  'banco': 'BAI',
+  'conta_mascarada': '0040 •••• 8901',
+  'contribuicao_mensal': 10000000,
+  'debitos': 6,
+  'total': 60000000,
+  'dia_liquidacao': 25,
+  'primeiro_debito': '2026-12-28',
+  'ultimo_debito': '2027-05-25',
+  'posicao': 3,
+  'escolha': 2,
+  'recebe_em': '2027-02-25',
+  'recebes': 59400000,
+  'texto':
+      'Autorizo o BAI a debitar da conta 0040 •••• 8901 100.000,00 Kz por mês, '
+      'em 6 débitos.',
+  'versao_texto': '1.0',
+  'assinar_ate': '2026-12-07',
+  'aceite_em': aceiteEm,
+  'calendario': [
+    for (final (i, d) in const [
+      '2026-12-28',
+      '2027-01-25',
+      '2027-02-25',
+      '2027-03-25',
+      '2027-04-26',
+      '2027-05-25',
+    ].indexed)
+      {
+        'numero': i + 1,
+        'data_liquidacao': d,
+        'meu': i == 2,
+        'estado': 'agendado',
+      },
+  ],
+};

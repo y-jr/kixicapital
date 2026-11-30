@@ -44,14 +44,10 @@ void main() {
     );
     servidor.respostas['/kixikilas'] = (_) => json(200, [kixikilaJson()]);
     servidor.respostas['/kixikilas/k-1'] = (_) => json(200, kixikilaJson());
-    servidor.respostas['/kixikilas/k-1/candidaturas'] = (dados) => json(201, {
-      'id': 'c-1',
-      'kixikila_id': 'k-1',
-      'estado': 'em_analise',
-      'preferencias': dados['preferencias'],
-      'analise_ate': '2026-11-03T23:59:59+01:00',
-      'banco': 'BAI',
-    });
+    servidor.respostas['/kixikilas/k-1/candidaturas'] = (dados) => json(
+      201,
+      candidaturaJson(preferencias: [...dados['preferencias'] as List<int>]),
+    );
     await tester.tap(find.text('Carteira').last);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Mercado').last);

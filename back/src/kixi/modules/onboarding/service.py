@@ -15,7 +15,8 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import case, delete, select
+from sqlalchemy import case, delete, func, select
+from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from kixi.config import get_settings
@@ -40,7 +41,9 @@ __all__ = [
     "obter_validacao",
     "pedir_revalidacao",
     "salario_validado_vigente",
+    "salarios_vigentes",
     "validacao_vigente",
+    "validacoes_pendentes",
 ]
 
 EstadoValidacao = str  # pendente | aprovada | rejeitada | expirada
@@ -351,6 +354,52 @@ async def _decisao_vigente(
     if decisao is None or estado_efetivo(decisao, _agora()) != "aprovada":
         return None
     return decisao
+
+
+async def salarios_vigentes(
+    session: AsyncSession, utilizador_ids: set[uuid.UUID], banco_id: uuid.UUID
+) -> dict[uuid.UUID, int]:
+    """`salario_validado_vigente` de vários participantes numa só consulta (fila B05), só
+    quando a decisão em vigor é do próprio banco: um banco não vê o salário validado por
+    outro (revisão S3, TC-17, Lei 22/11)."""
+    if not utilizador_ids:
+        return {}
+    decisoes = await session.scalars(
+        select(ValidacaoBancaria)
+        .where(
+            ValidacaoBancaria.utilizador_id.in_(utilizador_ids),
+            ValidacaoBancaria.estado.in_(("aprovada", "rejeitada")),
+        )
+        .order_by(
+            ValidacaoBancaria.utilizador_id,
+            ValidacaoBancaria.validado_em.desc(),
+            ValidacaoBancaria.id.desc(),
+        )
+        .ext(distinct_on(ValidacaoBancaria.utilizador_id))
+    )
+    agora = _agora()
+    return {
+        d.utilizador_id: d.salario_validado
+        for d in decisoes
+        if d.salario_validado is not None
+        and d.banco_id == banco_id
+        and estado_efetivo(d, agora) == "aprovada"
+    }
+
+
+async def validacoes_pendentes(
+    session: AsyncSession, banco_id: uuid.UUID, mais_urgentes: int = 5
+) -> tuple[int, list[ValidacaoBancaria]]:
+    """B02: quantas validações pendentes e as de prazo mais curto."""
+    filtro = (ValidacaoBancaria.banco_id == banco_id, ValidacaoBancaria.estado == "pendente")
+    total = await session.scalar(select(func.count()).where(*filtro))
+    urgentes = await session.scalars(
+        select(ValidacaoBancaria)
+        .where(*filtro)
+        .order_by(ValidacaoBancaria.prazo_decisao, ValidacaoBancaria.criado_em)
+        .limit(mais_urgentes)
+    )
+    return int(total or 0), list(urgentes.all())
 
 
 async def salario_validado_vigente(session: AsyncSession, utilizador_id: uuid.UUID) -> int | None:

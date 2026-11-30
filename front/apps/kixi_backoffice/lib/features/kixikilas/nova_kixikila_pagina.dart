@@ -195,7 +195,7 @@ class _NovaKixikilaPaginaState extends ConsumerState<NovaKixikilaPagina> {
             Row(
               children: [
                 Expanded(
-                  child: _CampoData(
+                  child: CampoData(
                     rotulo: 'Data de início',
                     controlador: _textoInicio,
                     aoMudar: () => setState(() {}),
@@ -203,7 +203,7 @@ class _NovaKixikilaPaginaState extends ConsumerState<NovaKixikilaPagina> {
                 ),
                 const SizedBox(width: 12),
                 Expanded(
-                  child: _CampoData(
+                  child: CampoData(
                     rotulo: 'Candidaturas até',
                     controlador: _textoPrazo,
                     aoMudar: () => setState(() {}),
@@ -287,8 +287,10 @@ class _NovaKixikilaPaginaState extends ConsumerState<NovaKixikilaPagina> {
 }
 
 /// Data escrita como dd/mm/aaaa, com as barras automáticas.
-class _CampoData extends StatelessWidget {
-  const _CampoData({
+/// Data escrita como dd/mm/aaaa (O03 e adiamento no O02).
+class CampoData extends StatelessWidget {
+  const CampoData({
+    super.key,
     required this.rotulo,
     required this.controlador,
     required this.aoMudar,

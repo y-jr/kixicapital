@@ -16,6 +16,8 @@ import 'features/mercado/kixikila_pagina.dart';
 import 'features/mercado/mercado_pagina.dart';
 import 'features/onboarding/inicio_pagina.dart';
 import 'features/onboarding/validacao_pagina.dart';
+import 'features/ordens/calendario_pagina.dart';
+import 'features/ordens/mandato_pagina.dart';
 import 'features/ordens/ordens_pagina.dart';
 import 'features/perfil/perfil_pagina.dart';
 
@@ -122,6 +124,16 @@ final routerProvider = Provider<GoRouter>((ref) {
             },
           ),
         ],
+      ),
+      // Ecrãs 14 e 13: só o próprio participante (a API devolve 404 aos outros).
+      GoRoute(
+        path: '/participacao/:id/mandato',
+        builder: (_, state) => MandatoPagina(id: state.pathParameters['id']!),
+      ),
+      GoRoute(
+        path: '/participacao/:id/calendario',
+        builder: (_, state) =>
+            CalendarioPagina(id: state.pathParameters['id']!),
       ),
       GoRoute(
         path: '/entrar',
