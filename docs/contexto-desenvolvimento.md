@@ -125,7 +125,7 @@ O plano tem 7 sprints de 2 semanas (secção 15). O **S0** (infraestrutura, CI/C
    - `core/contexto.py`: contexto do pedido (middleware ASGI, `X-Request-ID`) e `em_contexto("job:<nome>")` para os jobs; `core/db.py`: `SessaoKixi` passa o contexto à BD;
    - `auditoria/service.py`: `com_acao(...)` (nome de negócio) e `registar_evento(...)` (consultas a dados completos e, no passo 3, logins);
    - a consulta (`GET /admin/auditoria`, ecrã O09) fica para depois;
-   - **a confirmar:** se o IP é dado pessoal (Lei 22/11, secção 16) e o id do TC de RF-BKO-06 (a secção 14 não tem nenhum).
+   - **a confirmar:** o id do TC de RF-BKO-06 (a secção 14 não tem nenhum).
 3. ~~**Conta e autenticação no backend (RF-AUT-01 a 06, RF-BKO-07)**~~ — **feito a 29/11/2026**:
    - registo com BI, NIF e n.º de conta cifrados (AES-256-GCM) e pesquisáveis por HMAC; consentimentos com data e versão;
    - telefone verificado por OTP SMS (Redis, só o HMAC do código) e e-mail verificado por ligação;
@@ -238,12 +238,12 @@ O plano tem 7 sprints de 2 semanas (secção 15). O **S0** (infraestrutura, CI/C
   - `kixi_banco`: painel (B02, página inicial), candidaturas (B05) e rejeição (B06);
   - `kixi_backoffice`: ordem sorteada (O04) e, no O02, estados novos, "Por decidir" e "Adiar".
 - **A confirmar com a equipa Kixi:**
-  - **a regra 6.4 muda:** a semente passa a levar um segredo comprometido na publicação (compromisso e revelação), por causa da revisão de segurança; a equipa tem de aceitar a alteração ao requisito e ao TC-08;
+  - ~~**a regra 6.4 muda**~~: aceite na secção 16 (compromisso e revelação), falta atualizar o TC-08;
   - data de fecho da semente: hoje é o dia da última aprovação;
   - quatro olhos no adiamento e no cancelamento por mandatos em falta (hoje um só operador, com motivo);
   - o prazo de 5 dias úteis para os mandatos e o step-up por SMS na assinatura;
   - lista dos motivos de rejeição do B06 e limite da mensagem (500 caracteres);
-  - o primeiro D0: hoje é o dia de liquidação do mês de início, mesmo que calhe antes da data de início (secção 16, Datas);
+  - ~~o primeiro D0~~: decidido na secção 16 (primeiro dia de liquidação igual ou posterior à data de início), a corrigir no S4;
   - adiar: que campos muda, se precisa de quatro olhos e se os candidatos podem desistir sem custo (hoje as candidaturas mantêm-se);
   - frequência do job de expiração (15 min);
   - versão dos parâmetros gravada na ativação (secção 6);
@@ -261,13 +261,15 @@ O plano tem 7 sprints de 2 semanas (secção 15). O **S0** (infraestrutura, CI/C
 
 ## 6. Bloqueios e pendentes fora do código
 
-**Questões em aberto (secção 16 dos requisitos).** Quatro bloqueiam o S4 (liquidação):
-- incumprimento;
-- banco piloto e canal;
-- banco de custódia do FLG;
-- datas.
+**Questões da secção 16 dos requisitos: fechadas a 30/11/2026.** O S4 está desbloqueado. Decisões que mudam código:
+- incumprimento: o banco do participante credita o FLG até D0; uma contribuição em falta é exceção contra o banco (regra 6.5);
+- D0 único por banco = D-salário + 2 dias úteis; o primeiro D0 não pode ser anterior à data de início (corrige o comportamento do S3);
+- elegibilidade com o limite mais restritivo entre os níveis do utilizador e faixas de contribuição por nível (regra 6.3; muda `elegibilidade/domain.py` e o TC-03);
+- cêntimos sobrantes da comissão para o banco com mais participantes, em empate o criador (regra 6.1);
+- IVA de 14% incluído no 1% e na taxa anual: conta “IVA a pagar” no razão; a faturação certificada pela AGT fica por planear;
+- substituição antes da ativação: a vaga reabre antes do sorteio; depois do sorteio o substituto herda a posição.
 
-Até haver resposta, usa os valores por omissão de `parametros/domain.py`, marca `# a confirmar` e avisa.
+Várias decisões ainda têm de ser validadas pelo banco piloto, pelo jurista ou pelo fiscalista (coluna “Validar com” da secção 16). Usa-as como valores por omissão em `parametros/domain.py`.
 
 **Figma.** O MCP do Figma está limitado pelo plano Starter. Para consultar ecrãs, usa primeiro os HTML locais e guarda as chamadas ao Figma para o que só existe lá.
 
