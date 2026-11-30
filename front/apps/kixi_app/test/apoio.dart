@@ -133,6 +133,7 @@ Map<String, dynamic> capacidadeJson({int compromisso = 15000000}) => {
     'secundario': 34000000 - compromisso,
     'primario': 42500000 - compromisso,
   },
+  'niveis_comprometidos': <String>[],
 };
 
 Map<String, dynamic> kixikilaJson({
@@ -198,7 +199,7 @@ Map<String, dynamic> mandatoJson({String? aceiteEm}) => {
   'contribuicao_mensal': 10000000,
   'debitos': 6,
   'total': 60000000,
-  'dia_liquidacao': 25,
+  'dia_salario': 23,
   'primeiro_debito': '2026-12-28',
   'ultimo_debito': '2027-05-25',
   'posicao': 3,
@@ -208,7 +209,7 @@ Map<String, dynamic> mandatoJson({String? aceiteEm}) => {
   'texto':
       'Autorizo o BAI a debitar da conta 0040 •••• 8901 100.000,00 Kz por mês, '
       'em 6 débitos.',
-  'versao_texto': '1.0',
+  'versao_texto': '1.1',
   'assinar_ate': '2026-12-07',
   'aceite_em': aceiteEm,
   'calendario': [

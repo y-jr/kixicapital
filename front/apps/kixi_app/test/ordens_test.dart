@@ -83,7 +83,10 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('BAI 0040 •••• 8901'), findsOneWidget);
-    expect(find.text('Dia 25 · dez 2026 a mai 2027'), findsOneWidget);
+    expect(
+      find.text('Depois do salário (dia 23) · dez 2026 a mai 2027'),
+      findsOneWidget,
+    );
     expect(find.text('6 · 600.000,00 Kz'), findsOneWidget);
     expect(find.text('594.000,00 Kz'), findsOneWidget);
     final assinar = find.widgetWithText(FilledButton, 'Assinar mandato');
@@ -112,7 +115,7 @@ void main() {
           .$2,
       {
         'aceito': true,
-        'versao_texto': '1.0',
+        'versao_texto': '1.1',
         'desafio_id': 'd-m',
         'codigo': '482713',
       },

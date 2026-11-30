@@ -18,8 +18,9 @@ const _diasDaSemana = [
   'domingo',
 ];
 
-/// Mockup B02 · Painel do banco (parcial). As contribuições do mês e o próximo ciclo
-/// chegam com a liquidação (RF-BKO-02, S4); o "Exportar relatório" é do RF-BKO-05.
+/// Mockup B02 · Painel do banco: filas, prazos, as contribuições do mês e o próximo ciclo
+/// (RF-BKO-02), só com os clientes do banco (TC-17).
+// TODO(RF-BKO-05): "Exportar relatório" do mockup.
 class PainelPagina extends ConsumerWidget {
   const PainelPagina({super.key});
 
@@ -57,47 +58,68 @@ class PainelPagina extends ConsumerWidget {
                 children: [
                   _Kpi(
                     icone: Icons.verified_user_outlined,
-                    valor: p.validacoesPendentes,
+                    valor: '${p.validacoesPendentes}',
                     rotulo: 'Validações pendentes',
                     aoTocar: () => context.go('/validacoes'),
                   ),
                   _Kpi(
                     icone: Icons.how_to_reg_outlined,
-                    valor: p.candidaturasPendentes,
+                    valor: '${p.candidaturasPendentes}',
                     rotulo: 'Candidaturas pendentes',
                     aoTocar: () => context.go('/candidaturas'),
                   ),
                   _Kpi(
                     icone: Icons.person_outline,
-                    valor: p.clientesAtivos,
+                    valor: '${p.clientesAtivos}',
                     rotulo: 'Clientes ativos na Kixi',
+                  ),
+                  _Kpi(
+                    icone: Icons.task_alt,
+                    valor:
+                        '${p.contribuicoesMes.creditadas}/${p.contribuicoesMes.total}',
+                    rotulo:
+                        'Contribuições de ${formatarMesAno(hoje).split(' ').first.toLowerCase()}',
+                    nota: p.contribuicoesMes.emFalta > 0
+                        ? '${p.contribuicoesMes.emFalta} em falta'
+                        : null,
+                    aoTocar: () => context.go('/ciclos'),
                   ),
                 ],
               ),
               const SizedBox(height: 20),
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 640),
-                child: Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(18),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Text(
-                          'Prazos a terminar',
-                          style: tema.textTheme.titleMedium,
+              Wrap(
+                spacing: 20,
+                runSpacing: 20,
+                children: [
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 560),
+                    child: Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(18),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Text(
+                              'Prazos a terminar',
+                              style: tema.textTheme.titleMedium,
+                            ),
+                            const SizedBox(height: 8),
+                            if (p.prazos.isEmpty)
+                              const Padding(
+                                padding: EdgeInsets.symmetric(vertical: 12),
+                                child: Text('Nada por decidir.'),
+                              ),
+                            for (final prazo in p.prazos) _Prazo(prazo: prazo),
+                          ],
                         ),
-                        const SizedBox(height: 8),
-                        if (p.prazos.isEmpty)
-                          const Padding(
-                            padding: EdgeInsets.symmetric(vertical: 12),
-                            child: Text('Nada por decidir.'),
-                          ),
-                        for (final prazo in p.prazos) _Prazo(prazo: prazo),
-                      ],
+                      ),
                     ),
                   ),
-                ),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 560),
+                    child: _ProximoCiclo(ciclo: p.proximoCiclo),
+                  ),
+                ],
               ),
             ],
           ),
@@ -112,12 +134,16 @@ class _Kpi extends StatelessWidget {
     required this.icone,
     required this.valor,
     required this.rotulo,
+    this.nota,
     this.aoTocar,
   });
 
   final IconData icone;
-  final int valor;
+  final String valor;
   final String rotulo;
+
+  /// "2 em falta", ao lado do ícone.
+  final String? nota;
   final VoidCallback? aoTocar;
 
   @override
@@ -134,10 +160,24 @@ class _Kpi extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Icon(icone, color: tema.colorScheme.primary),
+                Row(
+                  children: [
+                    Icon(icone, color: tema.colorScheme.primary),
+                    const Spacer(),
+                    if (nota != null)
+                      Text(
+                        nota!,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                          color: tema.colorScheme.error,
+                        ),
+                      ),
+                  ],
+                ),
                 const SizedBox(height: 10),
                 Text(
-                  '$valor',
+                  valor,
                   style: tema.textTheme.headlineMedium?.copyWith(
                     fontWeight: FontWeight.w800,
                   ),
@@ -196,6 +236,110 @@ class _Prazo extends StatelessWidget {
         style: TextStyle(
           fontWeight: FontWeight.w700,
           color: urgente ? esquema.error : KixiCores.aviso,
+        ),
+      ),
+    );
+  }
+}
+
+/// "Próximo ciclo · novembro" (B02): D−5, retorno e D0, com as contribuições do banco.
+class _ProximoCiclo extends StatelessWidget {
+  const _ProximoCiclo({required this.ciclo});
+
+  final ProximoCicloBanco? ciclo;
+
+  @override
+  Widget build(BuildContext context) {
+    final tema = Theme.of(context);
+    final c = ciclo;
+    final suave = TextStyle(
+      fontSize: 12.5,
+      color: tema.colorScheme.onSurfaceVariant,
+    );
+    Widget passo(String titulo, String texto, {bool atual = false}) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Icon(
+              atual ? Icons.radio_button_checked : Icons.radio_button_unchecked,
+              size: 14,
+              color: atual
+                  ? tema.colorScheme.primary
+                  : tema.colorScheme.onSurfaceVariant,
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  titulo,
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+                Text(texto, style: suave),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+    String dia(DateTime d) => formatarData(d).substring(0, 5);
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    c == null
+                        ? 'Próximo ciclo'
+                        : 'Próximo ciclo · ${formatarMesAno(c.dataLiquidacao).split(' ').first.toLowerCase()}',
+                    style: tema.textTheme.titleMedium,
+                  ),
+                ),
+                if (c != null) KixiEstadoChip(c.estado),
+              ],
+            ),
+            const SizedBox(height: 8),
+            if (c == null)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 12),
+                child: Text('Sem ciclos agendados com clientes do banco.'),
+              )
+            else ...[
+              Text('${c.referencia} · ciclo ${c.numero}', style: suave),
+              const SizedBox(height: 6),
+              passo(
+                '${dia(c.dataInstrucao)} · D−5 · lote de cobrança',
+                '${c.contribuicoes} ${c.contribuicoes == 1 ? 'débito' : 'débitos'} · '
+                    '${formatarKz(c.valor)} a transferir para o FLG',
+                atual: true,
+              ),
+              passo(
+                'Retorno do banco',
+                'Ficheiro de retorno por SFTP antes do D0',
+              ),
+              passo(
+                '${dia(c.dataLiquidacao)} · D0 · pagamento das cabeças',
+                'Crédito aos beneficiários pelo banco de custódia',
+              ),
+              const SizedBox(height: 8),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton(
+                  onPressed: () => context.go('/ciclos/${c.cicloId}'),
+                  child: const Text('Ver ciclo'),
+                ),
+              ),
+            ],
+          ],
         ),
       ),
     );

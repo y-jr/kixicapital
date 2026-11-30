@@ -10,11 +10,18 @@ import 'features/excecoes/excecoes_pagina.dart';
 import 'features/kixikilas/kixikilas_pagina.dart';
 import 'features/kixikilas/nova_kixikila_pagina.dart';
 import 'features/kixikilas/ordem_pagina.dart';
+import 'features/lotes/lote_pagina.dart';
 import 'features/lotes/lotes_pagina.dart';
+import 'features/painel/painel_pagina.dart';
 import 'features/parametros/parametros_pagina.dart';
 import 'features/razao/razao_pagina.dart';
 
 const destinos = [
+  KixiDestino(
+    caminho: '/painel',
+    rotulo: 'Painel',
+    icone: Icons.dashboard_outlined,
+  ),
   KixiDestino(
     caminho: '/kixikilas',
     rotulo: 'Kixikilas',
@@ -47,8 +54,8 @@ const destinos = [
   ),
 ];
 
-// TODO(auth): redirecionar para /entrar quando não houver sessão válida.
-/// Sem sessão de um operador da Kixi, só a entrada; com sessão, a entrada leva às kixikilas.
+/// Sem sessão de um operador da Kixi, só a entrada; com sessão, a entrada leva ao painel
+/// (O01).
 String? redirecionar(AsyncValue<Utilizador?> sessao, Uri uri) {
   final caminho = uri.path;
   if (sessao.isLoading && !sessao.hasValue) {
@@ -63,10 +70,10 @@ String? redirecionar(AsyncValue<Utilizador?> sessao, Uri uri) {
   if (caminho == '/a-carregar') {
     final destino = uri.queryParameters['para'];
     if (entrou && destino != null && destino != '/entrar') return destino;
-    return entrou ? '/kixikilas' : '/entrar';
+    return entrou ? '/painel' : '/entrar';
   }
   if (!entrou && caminho != '/entrar') return '/entrar';
-  if (entrou && caminho == '/entrar') return '/kixikilas';
+  if (entrou && caminho == '/entrar') return '/painel';
   return null;
 }
 
@@ -77,7 +84,7 @@ final routerProvider = Provider<GoRouter>((ref) {
     ..onDispose(mudou.dispose);
 
   return GoRouter(
-    initialLocation: '/kixikilas',
+    initialLocation: '/painel',
     refreshListenable: mudou,
     redirect: (context, state) =>
         redirecionar(ref.read(utilizadorAtualProvider), state.uri),
@@ -120,7 +127,18 @@ final routerProvider = Provider<GoRouter>((ref) {
               ),
             ],
           ),
-          GoRoute(path: '/lotes', builder: (_, _) => const LotesPagina()),
+          GoRoute(path: '/painel', builder: (_, _) => const PainelPagina()),
+          GoRoute(
+            path: '/lotes',
+            builder: (_, _) => const LotesPagina(),
+            routes: [
+              GoRoute(
+                path: ':id',
+                builder: (_, state) =>
+                    LotePagina(id: state.pathParameters['id']!),
+              ),
+            ],
+          ),
           GoRoute(path: '/excecoes', builder: (_, _) => const ExcecoesPagina()),
           GoRoute(path: '/razao', builder: (_, _) => const RazaoPagina()),
           GoRoute(

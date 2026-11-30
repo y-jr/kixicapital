@@ -15,6 +15,8 @@ final _bancosProvider = FutureProvider.autoDispose<List<Banco>>(
 /// Mockup O03 · Nova kixikila (RF-MKT-01). Fica em rascunho: só aparece no mercado quando
 /// outro operador a publicar (quatro olhos, RF-MKT-02). O mockup tem "Enviar para
 /// publicação", mas a secção 4 não tem esse estado intermédio (questão em aberto).
+/// O dia de liquidação já não se escolhe (regra 6.2): o D0 é o dia de salários do banco
+/// criador mais os dias úteis dos parâmetros.
 class NovaKixikilaPagina extends ConsumerStatefulWidget {
   const NovaKixikilaPagina({super.key});
 
@@ -32,11 +34,13 @@ class _NovaKixikilaPaginaState extends ConsumerState<NovaKixikilaPagina> {
   int _participantes = 6;
   DateTime? get _inicio => lerData(_textoInicio.text);
   DateTime? get _candidaturasAte => lerData(_textoPrazo.text);
-  int _dia = 25;
   SimulacaoCiclo? _simulacao;
   Timer? _espera;
   bool _aCarregar = false;
   String? _erro;
+
+  /// 422 `contribuicao_fora_da_faixa`: a faixa do nível, vinda da API.
+  (int, int)? _faixa;
 
   @override
   void dispose() {
@@ -93,7 +97,6 @@ class _NovaKixikilaPaginaState extends ConsumerState<NovaKixikilaPagina> {
             participantes: _participantes,
             dataInicio: _inicio!,
             candidaturasAte: _candidaturasAte!,
-            diaLiquidacao: _dia,
           );
       ref.invalidate(kixikilasAdminProvider);
       if (!mounted) return;
@@ -105,6 +108,19 @@ class _NovaKixikilaPaginaState extends ConsumerState<NovaKixikilaPagina> {
         ),
       );
       context.go('/kixikilas');
+    } on ProblemaApi catch (e) {
+      final minimo = e.inteiro('minimo');
+      final maximo = e.inteiro('maximo');
+      setState(() {
+        if (e.codigo == 'contribuicao_fora_da_faixa' &&
+            minimo != null &&
+            maximo != null) {
+          _faixa = (minimo, maximo);
+          _erro = null;
+        } else {
+          _erro = textoErro(e);
+        }
+      });
     } on Object catch (e) {
       setState(() => _erro = textoErro(e));
     } finally {
@@ -155,7 +171,10 @@ class _NovaKixikilaPaginaState extends ConsumerState<NovaKixikilaPagina> {
                   ButtonSegment(value: n, label: Text(n.rotulo)),
               ],
               selected: {_nivel},
-              onSelectionChanged: (s) => setState(() => _nivel = s.single),
+              onSelectionChanged: (s) => setState(() {
+                _nivel = s.single;
+                _faixa = null;
+              }),
             ),
             const SizedBox(height: 16),
             TextField(
@@ -164,16 +183,20 @@ class _NovaKixikilaPaginaState extends ConsumerState<NovaKixikilaPagina> {
                 decimal: true,
               ),
               onChanged: (_) {
-                setState(() {});
+                setState(() => _faixa = null);
                 _simular();
               },
               decoration: InputDecoration(
                 labelText: 'Contribuição mensal',
                 suffixText: 'Kz',
-                helperText:
-                    'Faixa de cada nível: a confirmar com a equipa Kixi.',
+                helperText: 'A faixa de cada nível vem dos parâmetros e é validada ao guardar.',
+                helperMaxLines: 2,
+                errorMaxLines: 2,
                 errorText: _contribuicao.text.isNotEmpty && _centimos == null
                     ? 'Valor inválido'
+                    : _faixa != null
+                    ? 'Fora da faixa do ${_nivel.rotulo.toLowerCase()}: de '
+                          '${formatarKz(_faixa!.$1)} a ${formatarKz(_faixa!.$2)}.'
                     : null,
               ),
             ),
@@ -212,18 +235,11 @@ class _NovaKixikilaPaginaState extends ConsumerState<NovaKixikilaPagina> {
               ],
             ),
             const SizedBox(height: 16),
-            DropdownButtonFormField<int>(
-              initialValue: _dia,
-              decoration: const InputDecoration(
-                labelText: 'Dia de liquidação (D0)',
-                helperText: 'Fins de semana e feriados passam para o dia útil seguinte.',
-                helperMaxLines: 2,
-              ),
-              items: [
-                for (var d = 1; d <= 28; d++)
-                  DropdownMenuItem(value: d, child: Text('$d de cada mês')),
-              ],
-              onChanged: (d) => setState(() => _dia = d ?? _dia),
+            const KixiCaixa(
+              texto:
+                  'Dia de liquidação (D0): o dia de salários do banco criador, mais '
+                  'os dias úteis definidos nos parâmetros. Fins de semana e feriados '
+                  'não contam.',
             ),
           ],
         ),
@@ -338,8 +354,13 @@ class _Previsao extends StatelessWidget {
       String valor, {
       bool recuo = false,
       bool forte = false,
+      int nivel = 1,
     }) => Padding(
-      padding: EdgeInsets.only(left: recuo ? 14 : 0, top: 4, bottom: 4),
+      padding: EdgeInsets.only(
+        left: recuo ? 14.0 * nivel : 0,
+        top: 4,
+        bottom: 4,
+      ),
       child: Row(
         children: [
           Expanded(child: Text(rotulo)),
@@ -380,7 +401,18 @@ class _Previsao extends StatelessWidget {
                   formatarKz(s.cabeca),
                 ),
                 linha('Comissão', formatarKz(s.comissao)),
-                linha('Kixi', formatarKz(s.parteKixi), recuo: true),
+                linha(
+                  'Kixi (IVA incluído)',
+                  formatarKz(s.parteKixi),
+                  recuo: true,
+                ),
+                linha(
+                  'Receita Kixi',
+                  formatarKz(s.receitaKixi),
+                  recuo: true,
+                  nivel: 2,
+                ),
+                linha('IVA', formatarKz(s.iva), recuo: true, nivel: 2),
                 linha(
                   'Bancos envolvidos',
                   formatarKz(s.parteBancos),

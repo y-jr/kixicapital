@@ -109,13 +109,88 @@ class PrazoPainel {
   final DateTime prazo;
 }
 
-/// B02 · painel do banco (as contribuições e o próximo ciclo são do S4).
+/// RF-BKO-02: as contribuições dos clientes do banco nos ciclos com D0 neste mês (B02).
+class ContribuicoesDoMes {
+  const ContribuicoesDoMes({
+    required this.total,
+    required this.creditadas,
+    required this.emFalta,
+    required this.valor,
+  });
+
+  factory ContribuicoesDoMes.deJson(Map<String, dynamic> json) =>
+      ContribuicoesDoMes(
+        total: json['total'] as int,
+        creditadas: json['creditadas'] as int,
+        emFalta: json['em_falta'] as int,
+        valor: json['valor'] as int,
+      );
+
+  final int total;
+  final int creditadas;
+
+  /// Pendentes com o D0 já passado, ou recusadas.
+  final int emFalta;
+
+  /// Cêntimos.
+  final int valor;
+}
+
+/// O próximo ciclo com clientes do banco (B02).
+class ProximoCicloBanco {
+  const ProximoCicloBanco({
+    required this.cicloId,
+    required this.kixikilaId,
+    required this.referencia,
+    required this.numero,
+    required this.dataInstrucao,
+    required this.dataLiquidacao,
+    required this.estado,
+    required this.contribuicoes,
+    required this.valor,
+  });
+
+  factory ProximoCicloBanco.deJson(Map<String, dynamic> json) =>
+      ProximoCicloBanco(
+        cicloId: json['ciclo_id'] as String,
+        kixikilaId: json['kixikila_id'] as String,
+        referencia: json['referencia'] as String,
+        numero: json['numero'] as int,
+        dataInstrucao: _data(json['data_instrucao']),
+        dataLiquidacao: _data(json['data_liquidacao']),
+        estado: json['estado'] as String,
+        contribuicoes: json['contribuicoes'] as int,
+        valor: json['valor'] as int,
+      );
+
+  final String cicloId;
+  final String kixikilaId;
+  final String referencia;
+  final int numero;
+
+  /// D−5: lote de cobrança.
+  final DateTime dataInstrucao;
+
+  /// D0: pagamento da cabeça.
+  final DateTime dataLiquidacao;
+  final String estado;
+
+  /// Dos clientes deste banco.
+  final int contribuicoes;
+
+  /// Cêntimos.
+  final int valor;
+}
+
+/// B02 · painel do banco.
 class PainelBanco {
   const PainelBanco({
     required this.validacoesPendentes,
     required this.candidaturasPendentes,
     required this.clientesAtivos,
     required this.prazos,
+    required this.contribuicoesMes,
+    this.proximoCiclo,
   });
 
   factory PainelBanco.deJson(Map<String, dynamic> json) => PainelBanco(
@@ -126,12 +201,22 @@ class PainelBanco {
       for (final p in json['prazos'] as List)
         PrazoPainel.deJson(p as Map<String, dynamic>),
     ],
+    contribuicoesMes: ContribuicoesDoMes.deJson(
+      json['contribuicoes_mes'] as Map<String, dynamic>,
+    ),
+    proximoCiclo: json['proximo_ciclo'] == null
+        ? null
+        : ProximoCicloBanco.deJson(
+            json['proximo_ciclo'] as Map<String, dynamic>,
+          ),
   );
 
   final int validacoesPendentes;
   final int candidaturasPendentes;
   final int clientesAtivos;
   final List<PrazoPainel> prazos;
+  final ContribuicoesDoMes contribuicoesMes;
+  final ProximoCicloBanco? proximoCiclo;
 }
 
 /// Portal do banco: candidaturas e painel (RF-BKO-01, RF-CAN-04).

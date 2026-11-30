@@ -1,0 +1,49 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:kixi_ui/kixi_ui.dart';
+
+void main() {
+  test('S4: estados de ciclo, lote, exceção e contribuição em português', () {
+    const esperados = {
+      'em_cobranca': 'Em cobrança',
+      'reconciliado': 'Reconciliado',
+      'suspenso': 'Suspenso',
+      'fechado': 'Fechado',
+      'gerado': 'Por aprovar',
+      'aprovado': 'Aprovado',
+      'enviado': 'Enviado',
+      'retorno_recebido': 'Retorno recebido',
+      'recusado': 'Recusado',
+      'rejeitado': 'Rejeitado',
+      'aberta': 'Aberta',
+      'escalada': 'Escalada',
+      'resolvida': 'Resolvida',
+      'por_gerar': 'Por gerar',
+      'pendente': 'Pendente',
+      'creditada': 'Creditada',
+      'falha': 'Falha',
+      'suspensa': 'Suspensa',
+      'concluida': 'Concluída',
+    };
+    for (final MapEntry(:key, :value) in esperados.entries) {
+      expect(KixiEstadoChip.rotulo(key), value, reason: key);
+    }
+  });
+
+  testWidgets('as cores vêm do tema', (tester) async {
+    final tema = KixiTema.claro();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: tema,
+        home: const Scaffold(
+          body: Column(
+            children: [KixiEstadoChip('falha'), KixiEstadoChip('creditada')],
+          ),
+        ),
+      ),
+    );
+    final chips = tester.widgetList<Chip>(find.byType(Chip)).toList();
+    expect(chips[0].backgroundColor, tema.colorScheme.errorContainer);
+    expect(chips[1].backgroundColor, tema.colorScheme.secondaryContainer);
+  });
+}
