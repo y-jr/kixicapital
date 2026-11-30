@@ -20,6 +20,7 @@ jobs:
       - run: ruff check src tests
       - run: lint-imports
       - run: mypy src || true  # tornar obrigatório quando os services estiverem implementados
+      - run: gpg --version && env | grep -iE "gpg|gnupg|xdg" ; pytest -q tests/unit/test_gateway_pgp.py -x -p no:randomly --log-level=DEBUG -o log_cli=true 2>&1 | grep -vE "^s*$" | tail -120 || true  # DIAGNÓSTICO TEMPORÁRIO
       - run: pytest -q
       - run: pytest -q -m integration  # Testcontainers usa o Docker do runner
       - run: bandit -q -r src
