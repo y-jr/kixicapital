@@ -10,7 +10,7 @@ from datetime import date
 from decimal import Decimal
 from enum import StrEnum
 
-from kixi.core.money import Centimos, kz
+from kixi.core.money import Centimos, formatar_kz, kz
 
 
 class NivelMercado(StrEnum):
@@ -26,7 +26,8 @@ class ParametrosFinanceiros:
     parte_kixi_da_comissao: Decimal = Decimal("0.70")  # 70% Kixi, 30% bancos
     max_participantes: int = 6
     min_participantes: int = 2
-    taxa_anual: Centimos = field(default_factory=lambda: kz(1000))  # a confirmar (500 ou 1000)
+    # Questão 5: 1.000 Kz por utilizador e por ano, IVA incluído (regra 6.6).
+    taxa_anual: Centimos = field(default_factory=lambda: kz(1000))
     prazo_resposta_banco_dias_uteis: int = 2
     dias_antes_instrucao: int = 5  # D-5
     candidaturas_por_hora: int = 20  # candidaturas + desistências por pessoa (RNF-09); a confirmar
@@ -61,6 +62,27 @@ class ParametrosFinanceiros:
 
 
 PARAMETROS_PADRAO = ParametrosFinanceiros()
+
+
+@dataclass(frozen=True, slots=True)
+class ParametrosTaxaAnual:
+    """Taxa anual (RF-FAT-01, regra 6.6, questão 5). O valor e o IVA são os de
+    `ParametrosFinanceiros` (`taxa_anual`, `iva_taxa`) em vigor na data da cobrança; aqui fica
+    a política, quase toda a confirmar com a equipa Kixi."""
+
+    versao: int = 1
+    # A primeira cobrança é no 1.º aniversário da primeira ativação (False). A alternativa,
+    # cobrar logo no ano da ativação, é True. A confirmar.
+    cobrar_no_ano_da_ativacao: bool = False
+    # Débitos recusados pelo banco até a taxa ficar `em_atraso` (depois, só a cobrança
+    # manual: TODO). A confirmar.
+    max_tentativas: int = 3
+    # Versões do texto do mandato (ecrã 14) que autorizam o débito anual da taxa. Um mandato
+    # anterior não serve para a debitar. A confirmar com o jurista.
+    versoes_mandato_com_taxa: tuple[str, ...] = ("1.2",)
+
+
+PARAMETROS_TAXA_ANUAL_PADRAO = ParametrosTaxaAnual()
 
 
 @dataclass(frozen=True, slots=True)
@@ -152,13 +174,18 @@ class ParametrosOrdem:
     # como os Termos (RF-AUT-06). Muda quando o texto mudar. A confirmar com o jurídico.
     # 1.1 (S4): o D0 passou a ser o D-salário do banco criador + 2 dias úteis (regra 6.2),
     # por isso o período deixou de ser "dia N" de cada mês.
-    versao_texto_mandato: str = "1.1"
+    # 1.2 (S5): cláusula do débito anual da taxa (RF-FAT-01, regra 6.6). A confirmar com o
+    # jurista.
+    versao_texto_mandato: str = "1.2"
     texto_mandato: str = (
         "Autorizo o {banco} a debitar da conta {conta} {valor} por mês, em {debitos} "
         "débitos ({periodo}; quando o dia calha num fim de semana ou feriado, passa para o "
         "dia útil seguinte), para a kixikila {referencia}. Aceito o calendário e a posição "
         "{posicao}, em que recebo {recebes}. Se uma contribuição falhar, o pagamento do "
-        "grupo nesse mês é suspenso."
+        "grupo nesse mês é suspenso. Autorizo também o {banco} a debitar desta conta, uma vez "
+        f"por ano, a taxa anual da Kixi Capital, de {formatar_kz(PARAMETROS_PADRAO.taxa_anual)} "
+        "com IVA incluído, no aniversário da minha primeira kixikila ativada, enquanto tiver "
+        "uma kixikila ativa."
     )
     # Depois do sorteio, os participantes têm este prazo para assinar o mandato; passado o
     # prazo, o operador pode cancelar a kixikila. A confirmar.
@@ -198,3 +225,33 @@ class ParametrosLiquidacao:
 
 
 PARAMETROS_LIQUIDACAO_PADRAO = ParametrosLiquidacao()
+
+
+@dataclass(frozen=True, slots=True)
+class ParametrosNotificacoes:
+    """Notificações (RF-NOT-01 a 03, Lei 22/11). Os requisitos não fixam estes valores: são
+    propostas a confirmar com a equipa Kixi (e a retenção com o DPO)."""
+
+    versao: int = 1
+    # Outbox: no máximo 5 tentativas, com espera exponencial (base × 2^(n−1), até ao teto);
+    # depois, `falhou`.
+    max_tentativas: int = 5
+    espera_base_segundos: int = 60
+    espera_max_segundos: int = 3600
+    envios_por_execucao: int = 200  # notificações tratadas por execução do worker
+    # Silêncio noturno (Africa/Luanda): sem SMS das 21h às 8h, exceto segurança e OTP; os
+    # que caem nesse intervalo ficam para as 8h. A confirmar.
+    silencio_inicio_hora: int = 21
+    silencio_fim_hora: int = 8
+    # Aviso prévio do débito: dias de calendário antes do D−5 (ecrã 13). A confirmar.
+    aviso_debito_dias: int = 3
+    # Retenção (Lei 22/11): as notificações apagam-se ao fim de 12 meses. A confirmar com o
+    # DPO (apagar ou anonimizar; a auditoria guarda só ids e o modelo).
+    retencao_meses: int = 12
+    # Caixa (ecrã 15) e dispositivos de push.
+    caixa_por_pagina: int = 30
+    dispositivos_max: int = 10  # por participante; a confirmar
+    dispositivos_por_hora: int = 20  # registos de token por pessoa (RNF-09); a confirmar
+
+
+PARAMETROS_NOTIFICACOES_PADRAO = ParametrosNotificacoes()

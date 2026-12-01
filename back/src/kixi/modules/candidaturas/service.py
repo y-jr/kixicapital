@@ -24,10 +24,12 @@ from kixi.modules.auditoria.service import com_acao
 from kixi.modules.candidaturas.models import ESTADOS_VIVOS, Participacao, ReservaCapacidade
 from kixi.modules.candidaturas.ordem import atribuir_posicoes, compromisso_de
 from kixi.modules.elegibilidade.service import MotivoRecusa, verificar_candidatura
+from kixi.modules.faturacao import service as faturacao
 from kixi.modules.identidade import service as identidade
 from kixi.modules.liquidacao import service as liquidacao
 from kixi.modules.mercado import service as mercado
-from kixi.modules.onboarding.service import validacao_vigente
+from kixi.modules.notificacoes import service as notificacoes
+from kixi.modules.onboarding.service import nome_do_banco, validacao_vigente
 from kixi.modules.parametros.service import (
     NivelMercado,
     parametros_financeiros,
@@ -59,6 +61,7 @@ __all__ = [
     "ocupacao",
     "ordenadas_da_kixikila",
     "participacoes_do_banco",
+    "participacoes_para_taxa_anual",
     "participacoes_por_ids",
     "participacoes_vivas_de",
     "reproduzir_ordem",
@@ -181,6 +184,13 @@ def _erro_capacidade(
             "candidaturas até a situação ficar resolvida.",
             status=403,
         )
+    if motivo == MotivoRecusa.TAXA_ANUAL_EM_ATRASO:
+        return ErroNegocio(
+            "taxa_anual_em_atraso",
+            "A tua taxa anual não foi cobrada: não podes fazer novas candidaturas até ficar "
+            "paga. As kixikilas em que já participas continuam.",
+            status=403,
+        )
     if motivo == MotivoRecusa.SALARIO_ABAIXO_DO_MINIMO:
         return ErroNegocio(
             "salario_abaixo_do_minimo",
@@ -262,6 +272,8 @@ async def candidatar(
         incumprimento_reportado=bool(
             await liquidacao.utilizadores_com_incumprimento(session, {utilizador_id})
         ),
+        # Regra 6.6: uma taxa anual falhada bloqueia novas candidaturas.
+        taxa_anual_em_atraso=await faturacao.taxa_anual_em_atraso(session, utilizador_id),
     )
     if not resultado.elegivel:
         raise _erro_capacidade(
@@ -402,7 +414,36 @@ async def libertar_por_cancelamento(session: AsyncSession, kixikila_id: uuid.UUI
         await _libertar(session, [p.id for p in vivas])
         # Cancelada com a ordem definida (mandatos em falta): os ciclos ficam cancelados.
         await liquidacao.cancelar_ciclos(session, kixikila_id)
+    # RF-MKT-06: cada candidato é avisado (obrigatório), na mesma transação.
+    await _avisar(session, "kixikila_cancelada", vivas)
     return len(vivas)
+
+
+async def _avisar(
+    session: AsyncSession,
+    evento: str,
+    participacoes: list[Participacao],
+    dados: dict[uuid.UUID, dict[str, object]] | None = None,
+    **comuns: object,
+) -> None:
+    """RF-NOT-01: uma notificação por participação, na transação do evento (outbox). A
+    referência é a participação: repetir o evento não duplica. Só ids e parâmetros não
+    pessoais (a referência da kixikila, o nome do banco, a posição, datas)."""
+    kixikilas = await mercado.por_ids(session, {p.kixikila_id for p in participacoes})
+    for p in participacoes:
+        await notificacoes.notificar(
+            session,
+            evento,
+            utilizador_id=p.utilizador_id,
+            referencia=str(p.id),
+            dados={
+                "referencia": kixikilas[p.kixikila_id].referencia,
+                "kixikila_id": p.kixikila_id,
+                "participacao_id": p.id,
+                **comuns,
+                **(dados or {}).get(p.id, {}),
+            },
+        )
 
 
 async def minhas_participacoes(
@@ -571,7 +612,14 @@ async def decidir(
             participacao.decidido_por = operador_id
             participacao.decidido_em = agora
             await _libertar(session, [participacao.id])
-    await session.commit()
+        # RF-NOT-01: sem o motivo nem a mensagem do banco (vê-se na app).
+        await _avisar(
+            session,
+            "candidatura_rejeitada",
+            [participacao],
+            banco=await nome_do_banco(session, participacao.banco_id),
+        )
+    await session.commit()  # rejeitada ou aprovada, com as notificações (outbox)
     return participacao
 
 
@@ -622,6 +670,12 @@ async def _aprovar(
         participacao.decidido_por = operador_id
         participacao.decidido_em = agora
         await session.flush()
+    await _avisar(
+        session,
+        "candidatura_aprovada",
+        [participacao],
+        banco=await nome_do_banco(session, participacao.banco_id),
+    )
     await _sortear_se_completa(session, kixikila)
 
 
@@ -674,13 +728,22 @@ async def _sortear_se_completa(session: AsyncSession, kixikila: mercado.Kixikila
     )
     por_posicao = sorted(aprovadas, key=lambda p: p.posicao or 0)
     async with com_acao(session, "gerar_calendario"):
-        await liquidacao.gerar_ciclos(
+        ciclos = await liquidacao.gerar_ciclos(
             session,
             kixikila.id,
             kixikila.data_inicio,
             kixikila.dia_salario,
             [p.id for p in por_posicao],
         )
+    # Ecrã 15: "Sorteio feito: posição 3 na K-1045. Recebes a ... Assina o mandato."
+    recebe = {c.beneficiario_id: c.data_liquidacao for c in ciclos}
+    await _avisar(
+        session,
+        "sorteio_feito",
+        por_posicao,
+        {p.id: {"posicao": p.posicao, "data": recebe[p.id]} for p in por_posicao},
+        mandatos_ate=mandatos_ate,
+    )
 
 
 # --- RF-CAN-05: expiração ----------------------------------------------------------------------
@@ -691,6 +754,7 @@ async def _expirar_bloqueadas(session: AsyncSession, participacoes: list[Partici
         for p in participacoes:
             p.estado = "expirada"
         await _libertar(session, [p.id for p in participacoes])
+    await _avisar(session, "candidatura_expirada", participacoes)
 
 
 async def expirar(session: AsyncSession, agora: datetime | None = None) -> int:
@@ -817,6 +881,9 @@ async def aceitar_mandato(
                 .where(ReservaCapacidade.participacao_id.in_([p.id for p in da_kixikila]))
                 .values(estado="ativa")
             )
+        # RF-NOT-01: ativação, com a data do primeiro débito (D−5 do ciclo 1).
+        primeiro = (await liquidacao.ciclos_da_kixikila(session, kixikila.id))[0]
+        await _avisar(session, "kixikila_ativa", da_kixikila, data=primeiro.data_instrucao)
     await session.commit()
     return participacao
 
@@ -931,3 +998,21 @@ async def concluir_participacoes(session: AsyncSession, kixikila_id: uuid.UUID) 
             p.estado = "concluida"
         await _libertar(session, [p.id for p in ativas])
     return len(ativas)
+
+
+async def participacoes_para_taxa_anual(session: AsyncSession) -> list[Participacao]:
+    """RF-FAT-01 (só lê): as participações ativas ou concluídas de quem tem pelo menos uma
+    ativa. A faturação tira daqui a primeira ativação (o aniversário) e a conta do mandato."""
+    com_ativa = select(Participacao.utilizador_id).where(Participacao.estado == "ativa")
+    return list(
+        (
+            await session.scalars(
+                select(Participacao)
+                .where(
+                    Participacao.estado.in_(("ativa", "concluida")),
+                    Participacao.utilizador_id.in_(com_ativa),
+                )
+                .order_by(Participacao.utilizador_id, Participacao.id)
+            )
+        ).all()
+    )

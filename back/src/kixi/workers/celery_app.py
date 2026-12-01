@@ -8,6 +8,8 @@ mensagens do gateway (`kixi.liquidacao.registar_envio`, `kixi.liquidacao.importa
 docs/contrato-fila-gateway.md). O gateway consome a fila `gateway`.
 """
 
+from datetime import timedelta
+
 from celery import Celery
 from celery.schedules import crontab
 
@@ -17,7 +19,10 @@ from kixi.core.fila import FILA_KIXI
 settings = get_settings()
 
 celery_app = Celery(
-    "kixi", broker=settings.redis_url, backend=settings.redis_url, include=["kixi.workers.tarefas"]
+    "kixi",
+    broker=settings.redis_url,
+    backend=settings.redis_url,
+    include=["kixi.workers.tarefas", "kixi.workers.notificacoes"],
 )
 celery_app.conf.update(
     timezone=settings.fuso_horario,
@@ -58,6 +63,20 @@ celery_app.conf.beat_schedule = {
     "balancete-diario": {
         "task": "kixi.razao.balancete_diario",
         "schedule": crontab(hour=23, minute=30),
+    },
+    # RF-NOT: outbox (envia depois do commit), aviso prévio do débito e retenção.
+    "enviar-notificacoes": {
+        "task": "kixi.notificacoes.enviar",
+        "schedule": timedelta(seconds=30),
+    },
+    # Às 9h (fora do silêncio noturno dos SMS). A confirmar.
+    "aviso-de-debito": {
+        "task": "kixi.notificacoes.aviso_debito",
+        "schedule": crontab(hour=9, minute=0),
+    },
+    "retencao-de-notificacoes": {
+        "task": "kixi.notificacoes.retencao",
+        "schedule": crontab(hour=3, minute=15),
     },
     # TC-14: alerta em menos de 5 minutos.
     "verificar-equilibrio": {

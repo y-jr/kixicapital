@@ -101,6 +101,8 @@ source_modules = [
     "kixi.modules.candidaturas.ordem",
     "kixi.modules.identidade.domain",
     "kixi.modules.parametros.domain",
+    "kixi.modules.faturacao.domain",
+    "kixi.modules.notificacoes.domain",
 ]
 forbidden_modules = ["fastapi", "sqlalchemy", "celery", "redis"]
 

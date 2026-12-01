@@ -172,10 +172,16 @@ async def saldos(
 
 
 async def soma_creditos(
-    session: AsyncSession, conta: CodigoConta, desde: datetime, ate: datetime
+    session: AsyncSession,
+    conta: CodigoConta,
+    desde: datetime,
+    ate: datetime,
+    tipo_transacao: str | None = None,
 ) -> int:
     """Total creditado na conta no intervalo [desde, ate[, em valor absoluto (ex.: a
-    comissão de um banco num mês, B07)."""
+    comissão de um banco num mês, B07). Com `tipo_transacao`, só o dessas transações (ex.:
+    o IVA das comissões separado do da taxa anual, O01)."""
+    filtro = [] if tipo_transacao is None else [TransacaoRazao.tipo == tipo_transacao]
     total = await session.scalar(
         select(func.coalesce(func.sum(-Lancamento.valor), 0))
         .join(ContaRazao, ContaRazao.id == Lancamento.conta_id)
@@ -185,6 +191,7 @@ async def soma_creditos(
             Lancamento.valor < 0,
             TransacaoRazao.criada_em >= desde,
             TransacaoRazao.criada_em < ate,
+            *filtro,
         )
     )
     return int(total or 0)

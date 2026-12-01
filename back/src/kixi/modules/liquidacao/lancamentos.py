@@ -7,7 +7,9 @@ reimportado nunca lançarem duas vezes (RF-LIQ-06, TC-09):
 - `contrib:<kixikila>:<ciclo>:<participação>`, uma por contribuição;
 - `liq:<kixikila>:<ciclo>`, uma por ciclo (a liquidação lança-se uma só vez);
 - `pag:<kixikila>:<ciclo>`, o pagamento confirmado pelo banco;
-- `com:<instrução>` e `rec:<instrução>`, as saídas do FLG para os bancos e para a Kixi.
+- `com:<instrução>` e `rec:<instrução>`, as saídas do FLG para os bancos e para a Kixi;
+- `taxa_anual:<utilizador>:<ano>`, a taxa anual debitada (RF-FAT-01): uma por utilizador e
+  ano, qualquer que seja a tentativa que o banco executou.
 
 Os donos das contas são ids: kixikila, utilizador (o beneficiário) e banco.
 """
@@ -19,6 +21,7 @@ from kixi.modules.razao.domain import CodigoConta, Linha, TipoConta, Transacao, 
 
 FLG = CodigoConta(TipoConta.FLG_CUSTODIA)
 RECEITA = CodigoConta(TipoConta.RECEITA_COMISSOES)
+RECEITA_TAXA = CodigoConta(TipoConta.RECEITA_TAXA_ANUAL)
 IVA = CodigoConta(TipoConta.IVA_A_PAGAR)
 OPERACIONAL = CodigoConta(TipoConta.OPERACIONAL_KIXI)
 
@@ -111,4 +114,25 @@ def receita_transferida(instrucao: str, valor: int) -> Transacao:
         referencia=instrucao,
         chave_idempotencia=f"rec:{instrucao}",
         linhas=(debito(OPERACIONAL, valor), credito(FLG, valor)),
+    )
+
+
+def chave_taxa_anual(utilizador_id: str, ano: int) -> str:
+    return f"taxa_anual:{utilizador_id}:{ano}"
+
+
+def taxa_anual_cobrada(utilizador_id: str, ano: int, valor: int, iva: int) -> Transacao:
+    """RF-FAT-01, regra 6.6: o débito da taxa chegou ao FLG. D FLG (valor) / C Receita taxa
+    anual (valor − IVA) / C IVA a pagar (IVA). Ex.: 1.000 Kz → 877,19 + 122,81. A receita e o
+    IVA saem do FLG na repartição mensal, com a receita das comissões."""
+    if not 0 <= iva < valor:
+        raise ValueError("IVA da taxa incoerente")
+    linhas = [debito(FLG, valor), credito(RECEITA_TAXA, valor - iva)]
+    if iva > 0:
+        linhas.append(credito(IVA, iva))
+    return Transacao(
+        tipo="taxa_anual_cobrada",
+        referencia=f"{utilizador_id}/{ano}",
+        chave_idempotencia=chave_taxa_anual(utilizador_id, ano),
+        linhas=tuple(linhas),
     )

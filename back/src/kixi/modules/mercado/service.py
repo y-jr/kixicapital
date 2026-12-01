@@ -27,6 +27,7 @@ from kixi.modules.auditoria.service import com_acao
 from kixi.modules.elegibilidade.service import contribuicao_na_faixa_do_nivel
 from kixi.modules.liquidacao import service as liquidacao
 from kixi.modules.mercado.models import Kixikila
+from kixi.modules.notificacoes import service as notificacoes
 from kixi.modules.onboarding import service as onboarding
 from kixi.modules.parametros.service import (
     NivelMercado,
@@ -214,6 +215,18 @@ async def publicar(
         kixikila.publicada_por = operador_id
         kixikila.compromisso_sorteio = hashlib.sha256(bytes.fromhex(segredo)).hexdigest()
         kixikila.segredo_sorteio_cifrado = cifrar(segredo, _CAMPO_SEGREDO)
+    # Ecrã 16, "Alertas de novas kixikilas": só a quem o ligou (opt-in), na mesma transação.
+    await notificacoes.notificar_interessados(
+        session,
+        "kixikila_publicada",
+        referencia=str(kixikila.id),
+        dados={
+            "referencia": kixikila.referencia,
+            "kixikila_id": kixikila.id,
+            "nivel": kixikila.nivel,
+            "valor": kixikila.contribuicao_mensal,
+        },
+    )
     await session.commit()
     return kixikila
 

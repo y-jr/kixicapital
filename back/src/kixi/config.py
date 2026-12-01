@@ -87,6 +87,11 @@ class Settings(BaseSettings):
     smtp_porta: int = 1025
     email_remetente: str = "Kixi Capital <nao-responder@kixicapital.ao>"
     url_app: str = "http://localhost:8080"  # ligações nos e-mails (verificação)
+    # Ligações nos avisos aos operadores (RF-NOT): só o id, nunca dados pessoais.
+    url_backoffice: str = "http://localhost:8082"
+    url_portal_banco: str = "http://localhost:8081"
+    # Push (RF-NOT-02): só existe `nenhum` até haver credenciais do FCM (a confirmar).
+    push_driver: Literal["nenhum"] = "nenhum"
 
     cors_origens: list[str] = Field(default_factory=lambda: ["http://localhost:8080"])
     fuso_horario: str = "Africa/Luanda"

@@ -244,9 +244,11 @@ async def kixikila_ativa(
     bancos: list[uuid.UUID],
     contribuicao: int = 100_000 * KZ,
     nivel: str = "terciario",
+    **alteracoes: Any,
 ) -> dict[str, Any]:
     """Uma kixikila ativa pela API (S2/S3): publicada, um participante validado por banco
-    da lista (pela ordem), todas as candidaturas aprovadas, ordem sorteada e mandatos."""
+    da lista (pela ordem), todas as candidaturas aprovadas, ordem sorteada e mandatos.
+    `alteracoes` vão para a criação (ex.: `data_inicio`, S5)."""
     from kixi.core.security import Papel
 
     criador = await operador(engine, Papel.KIXI_OPERADOR)
@@ -260,6 +262,7 @@ async def kixikila_ativa(
         participantes=len(bancos),
         contribuicao_mensal=contribuicao,
         nivel=nivel,
+        **alteracoes,
     )
     participantes = []
     for posicao, banco in enumerate(bancos, start=1):

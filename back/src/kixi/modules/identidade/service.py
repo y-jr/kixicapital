@@ -54,6 +54,7 @@ from kixi.modules.onboarding.service import (
 from kixi.modules.parametros.service import ParametrosAutenticacao, parametros_autenticacao
 
 __all__ = [
+    "Contactos",
     "DadosParticipante",
     "ResumoParticipante",
     "concluir_login",
@@ -63,14 +64,17 @@ __all__ = [
     "conta_do_participante",
     "conta_principal",
     "conta_principal_mascarada",
+    "contactos_de",
     "contas_mascaradas",
     "criar_operador",
     "dados_completos",
+    "email_de_operador",
     "iniciar_login",
     "login_operador",
     "mascarar_conta",
     "nomes_dos_participantes",
     "numeros_de_conta",
+    "operadores_a_avisar",
     "pedir_confirmacao",
     "pedir_recuperacao",
     "reenviar_codigo",
@@ -994,3 +998,53 @@ async def contas_mascaradas(
 ) -> dict[uuid.UUID, str]:
     """0040 •••• 8901 (detalhe do lote no backoffice, O05)."""
     return {i: mascarar_conta(n) for i, n in (await numeros_de_conta(session, conta_ids)).items()}
+
+
+# --- Destinos das notificações (RF-NOT): só para o worker que envia, nunca para logs --------
+
+
+@dataclass(frozen=True, slots=True)
+class Contactos:
+    telefone: str | None  # só verificado
+    email: str | None  # só verificado (um e-mail por confirmar pode ser de outra pessoa)
+
+
+async def contactos_de(session: AsyncSession, utilizador_id: uuid.UUID) -> Contactos | None:
+    """O telefone e o e-mail verificados de um participante ativo, para o envio de uma
+    notificação. Um participante suspenso ou pendente não recebe avisos."""
+    u = await session.get(Utilizador, utilizador_id)
+    if u is None or u.estado != "ativo":
+        return None
+    return Contactos(
+        telefone=u.telefone if u.telefone_verificado_em is not None else None,
+        email=u.email if u.email_verificado_em is not None else None,
+    )
+
+
+async def operadores_a_avisar(
+    session: AsyncSession, papel: Papel | str, banco_id: uuid.UUID | None = None
+) -> list[uuid.UUID]:
+    """Os operadores ativos com `papel` (e desse banco, se `banco_id`). Um papel de banco
+    sem banco não devolve ninguém (TC-17: um aviso de um banco não chega a outro)."""
+    papel = Papel(papel)
+    consulta = select(Operador.id).where(Operador.papel == papel.value, Operador.ativo.is_(True))
+    if papel in _PAPEIS_BANCO:
+        if banco_id is None:
+            return []
+        consulta = consulta.where(Operador.banco_id == banco_id)
+    return list((await session.scalars(consulta.order_by(Operador.id))).all())
+
+
+async def email_de_operador(
+    session: AsyncSession, operador_id: uuid.UUID
+) -> tuple[str, uuid.UUID | None] | None:
+    """(e-mail, banco) de um operador ativo, para os avisos da CLKC. O banco escolhe a
+    ligação (portal do banco ou backoffice)."""
+    linha = (
+        await session.execute(
+            select(Operador.email, Operador.banco_id).where(
+                Operador.id == operador_id, Operador.ativo.is_(True)
+            )
+        )
+    ).first()
+    return (linha[0], linha[1]) if linha else None

@@ -9,11 +9,13 @@ from kixi.core.contexto import CABECALHO_CORRELACAO, MiddlewareContexto
 from kixi.core.errors import registar_handlers
 from kixi.modules.auditoria import api as auditoria
 from kixi.modules.candidaturas import api as candidaturas
+from kixi.modules.carteira import api as carteira
 from kixi.modules.elegibilidade import api as elegibilidade
 from kixi.modules.faturacao import api as faturacao
 from kixi.modules.identidade import api as identidade
 from kixi.modules.liquidacao import api as liquidacao
 from kixi.modules.mercado import api as mercado
+from kixi.modules.notificacoes import api as notificacoes
 from kixi.modules.onboarding import api as onboarding
 from kixi.modules.parametros import api as parametros
 from kixi.modules.razao import api as razao
@@ -65,6 +67,8 @@ def create_app() -> FastAPI:
         liquidacao,
         razao,
         faturacao,
+        carteira,
+        notificacoes,
         relatorios,
         auditoria,
         parametros,

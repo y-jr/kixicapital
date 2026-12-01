@@ -1,4 +1,4 @@
-"""Movimentos e balancete (RF-CAR-02, RF-RAZ-04/05)."""
+"""Balancete (RF-RAZ-04/05). Os movimentos do participante (RF-CAR-02) estão na carteira."""
 
 import uuid
 from datetime import date
@@ -16,13 +16,6 @@ from kixi.modules.razao import service
 from kixi.modules.razao.domain import TipoConta
 
 router = APIRouter(tags=["razao"])
-
-
-@router.get("/me/movimentos")
-async def meus_movimentos(
-    user: Annotated[dict[str, Any], Depends(exige_papel(Papel.PARTICIPANTE))],
-) -> list[dict[str, Any]]:
-    raise NotImplementedError("RF-CAR-02")
 
 
 class LinhaBalancete(BaseModel):

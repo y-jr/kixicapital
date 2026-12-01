@@ -136,7 +136,7 @@ async def _assinar(
     mensageiro: MensageiroMemoria,
     quem: dict[str, Any],
     candidatura: str,
-    versao: str = "1.1",
+    versao: str = "1.2",
 ) -> httpx.Response:
     """Ecrã 14: pede o código SMS (step-up) e assina com ele."""
     r = await api.post(f"/api/v1/candidaturas/{candidatura}/mandato/codigo", headers=cab(quem))
@@ -510,7 +510,7 @@ async def test_rf_can_07_mandatos_ativam_a_kixikila(
     assert (await _assinar(api, mensageiro, rui, r_)).status_code == 200  # o próprio, sim
     # Sem o código SMS certo não se assina (step-up, revisão S3).
     desafio = (await api.post(f"{url}/codigo", headers=cab(ana))).json()["desafio_id"]
-    errado = {"aceito": True, "versao_texto": "1.1", "desafio_id": desafio, "codigo": "000000"}
+    errado = {"aceito": True, "versao_texto": "1.2", "desafio_id": desafio, "codigo": "000000"}
     r = await api.post(url, headers=cab(ana), json=errado)
     assert (r.status_code, r.json()["code"]) == (400, "codigo_invalido")
     r = await api.post(url, headers=cab(ana), json={**errado, "aceito": False})

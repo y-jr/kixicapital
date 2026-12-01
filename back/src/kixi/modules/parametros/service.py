@@ -11,14 +11,18 @@ from datetime import date
 from kixi.modules.parametros.domain import (
     PARAMETROS_AUTENTICACAO_PADRAO,
     PARAMETROS_LIQUIDACAO_PADRAO,
+    PARAMETROS_NOTIFICACOES_PADRAO,
     PARAMETROS_ORDEM_PADRAO,
     PARAMETROS_PADRAO,
+    PARAMETROS_TAXA_ANUAL_PADRAO,
     PARAMETROS_VALIDACAO_PADRAO,
     NivelMercado,
     ParametrosAutenticacao,
     ParametrosFinanceiros,
     ParametrosLiquidacao,
+    ParametrosNotificacoes,
     ParametrosOrdem,
+    ParametrosTaxaAnual,
     ParametrosValidacao,
     feriados,
 )
@@ -28,14 +32,18 @@ __all__ = [
     "ParametrosAutenticacao",
     "ParametrosFinanceiros",
     "ParametrosLiquidacao",
+    "ParametrosNotificacoes",
     "ParametrosOrdem",
+    "ParametrosTaxaAnual",
     "ParametrosValidacao",
     "feriados_entre",
     "parametros_autenticacao",
     "parametros_financeiros",
     "parametros_financeiros_da_versao",
     "parametros_liquidacao",
+    "parametros_notificacoes",
     "parametros_ordem",
+    "parametros_taxa_anual",
     "parametros_validacao",
 ]
 
@@ -48,6 +56,11 @@ def parametros_autenticacao() -> ParametrosAutenticacao:
 def parametros_financeiros() -> ParametrosFinanceiros:
     # TODO(RF-BKO-03): ler a versão em vigor da tabela `parametro` quando houver a API.
     return PARAMETROS_PADRAO
+
+
+def parametros_taxa_anual() -> ParametrosTaxaAnual:
+    # TODO(RF-BKO-03): ler a versão em vigor da tabela `parametro` quando houver a API.
+    return PARAMETROS_TAXA_ANUAL_PADRAO
 
 
 def parametros_validacao() -> ParametrosValidacao:
@@ -72,6 +85,11 @@ def parametros_financeiros_da_versao(versao: int) -> ParametrosFinanceiros:
 def parametros_liquidacao() -> ParametrosLiquidacao:
     # TODO(RF-BKO-03): ler a versão em vigor da tabela `parametro` quando houver a API.
     return PARAMETROS_LIQUIDACAO_PADRAO
+
+
+def parametros_notificacoes() -> ParametrosNotificacoes:
+    # TODO(RF-BKO-03): ler a versão em vigor da tabela `parametro` quando houver a API.
+    return PARAMETROS_NOTIFICACOES_PADRAO
 
 
 def feriados_entre(inicio: date, fim: date) -> frozenset[date]:

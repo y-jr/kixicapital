@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from kixi.config import get_settings
 from kixi.core.excecoes import ErroNegocio
 from kixi.modules.candidaturas import service as candidaturas
+from kixi.modules.faturacao import service as faturacao
 from kixi.modules.identidade import service as identidade
 from kixi.modules.liquidacao import clkc, lancamentos
 from kixi.modules.liquidacao.models import (
@@ -278,7 +279,7 @@ class InstrucaoDoLote:
 async def instrucoes_do_lote(session: AsyncSession, lote: Lote) -> list[InstrucaoDoLote]:
     """O05: as instruções com a conta mascarada e a comparação com o razão. Num crédito, o
     total do lote para cada conta do razão (beneficiário, banco ou Kixi) não pode passar o
-    saldo dessa conta; num débito (contribuição), o valor tem de ser o da contribuição."""
+    saldo dessa conta; num débito, o valor tem de ser o da contribuição ou o da taxa anual."""
     instrucoes = list(
         (
             await session.scalars(
@@ -336,12 +337,18 @@ async def instrucoes_do_lote(session: AsyncSession, lote: Lote) -> list[Instruca
             return lancamentos.comissao_do_banco(str(i.banco_destino_id))
         return None
 
+    taxas = await faturacao.taxas_por_instrucoes(
+        session, {i.id for i in instrucoes if i.finalidade == "taxa_anual"}
+    )
     contas = {i.id: conta_razao(i) for i in instrucoes}
     saldos = await razao.saldos(session, [c for c in contas.values() if c is not None])
     devido: dict[str, int] = {codigo: -valor for codigo, valor in saldos.items()}
     receita = [i for i in instrucoes if i.finalidade == "receita"]
     if receita:
-        k = await razao.saldos(session, [lancamentos.RECEITA, lancamentos.IVA])
+        # A receita das comissões, a da taxa anual (RF-FAT-01) e o IVA de ambas.
+        k = await razao.saldos(
+            session, [lancamentos.RECEITA, lancamentos.RECEITA_TAXA, lancamentos.IVA]
+        )
         transferido = await session.scalar(
             select(func.coalesce(func.sum(Instrucao.valor), 0)).where(
                 Instrucao.finalidade == "receita", Instrucao.estado == "executada"
@@ -366,6 +373,12 @@ async def instrucoes_do_lote(session: AsyncSession, lote: Lote) -> list[Instruca
         elif i.contribuicao_id in contribuicoes:
             saldo_razao = contribuicoes[i.contribuicao_id].valor
             confere = saldo_razao == i.valor
+        elif i.finalidade == "taxa_anual":
+            # O valor da taxa, se esta instrução for a da última tentativa (uma tentativa
+            # anterior, recusada ou revogada, já não tem taxa: fica por comparar).
+            taxa = taxas.get(i.id)
+            saldo_razao = taxa.valor if taxa else None
+            confere = taxa.valor == i.valor if taxa else None
         linhas.append(
             InstrucaoDoLote(
                 instrucao=i,
@@ -447,6 +460,25 @@ async def contexto_das_excecoes(
 
 
 @dataclass(frozen=True, slots=True)
+class ReceitasMes:
+    """RF-BKO-05 (a parte do dinheiro): o que a Kixi reconheceu no mês, pelo razão
+    (créditos lançados no mês, no fuso de Angola)."""
+
+    mes: str  # AAAA-MM
+    comissoes_liquidas: int  # Receita Kixi — comissões (K − IVA)
+    iva_comissoes: int
+    taxas_liquidas: int  # Receita Kixi — taxa anual (sem o IVA)
+    iva_taxas: int
+
+
+@dataclass(frozen=True, slots=True)
+class CabecasMes:
+    mes: str  # AAAA-MM
+    cabecas_pagas: int
+    valor_pago: int  # cêntimos
+
+
+@dataclass(frozen=True, slots=True)
 class PainelLiquidacao:
     lotes_por_aprovar: int
     valor_por_aprovar: int
@@ -455,6 +487,29 @@ class PainelLiquidacao:
     verificacao: VerificacaoRazao  # a última guardada pelo job (L6)
     cabecas_pagas_mes: int
     valor_pago_mes: int
+    receitas: list[ReceitasMes] = field(default_factory=list)  # o mês atual e o anterior
+    cabecas_por_mes: list[CabecasMes] = field(default_factory=list)  # 6 meses, do mais antigo
+
+
+def _mes_anterior(dia: date, meses: int = 1) -> date:
+    """O dia 1 do mês `meses` antes do de `dia`."""
+    indice = dia.year * 12 + dia.month - 1 - meses
+    return date(indice // 12, indice % 12 + 1, 1)
+
+
+async def _receitas_do_mes(session: AsyncSession, dia: date) -> ReceitasMes:
+    desde, ate = _mes(dia)
+    return ReceitasMes(
+        mes=f"{dia:%Y-%m}",
+        comissoes_liquidas=await razao.soma_creditos(session, lancamentos.RECEITA, desde, ate),
+        iva_comissoes=await razao.soma_creditos(
+            session, lancamentos.IVA, desde, ate, "liquidacao_ciclo"
+        ),
+        taxas_liquidas=await razao.soma_creditos(session, lancamentos.RECEITA_TAXA, desde, ate),
+        iva_taxas=await razao.soma_creditos(
+            session, lancamentos.IVA, desde, ate, "taxa_anual_cobrada"
+        ),
+    )
 
 
 async def _ultima_verificacao(session: AsyncSession) -> VerificacaoRazao:
@@ -511,14 +566,23 @@ async def painel(session: AsyncSession, hoje: date) -> PainelLiquidacao:
             )
         ).all()
     }
-    desde, ate = _mes(hoje)
-    pagas, valor = await razao.resumo_por_tipo(session, "pagamento_confirmado", desde, ate)
+    serie = []
+    for atras in range(5, -1, -1):
+        inicio = _mes_anterior(hoje, atras)
+        desde, ate = _mes(inicio)
+        pagas, valor = await razao.resumo_por_tipo(session, "pagamento_confirmado", desde, ate)
+        serie.append(CabecasMes(mes=f"{inicio:%Y-%m}", cabecas_pagas=pagas, valor_pago=valor))
     return PainelLiquidacao(
         lotes_por_aprovar=int(por_aprovar[0]),
         valor_por_aprovar=int(por_aprovar[1]),
         excecoes_por_resolver=sum(por_tipo.values()),
         excecoes_por_tipo=por_tipo,
         verificacao=await _ultima_verificacao(session),
-        cabecas_pagas_mes=pagas,
-        valor_pago_mes=valor,
+        cabecas_pagas_mes=serie[-1].cabecas_pagas,
+        valor_pago_mes=serie[-1].valor_pago,
+        receitas=[
+            await _receitas_do_mes(session, hoje),
+            await _receitas_do_mes(session, _mes_anterior(hoje)),
+        ],
+        cabecas_por_mes=serie,
     )

@@ -22,10 +22,10 @@ client = TestClient(app)
 
 
 def _capacidade(token: str) -> int:
-    """Um endpoint protegido do participante (os movimentos ainda são 501): 401 se o token não
+    """Um endpoint protegido (a pesquisa na auditoria ainda é 501): 401 se o token não
     serve."""
     return client.get(
-        "/api/v1/me/movimentos", headers={"Authorization": f"Bearer {token}"}
+        "/api/v1/admin/auditoria", headers={"Authorization": f"Bearer {token}"}
     ).status_code
 
 
@@ -40,8 +40,8 @@ def test_endpoint_protegido_exige_token() -> None:
 
 
 def test_endpoint_por_implementar_devolve_problem_json() -> None:
-    token = emitir_token_acesso("0193-u", Papel.PARTICIPANTE, sessao_id="s-1")
-    r = client.get("/api/v1/me/movimentos", headers={"Authorization": f"Bearer {token}"})
+    token = emitir_token_acesso("0193-u", Papel.KIXI_COMPLIANCE, sessao_id="s-1")
+    r = client.get("/api/v1/admin/auditoria", headers={"Authorization": f"Bearer {token}"})
     assert r.status_code == 501
     assert r.headers["content-type"].startswith("application/problem+json")
 
@@ -53,8 +53,21 @@ def test_openapi_lista_os_modulos() -> None:
         "/api/v1/admin/lotes/{lote_id}/aprovar",
         "/api/v1/me/capacidade",
         "/api/v1/admin/razao/balancete",
+        "/api/v1/me/carteira",
+        "/api/v1/me/movimentos",
+        "/api/v1/me/notificacoes",
+        "/api/v1/me/notificacoes/preferencias",
+        "/api/v1/me/dispositivos",
     ):
         assert esperado in caminhos
+
+
+def test_openapi_sem_rendimento_nem_desempenho() -> None:
+    """Regra 9 (posicionamento): poupança coletiva rotativa, não investimento. Nenhum
+    caminho, esquema ou descrição do contrato fala de "rendimento" ou "desempenho"."""
+    contrato = client.get("/openapi.json").text.lower()
+    for termo in ("rendimento", "desempenho", "rentabilidade", "juro"):
+        assert termo not in contrato, termo
 
 
 def test_token_de_outro_tipo_nao_serve_de_acesso() -> None:
@@ -71,9 +84,9 @@ def test_token_de_outro_tipo_nao_serve_de_acesso() -> None:
 
 
 def test_token_sem_sessao_ou_de_sessao_revogada_e_recusado() -> None:
-    sem_sessao = emitir_token_acesso("0193-u", Papel.PARTICIPANTE)
+    sem_sessao = emitir_token_acesso("0193-u", Papel.KIXI_COMPLIANCE)
     assert _capacidade(sem_sessao) == 401
-    revogado = emitir_token_acesso("0193-u", Papel.PARTICIPANTE, sessao_id="s-revogada")
+    revogado = emitir_token_acesso("0193-u", Papel.KIXI_COMPLIANCE, sessao_id="s-revogada")
     redis_falso.chaves.add(chave_sessao_revogada("s-revogada"))
     assert _capacidade(revogado) == 401
 

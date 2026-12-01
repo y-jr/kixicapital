@@ -49,6 +49,7 @@ from kixi.core.fila import FILA_GATEWAY, Fila
 from kixi.core.ids import uuid7
 from kixi.modules.auditoria.service import com_acao
 from kixi.modules.candidaturas import service as candidaturas
+from kixi.modules.faturacao import service as faturacao
 from kixi.modules.identidade import service as identidade
 from kixi.modules.liquidacao import lancamentos
 from kixi.modules.liquidacao import service as liquidacao
@@ -68,8 +69,10 @@ from kixi.modules.liquidacao.models import (
 from kixi.modules.mercado import service as mercado
 from kixi.modules.onboarding import service as onboarding
 from kixi.modules.parametros.service import (
+    parametros_financeiros,
     parametros_financeiros_da_versao,
     parametros_liquidacao,
+    parametros_taxa_anual,
 )
 from kixi.modules.razao import service as razao
 from kixi.modules.razao.domain import TipoConta
@@ -82,7 +85,9 @@ AAD_ENVIAR_LOTE = "enviar_lote"
 AAD_REGISTAR_ENVIO = "registar_envio"
 AAD_IMPORTAR_RETORNO = "importar_retorno"
 AAD_IMPORTAR_EXTRATO = "importar_extrato"
-# Tipos de lote do contrato v1; `taxas` (RF-FAT-01) fica para o S5.
+# Tipos de lote do contrato v1. A taxa anual (RF-FAT-01, S5) não tem lote próprio: vai como
+# débito `taxa_anual` no lote de cobrança do banco do participante, e o tipo `taxas` fica
+# por usar (o contrato da fila e o gateway não mudam).
 _TIPOS_NO_CONTRATO = ("contribuicoes", "pagamentos", "comissoes", "receita")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 _CODIGO_CURTO = re.compile(r"[A-Za-z0-9_.:-]{1,40}")
@@ -216,6 +221,10 @@ class _PorInstruir:
     contribuicao_id: uuid.UUID | None = None
     participacao_id: uuid.UUID | None = None  # só para as verificações (não é coluna)
     recobranca: bool = False  # uma contribuição instruída de novo (M2)
+    # Taxa anual (RF-FAT-01): a taxa e o número da tentativa (não são colunas da instrução;
+    # a taxa guarda a instrução da última tentativa).
+    taxa_id: uuid.UUID | None = None
+    tentativa: int = 0
 
 
 async def _criar_lote(
@@ -538,6 +547,8 @@ async def gerar_lotes_cobranca(
             por_banco[banco_id].append(instrucao)
         contribuicoes += len(da_kixikila)
         ciclos += novos
+    for banco_id, taxa in await _taxas_a_cobrar(session, por_banco):
+        por_banco[banco_id].append(taxa)
     lotes = []
     for banco_id, instrucoes in sorted(por_banco.items()):
         problemas = await _problemas_cobranca(session, banco_id, instrucoes, hoje)
@@ -550,6 +561,7 @@ async def gerar_lotes_cobranca(
             gerado_por_job=JOB_COBRANCA,
             sem_aprovacao=not problemas,
         )
+        await _ligar_taxas(session, lote.id, instrucoes)
         if problemas:
             await abrir_excecao(
                 session,
@@ -563,6 +575,89 @@ async def gerar_lotes_cobranca(
     await session.commit()
     enviados = await enviar(session, fila, lotes)
     return ResultadoCobranca(lotes, contribuicoes, ciclos, enviados)
+
+
+async def _taxas_a_cobrar(
+    session: AsyncSession, por_banco: dict[uuid.UUID, list[_PorInstruir]]
+) -> list[tuple[uuid.UUID, _PorInstruir]]:
+    """RF-FAT-01, regra 6.6: a taxa anual `pendente` ou `falhou` de cada participante com uma
+    contribuição nova neste D−5 vai no mesmo lote, como débito `taxa_anual` da conta do
+    mandato dessa participação. Só com um mandato cujo texto autoriza a taxa (v1.2, a
+    confirmar); sem ele, a taxa espera. Com contribuições em mais do que um banco, vai no
+    primeiro (por id). Uma recobrança não leva a taxa (o lote já fica por aprovar).
+
+    A tentativa é a seguinte depois de uma falha, ou a mesma se a última foi revogada sem
+    resposta (lote recusado ou rejeitado); com a chave dessa tentativa ainda ativa, a taxa
+    já está a caminho e não se repete (idempotente)."""
+    novas = [i for ins in por_banco.values() for i in ins if not i.recobranca]
+    participacoes = await candidaturas.participacoes_por_ids(
+        session, {i.participacao_id for i in novas if i.participacao_id}
+    )
+    versoes = parametros_taxa_anual().versoes_mandato_com_taxa
+    escolha: dict[uuid.UUID, tuple[uuid.UUID, candidaturas.Participacao]] = {}
+    for banco_id in sorted(por_banco):
+        for i in por_banco[banco_id]:
+            p = participacoes.get(i.participacao_id) if i.participacao_id else None
+            if (
+                i.recobranca
+                or i.finalidade != "contribuicao"
+                or p is None
+                or p.mandato_versao not in versoes
+                or p.conta_bancaria_id is None
+            ):
+                continue
+            escolha.setdefault(p.utilizador_id, (banco_id, p))
+    por_instruir = []
+    for taxa in await faturacao.bloquear_cobraveis(session, set(escolha)):
+        banco_id, p = escolha[taxa.utilizador_id]
+        tentativa = faturacao.tentativa_a_instruir(taxa.tentativas, taxa.falhas)
+        por_instruir.append(
+            (
+                banco_id,
+                _PorInstruir(
+                    tipo="debito",
+                    finalidade="taxa_anual",
+                    valor=taxa.valor,
+                    destino="participante",
+                    conta_bancaria_id=p.conta_bancaria_id,
+                    participacao_id=p.id,
+                    chave=faturacao.chave_instrucao(str(taxa.utilizador_id), taxa.ano, tentativa),
+                    taxa_id=taxa.id,
+                    tentativa=tentativa,
+                ),
+            )
+        )
+    a_caminho = await _chaves_ativas(session, {i.chave for _, i in por_instruir})
+    return [(banco_id, i) for banco_id, i in por_instruir if i.chave not in a_caminho]
+
+
+async def _ligar_taxas(
+    session: AsyncSession, lote_id: uuid.UUID, instrucoes: list[_PorInstruir]
+) -> None:
+    """Cada taxa do lote fica com a instrução, a referência e a conta da sua tentativa (o
+    comprovativo e o retorno do banco encontram-na por aqui). Na transação do lote."""
+    taxas = {i.chave: i for i in instrucoes if i.taxa_id is not None}
+    if not taxas:
+        return
+    bloqueadas = await faturacao.taxas_por_ids(session, {i.taxa_id for i in taxas.values()})
+    for instrucao in await session.scalars(
+        select(Instrucao).where(
+            Instrucao.lote_id == lote_id,
+            Instrucao.finalidade == "taxa_anual",
+            Instrucao.estado != "revogada",
+        )
+    ):
+        por_instruir = taxas[instrucao.chave]
+        if instrucao.conta_bancaria_id is None or por_instruir.taxa_id is None:
+            raise RuntimeError("débito da taxa anual sem conta")  # pragma: no cover - CHECK
+        await faturacao.registar_tentativa(
+            session,
+            bloqueadas[por_instruir.taxa_id],
+            tentativa=por_instruir.tentativa,
+            instrucao_id=instrucao.id,
+            referencia=instrucao.referencia,
+            conta_bancaria_id=instrucao.conta_bancaria_id,
+        )
 
 
 # --- Contrato: registar_envio ---------------------------------------------------------------
@@ -807,6 +902,38 @@ async def _efeito_saida(session: AsyncSession, instrucao: Instrucao) -> None:
         await razao.registar(session, transacao)
 
 
+async def _efeito_taxa(session: AsyncSession, taxa: faturacao.TaxaAnual, agora: datetime) -> None:
+    """RF-FAT-01: o débito da taxa chegou ao FLG. Lança D FLG / C Receita taxa anual / C IVA
+    a pagar (uma vez por utilizador e ano, pela chave) e a taxa fica paga, o que desbloqueia
+    novas candidaturas (regra 6.6)."""
+    async with com_acao(session, "cobrar_taxa_anual"):
+        await razao.registar(
+            session,
+            lancamentos.taxa_anual_cobrada(str(taxa.utilizador_id), taxa.ano, taxa.valor, taxa.iva),
+        )
+        await faturacao.marcar_paga(session, taxa, agora)
+    # TODO(RF-NOT): avisar o participante de que a taxa anual foi cobrada (com o comprovativo).
+
+
+async def _falha_taxa(session: AsyncSession, instrucao: Instrucao) -> None:
+    """O banco recusou o débito da taxa: `falhou` (bloqueia novas candidaturas; nova
+    tentativa no lote de cobrança seguinte) ou, na última tentativa, `em_atraso`. Não abre
+    exceção contra o banco: o convénio só cobre as contribuições (a confirmar)."""
+    taxa = await faturacao.taxa_da_instrucao(session, instrucao.id)
+    if taxa is None:
+        _log.error("taxa_anual_sem_origem", extra={"instrucao_id": str(instrucao.id)})
+        return
+    estado = await faturacao.registar_falha(session, taxa)
+    _log.warning(
+        "taxa_anual_recusada",
+        extra={"taxa_id": str(taxa.id), "tentativa": taxa.tentativas, "estado": estado.value},
+    )
+    # TODO(RF-NOT): avisar o participante de que o débito da taxa anual falhou (e de que não
+    # pode fazer novas candidaturas até ficar paga). Com `estado` EM_ATRASO:
+    # TODO(RF-NOT): avisar o participante e o Financeiro de que a taxa ficou em atraso.
+    # TODO(RF-FAT-01): cobrança manual de uma taxa em atraso (hoje fica bloqueada).
+
+
 async def importar_retorno(session: AsyncSession, envelope: object) -> ResultadoRetorno:
     """`kixi.liquidacao.importar_retorno` (RF-LIQ-02, RF-LIQ-06, TC-09, TC-10). Tudo numa
     transação de BD por ficheiro; faz commit.
@@ -819,9 +946,10 @@ async def importar_retorno(session: AsyncSession, envelope: object) -> Resultado
       mesmo tipo; cada registo tem de ser de uma instrução desse lote. Se não, abre
       `retorno_divergente` e não lança nada (o ficheiro inteiro, ou só o registo).
     - Cada registo procura a instrução pela referência. Executado com o valor igual
-      reconcilia (contribuição creditada, pagamento confirmado ou saída do FLG); recusado
-      marca a falha. Uma referência desconhecida, de outro banco, revogada, ou um valor
-      diferente abre uma exceção e não lança nada. Uma referência já reconciliada, mesmo
+      reconcilia (contribuição creditada, taxa anual paga, pagamento confirmado ou saída do
+      FLG); recusado marca a falha (numa taxa anual, `falhou` ou `em_atraso`, sem exceção).
+      Uma referência desconhecida, de outro banco, revogada, ou um valor diferente abre uma
+      exceção e não lança nada. Uma referência já reconciliada, mesmo
       noutro ficheiro, não tem efeito.
     """
     dados = await _abrir_mensagem(session, AAD_IMPORTAR_RETORNO, envelope, "sha256")
@@ -1037,13 +1165,32 @@ async def _reconciliar(
                 )
                 excecoes += 1
                 continue
+            taxa = None
+            if instrucao.finalidade == "taxa_anual":
+                taxa = await faturacao.taxa_da_instrucao(session, instrucao.id)
+                if taxa is None or taxa.valor != instrucao.valor:
+                    # Não devia acontecer (a taxa guarda a instrução da última tentativa):
+                    # sem a taxa, não se lança nada.
+                    await abrir_excecao(
+                        session,
+                        tipo="valor_divergente",
+                        chave=f"valor:{ficheiro_id}:{instrucao.id}",
+                        banco_id=banco_id,
+                        ficheiro_id=ficheiro_id,
+                        instrucao_id=instrucao.id,
+                        detalhe="taxa_sem_origem",
+                    )
+                    excecoes += 1
+                    continue
             async with com_acao(session, "reconciliar_instrucao"):
                 instrucao.estado = "executada"
                 instrucao.motivo_retorno = None
                 instrucao.retorno_em = agora
                 instrucao.ficheiro_retorno_id = ficheiro_id
                 await session.flush()
-            if instrucao.finalidade == "contribuicao" and instrucao.ciclo_id:
+            if taxa is not None:
+                await _efeito_taxa(session, taxa, agora)
+            elif instrucao.finalidade == "contribuicao" and instrucao.ciclo_id:
                 ciclo = ciclos[instrucao.ciclo_id]
                 await _efeito_contribuicao(session, instrucao, ciclo, kixikilas[ciclo.kixikila_id])
             elif instrucao.finalidade == "pagamento" and instrucao.ciclo_id:
@@ -1071,6 +1218,8 @@ async def _reconciliar(
                         )
                         .values(estado="falha")
                     )
+            if instrucao.finalidade == "taxa_anual":
+                await _falha_taxa(session, instrucao)
             if instrucao.finalidade in ("pagamento", "comissao", "receita"):
                 await abrir_excecao(
                     session,
@@ -1379,8 +1528,9 @@ async def reparticao_mensal(session: AsyncSession, hoje: date | None = None) -> 
 
     - comissões: uma instrução por banco com o saldo de "Comissão a pagar ao banco" no fim
       do mês anterior, menos o que já está instruído;
-    - receita: K com o IVA (receita + IVA a pagar, no fim do mês anterior), menos o que já
-      foi transferido, para a conta operacional da Kixi. O IVA fica no passivo e é entregue
+    - receita: K com o IVA e as taxas anuais com o IVA (receita das comissões + receita da
+      taxa anual + IVA a pagar, no fim do mês anterior), menos o que já foi transferido,
+      para a conta operacional da Kixi. O IVA fica no passivo e é entregue
       à AGT fora da plataforma. A confirmar: quando esse pagamento à AGT for lançado no
       razão (D IVA a pagar), esta conta tem de passar a somar só os créditos.
 
@@ -1458,7 +1608,10 @@ async def reparticao_mensal(session: AsyncSession, hoje: date | None = None) -> 
     lote_receita = None
     chave = f"rec:{periodo}"
     if not await _chaves_ativas(session, {chave}):
-        saldos = await razao.saldos(session, [lancamentos.RECEITA, lancamentos.IVA], corte)
+        # A receita das comissões, a da taxa anual (RF-FAT-01) e o IVA de ambas.
+        saldos = await razao.saldos(
+            session, [lancamentos.RECEITA, lancamentos.RECEITA_TAXA, lancamentos.IVA], corte
+        )
         transferido = await session.scalar(
             select(func.coalesce(func.sum(Instrucao.valor), 0)).where(
                 Instrucao.finalidade == "receita",
@@ -1898,10 +2051,13 @@ async def _problemas_cobranca(
     session: AsyncSession, banco_id: uuid.UUID, instrucoes: list[_PorInstruir], hoje: date
 ) -> list[str]:
     """M2: invariantes de um lote de cobrança antes de sair sem aprovação. Qualquer falha
-    deixa o lote por aprovar, com a exceção `cobranca_fora_do_padrao`."""
+    deixa o lote por aprovar, com a exceção `cobranca_fora_do_padrao`. Os débitos da taxa
+    anual têm os seus (`_problemas_taxas`); os limites contam o lote inteiro."""
     p = parametros_liquidacao()
     problemas: set[str] = set()
     total = sum(i.valor for i in instrucoes)
+    taxas = [i for i in instrucoes if i.finalidade == "taxa_anual"]
+    instrucoes = [i for i in instrucoes if i.finalidade != "taxa_anual"]
     if any(i.recobranca for i in instrucoes):
         problemas.add("recobranca")
     if total > p.cobranca_max_por_lote:
@@ -1961,7 +2117,58 @@ async def _problemas_cobranca(
         if chave in vistos or i.chave in ja_ativas:
             problemas.add("debito_duplicado")
         vistos.add(chave)
+    problemas |= await _problemas_taxas(session, banco_id, taxas)
     return sorted(problemas)
+
+
+async def _problemas_taxas(
+    session: AsyncSession, banco_id: uuid.UUID, instrucoes: list[_PorInstruir]
+) -> set[str]:
+    """Invariantes de cada débito da taxa anual (RF-FAT-01): o valor é o do parâmetro em
+    vigor e o da taxa; a taxa está por pagar (`pendente` ou `falhou`) e a tentativa é a
+    devida; uma por utilizador, ano e tentativa; a conta é a do mandato de uma participação
+    ativa do próprio, neste banco, com um texto que autoriza a taxa."""
+    if not instrucoes:
+        return set()
+    problemas: set[str] = set()
+    politica = parametros_taxa_anual()
+    valor_em_vigor = parametros_financeiros().taxa_anual
+    taxas = await faturacao.taxas_por_ids(session, {i.taxa_id for i in instrucoes if i.taxa_id})
+    participacoes = await candidaturas.participacoes_por_ids(
+        session, {i.participacao_id for i in instrucoes if i.participacao_id}
+    )
+    ja_ativas = await _chaves_ativas(session, {i.chave for i in instrucoes})
+    vistas: set[tuple[uuid.UUID, int]] = set()
+    for i in instrucoes:
+        taxa = taxas.get(i.taxa_id) if i.taxa_id else None
+        participacao = participacoes.get(i.participacao_id) if i.participacao_id else None
+        if taxa is None or participacao is None:
+            problemas.add("taxa_sem_origem")
+            continue
+        if i.valor != valor_em_vigor or i.valor != taxa.valor:
+            problemas.add("valor_diferente_da_taxa")
+        if (
+            taxa.estado not in ("pendente", "falhou")
+            or taxa.falhas >= politica.max_tentativas
+            or i.tentativa != faturacao.tentativa_a_instruir(taxa.tentativas, taxa.falhas)
+            or i.tentativa > politica.max_tentativas
+            or i.chave != faturacao.chave_instrucao(str(taxa.utilizador_id), taxa.ano, i.tentativa)
+        ):
+            problemas.add("taxa_nao_pendente")
+        if (
+            participacao.utilizador_id != taxa.utilizador_id
+            or participacao.banco_id != banco_id
+            or participacao.estado != "ativa"
+            or participacao.mandato_aceite_em is None
+            or participacao.mandato_versao not in politica.versoes_mandato_com_taxa
+        ):
+            problemas.add("taxa_sem_mandato")
+        if participacao.conta_bancaria_id != i.conta_bancaria_id:
+            problemas.add("conta_diferente_do_mandato")
+        if (taxa.utilizador_id, taxa.ano) in vistas or i.chave in ja_ativas:
+            problemas.add("taxa_duplicada")
+        vistas.add((taxa.utilizador_id, taxa.ano))
+    return problemas
 
 
 async def _ficheiro_de_envio(
