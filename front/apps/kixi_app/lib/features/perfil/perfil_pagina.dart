@@ -3,8 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:kixi_core/kixi_core.dart';
 import 'package:kixi_ui/kixi_ui.dart';
 
-/// Mockup 16 · Perfil e segurança. A biometria (RF-AUT-07), a alteração da palavra-passe
-/// e as preferências de notificação (RF-NOT-03) ficam para o S5.
+/// Mockup 16 · Perfil e segurança, com as preferências de notificação (RF-NOT-03). A
+/// biometria (RF-AUT-07, C) e "Alterar palavra-passe" (sem RF) não aparecem.
 class PerfilPagina extends ConsumerWidget {
   const PerfilPagina({super.key});
 
@@ -139,6 +139,10 @@ class _Perfil extends ConsumerWidget {
           ),
         ),
         const SizedBox(height: 20),
+        Text('NOTIFICAÇÕES', style: tema.textTheme.labelSmall),
+        const SizedBox(height: 8),
+        const PreferenciasNotificacoes(),
+        const SizedBox(height: 20),
         OutlinedButton.icon(
           icon: const Icon(Icons.logout),
           label: const Text('Terminar sessão'),
@@ -176,4 +180,128 @@ class _Linha extends StatelessWidget {
       ],
     ),
   );
+}
+
+final preferenciasProvider =
+    FutureProvider.autoDispose<PreferenciasNotificacao>(
+      (ref) => ref.watch(notificacoesProvider).preferencias(),
+    );
+
+/// Ecrã 16 · "Notificações" (RF-NOT-03). Só há dois interruptores: o SMS dos débitos e
+/// recebimentos (o e-mail e a app continuam) e as novas kixikilas (opt-in). Os avisos
+/// obrigatórios não têm interruptor.
+class PreferenciasNotificacoes extends ConsumerStatefulWidget {
+  const PreferenciasNotificacoes({super.key});
+
+  @override
+  ConsumerState<PreferenciasNotificacoes> createState() =>
+      _PreferenciasNotificacoesState();
+}
+
+class _PreferenciasNotificacoesState
+    extends ConsumerState<PreferenciasNotificacoes> {
+  /// A escolha enquanto o PUT não volta (para o interruptor não saltar).
+  PreferenciasNotificacao? _local;
+  bool _aGuardar = false;
+
+  Future<void> _guardar(PreferenciasNotificacao nova) async {
+    setState(() {
+      _local = nova;
+      _aGuardar = true;
+    });
+    try {
+      final guardadas = await ref
+          .read(notificacoesProvider)
+          .guardarPreferencias(nova);
+      if (mounted) setState(() => _local = guardadas);
+    } on Object catch (e) {
+      if (!mounted) return;
+      setState(() => _local = null); // volta ao que está no servidor
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(textoErro(e))));
+    } finally {
+      if (mounted) setState(() => _aGuardar = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tema = Theme.of(context);
+    final preferencias = ref.watch(preferenciasProvider);
+    return preferencias.when(
+      loading: () => const Card(
+        child: Padding(
+          padding: EdgeInsets.all(16),
+          child: LinearProgressIndicator(),
+        ),
+      ),
+      error: (e, _) => KixiCaixa(texto: textoErro(e), tipo: KixiCaixaTipo.erro),
+      data: (servidor) {
+        final p = _local ?? servidor;
+        final obrigatorias = p.obrigatorias
+            .map(rotuloCategoriaNotificacao)
+            .map((r) => r.toLowerCase())
+            .join(', ');
+        final sms = p.smsDesligavel
+            .map(rotuloCategoriaNotificacao)
+            .map((r) => r.toLowerCase())
+            .join(' e ');
+        return Card(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SwitchListTile(
+                  title: const Text('SMS de débitos e recebimentos'),
+                  subtitle: Text(
+                    'Desligar só tira o SMS${sms.isEmpty ? '' : ' ($sms)'}: '
+                    'continuas a receber o aviso por e-mail e na app.',
+                  ),
+                  value: p.smsDebitosRecebimentos,
+                  onChanged: _aGuardar
+                      ? null
+                      : (v) => _guardar(p.copiar(smsDebitosRecebimentos: v)),
+                ),
+                SwitchListTile(
+                  title: const Text('Alertas de novas kixikilas'),
+                  subtitle: const Text(
+                    'Opcional. Avisamos quando abrir uma kixikila no mercado.',
+                  ),
+                  value: p.novasKixikilas,
+                  onChanged: _aGuardar
+                      ? null
+                      : (v) => _guardar(p.copiar(novasKixikilas: v)),
+                ),
+                if (obrigatorias.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Icon(
+                          Icons.lock_outline,
+                          size: 18,
+                          color: tema.colorScheme.onSurfaceVariant,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            'Os avisos obrigatórios não se desligam: $obrigatorias.',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              color: tema.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
 }

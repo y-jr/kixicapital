@@ -59,6 +59,9 @@ String textoErro(Object erro) {
       'Há uma validação mais recente para este cliente.',
     'fora_da_capacidade' =>
       erro.detalhe ?? 'Esta kixikila excede a capacidade.',
+    'taxa_anual_em_atraso' =>
+      'Tens a taxa anual por pagar: não podes fazer novas candidaturas até ela '
+          'ser cobrada.',
     'sem_salario_validado' => 'Só te podes candidatar depois de o teu banco validar a conta e o salário.',
     'ja_candidato' => 'Já tens uma candidatura a esta kixikila.',
     'sem_vagas' => 'Esta kixikila já não tem vagas.',

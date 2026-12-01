@@ -111,6 +111,10 @@ class ClienteApi {
     ),
   );
 
+  /// PUT (ex.: preferências de notificação). Não é uma escrita financeira.
+  Future<T> substituir<T>(String caminho, {Object? corpo}) =>
+      _executar(() => _dio.put<T>(caminho, data: corpo));
+
   Future<T> apagar<T>(String caminho) =>
       _executar(() => _dio.delete<T>(caminho));
 

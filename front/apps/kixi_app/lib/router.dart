@@ -11,9 +11,11 @@ import 'features/auth/recuperar_pagina.dart';
 import 'features/auth/registo_pagina.dart';
 import 'features/auth/verificar_email_pagina.dart';
 import 'features/carteira/carteira_pagina.dart';
+import 'features/carteira/taxas_pagina.dart';
 import 'features/mercado/candidatura_enviada_pagina.dart';
 import 'features/mercado/kixikila_pagina.dart';
 import 'features/mercado/mercado_pagina.dart';
+import 'features/notificacoes/notificacoes_pagina.dart';
 import 'features/onboarding/inicio_pagina.dart';
 import 'features/onboarding/validacao_pagina.dart';
 import 'features/ordens/calendario_pagina.dart';
@@ -130,6 +132,11 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: '/participacao/:id/mandato',
         builder: (_, state) => MandatoPagina(id: state.pathParameters['id']!),
       ),
+      // Ecrã 15: fora do menu, com o "voltar" do mockup.
+      GoRoute(
+        path: '/notificacoes',
+        builder: (_, _) => const NotificacoesPagina(),
+      ),
       GoRoute(
         path: '/participacao/:id/calendario',
         builder: (_, state) =>
@@ -165,11 +172,19 @@ final routerProvider = Provider<GoRouter>((ref) {
           destinos: destinos,
           caminhoAtual: state.uri.path,
           aoNavegar: context.go,
+          acoes: const [SinoNotificacoes()],
           child: child,
         ),
         routes: [
           GoRoute(path: '/mercado', builder: (_, _) => const MercadoPagina()),
-          GoRoute(path: '/carteira', builder: (_, _) => const CarteiraPagina()),
+          GoRoute(
+            path: '/carteira',
+            builder: (_, _) => const CarteiraPagina(),
+            routes: [
+              // RF-FAT-02: os comprovativos da taxa anual.
+              GoRoute(path: 'taxas', builder: (_, _) => const TaxasPagina()),
+            ],
+          ),
           GoRoute(path: '/ordens', builder: (_, _) => const OrdensPagina()),
           GoRoute(path: '/perfil', builder: (_, _) => const PerfilPagina()),
         ],

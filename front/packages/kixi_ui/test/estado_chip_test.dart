@@ -52,4 +52,31 @@ void main() {
     expect(chips[1].backgroundColor, tema.colorScheme.secondaryContainer);
     expect(chips[2].backgroundColor, KixiCores.avisoClaro); // envio incerto
   });
+
+  test('S5: estados da taxa anual', () {
+    expect(KixiEstadoChip.rotulo('paga'), 'Paga');
+    expect(KixiEstadoChip.rotulo('falhou'), 'Falhou');
+    expect(KixiEstadoChip.rotulo('em_atraso'), 'Em atraso');
+  });
+
+  testWidgets('KixiGraficoBarras: barras proporcionais e anunciadas', (
+    tester,
+  ) async {
+    final tema = KixiTema.claro();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: tema,
+        home: const Scaffold(
+          body: KixiGraficoBarras(
+            barras: [
+              KixiBarra(rotulo: 'Set', valor: 50, texto: '14,2'),
+              KixiBarra(rotulo: 'Out', valor: 100, texto: '21,6'),
+            ],
+          ),
+        ),
+      ),
+    );
+    expect(find.text('21,6'), findsOneWidget);
+    expect(find.bySemanticsLabel('Out: 21,6'), findsOneWidget);
+  });
 }

@@ -4,14 +4,18 @@ import 'package:go_router/go_router.dart';
 import 'package:kixi_core/kixi_core.dart';
 import 'package:kixi_ui/kixi_ui.dart';
 
+import '../../router.dart' show podeAbrir;
+
 final painelAdminProvider = FutureProvider.autoDispose<PainelAdmin>(
   (ref) => ref.watch(liquidacaoProvider).painel(),
 );
 
-/// Mockup O01 · Painel de operações (parcial, RF-BKO-04): lotes por aprovar, exceções por
-/// resolver, estado do balancete e cabeças pagas no mês.
-// TODO(RF-BKO-05): o gráfico das cabeças pagas por mês, as receitas (Kixi, bancos, taxas
-// anuais), as kixikilas ativas e os participantes validados do mockup.
+/// Mockup O01 · Painel de operações (RF-BKO-04, RF-BKO-05): lotes por aprovar, exceções
+/// por resolver, estado do balancete, cabeças pagas no mês e nos últimos 6 meses, e as
+/// receitas da Kixi sem IVA (o IVA à parte), contra o mês anterior. Tudo vem do razão,
+/// pela API.
+// TODO(RF-BKO-05): as kixikilas ativas, os participantes validados e a parte dos bancos
+// do mockup (a API ainda não as dá).
 class PainelPagina extends ConsumerWidget {
   const PainelPagina({super.key});
 
@@ -19,6 +23,10 @@ class PainelPagina extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final tema = Theme.of(context);
     final painel = ref.watch(painelAdminProvider);
+    final papel = ref.watch(utilizadorAtualProvider).value?.papel;
+    // Os atalhos só para as páginas do papel (o menu é filtrado por papel).
+    VoidCallback? ir(String caminho) =>
+        podeAbrir(papel, caminho) ? () => context.go(caminho) : null;
     final mes = formatarMesAno(DateTime.now()).split(' ').first.toLowerCase();
     return ListView(
       padding: const EdgeInsets.all(28),
@@ -57,14 +65,14 @@ class PainelPagina extends ConsumerWidget {
                       valor: '${p.lotesPorAprovar}',
                       rotulo: 'Lotes por aprovar',
                       nota: formatarKz(p.valorPorAprovar),
-                      aoTocar: () => context.go('/lotes'),
+                      aoTocar: ir('/lotes'),
                     ),
                     _Kpi(
                       icone: Icons.report_problem_outlined,
                       valor: '${p.excecoesPorResolver}',
                       rotulo: 'Exceções por resolver',
                       alerta: p.excecoesPorResolver > 0,
-                      aoTocar: () => context.go('/excecoes'),
+                      aoTocar: ir('/excecoes'),
                     ),
                     _CabecasPagas(
                       valor: p.valorPagoMes,
@@ -92,14 +100,24 @@ class PainelPagina extends ConsumerWidget {
                           null => 'Sem extrato do banco de custódia',
                         },
                       ].join('\n'),
-                      aoTocar: () => context.go('/razao'),
+                      aoTocar: ir('/razao'),
                     ),
                   ],
                 ),
                 const SizedBox(height: 20),
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 640),
-                  child: _RequerAtencao(painel: p),
+                Wrap(
+                  spacing: 20,
+                  runSpacing: 20,
+                  children: [
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 640),
+                      child: _Cabecas(painel: p),
+                    ),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 460),
+                      child: _RequerAtencao(painel: p, ir: ir),
+                    ),
+                  ],
                 ),
               ],
             );
@@ -223,9 +241,10 @@ class _CabecasPagas extends StatelessWidget {
 }
 
 class _RequerAtencao extends StatelessWidget {
-  const _RequerAtencao({required this.painel});
+  const _RequerAtencao({required this.painel, required this.ir});
 
   final PainelAdmin painel;
+  final VoidCallback? Function(String caminho) ir;
 
   @override
   Widget build(BuildContext context) {
@@ -280,7 +299,7 @@ class _RequerAtencao extends StatelessWidget {
                 ),
                 subtitle: Text('${formatarKz(p.valorPorAprovar)} no total'),
                 trailing: const Icon(Icons.chevron_right),
-                onTap: () => context.go('/lotes'),
+                onTap: ir('/lotes'),
               ),
             for (final e in tipos)
               ListTile(
@@ -301,11 +320,164 @@ class _RequerAtencao extends StatelessWidget {
                   '${e.value} ${e.value == 1 ? 'exceção por resolver' : 'exceções por resolver'}',
                 ),
                 trailing: const Icon(Icons.chevron_right),
-                onTap: () => context.go('/excecoes'),
+                onTap: ir('/excecoes'),
               ),
           ],
         ),
       ),
+    );
+  }
+}
+
+const _mesesCurtos = [
+  'Jan',
+  'Fev',
+  'Mar',
+  'Abr',
+  'Mai',
+  'Jun',
+  'Jul',
+  'Ago',
+  'Set',
+  'Out',
+  'Nov',
+  'Dez',
+];
+
+/// Cêntimos em milhões de Kz com uma casa ("21,6"), arredondado meio para cima, sem double.
+String milhoesDeKz(int centimos) {
+  const milhao = 100000000; // 1.000.000,00 Kz em cêntimos
+  final decimas = (centimos * 10 + milhao ~/ 2) ~/ milhao;
+  return '${decimas ~/ 10},${decimas % 10}';
+}
+
+/// "Cabeças pagas por mês" (O01) e as receitas da Kixi, sem IVA, contra o mês anterior.
+class _Cabecas extends StatelessWidget {
+  const _Cabecas({required this.painel});
+
+  final PainelAdmin painel;
+
+  @override
+  Widget build(BuildContext context) {
+    final tema = Theme.of(context);
+    final r = painel.receitas;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Cabeças pagas por mês',
+                    style: tema.textTheme.titleMedium,
+                  ),
+                ),
+                Text(
+                  'milhões de Kz',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: tema.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            if (painel.cabecasPorMes.isEmpty)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 24),
+                child: Text('Ainda não há cabeças pagas.'),
+              )
+            else
+              KixiGraficoBarras(
+                barras: [
+                  for (final c in painel.cabecasPorMes)
+                    KixiBarra(
+                      rotulo: _mesesCurtos[c.mes.month - 1],
+                      valor: c.valorPago,
+                      texto: milhoesDeKz(c.valorPago),
+                    ),
+                ],
+              ),
+            if (r != null) ...[
+              const Divider(height: 28),
+              _Receitas(receitas: r),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Receita Kixi do mês (comissões e taxas anuais), sem o IVA; o IVA aparece à parte.
+class _Receitas extends StatelessWidget {
+  const _Receitas({required this.receitas});
+
+  final Receitas receitas;
+
+  @override
+  Widget build(BuildContext context) {
+    final tema = Theme.of(context);
+    final atual = receitas.mesAtual;
+    final anterior = receitas.mesAnterior;
+    final mes = formatarMesAno(atual.mes).split(' ').first.toLowerCase();
+    Widget coluna(String rotulo, int valor, int valorAnterior) => SizedBox(
+      width: 180,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(rotulo.toUpperCase(), style: tema.textTheme.labelSmall),
+          Text(
+            formatarKz(valor),
+            style: const TextStyle(fontWeight: FontWeight.w800),
+          ),
+          Text(
+            'vs. mês anterior: ${formatarKz(valorAnterior)}',
+            style: TextStyle(
+              fontSize: 12,
+              color: tema.colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ],
+      ),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          'Receitas de $mes (sem IVA)',
+          style: tema.textTheme.titleSmall?.copyWith(
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 16,
+          runSpacing: 12,
+          children: [
+            coluna(
+              'Comissões',
+              atual.comissoesLiquidas,
+              anterior.comissoesLiquidas,
+            ),
+            coluna('Taxas anuais', atual.taxasLiquidas, anterior.taxasLiquidas),
+            coluna('Total', atual.totalLiquido, anterior.totalLiquido),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Text(
+          'IVA à parte (a entregar ao Estado): comissões '
+          '${formatarKz(atual.ivaComissoes)} · taxas anuais '
+          '${formatarKz(atual.ivaTaxas)} · total ${formatarKz(atual.totalIva)}.',
+          style: TextStyle(
+            fontSize: 12.5,
+            color: tema.colorScheme.onSurfaceVariant,
+          ),
+        ),
+      ],
     );
   }
 }

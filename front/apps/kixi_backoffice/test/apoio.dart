@@ -6,6 +6,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:kixi_backoffice/app.dart';
 import 'package:kixi_backoffice/router.dart';
 import 'package:kixi_core/kixi_core.dart';
@@ -62,6 +63,34 @@ Map<String, dynamic> painelJson({
   },
   'cabecas_pagas_mes': 36,
   'valor_pago_mes': 2160000000,
+  // RF-BKO-05 (S5): os valores do mockup O01.
+  'receitas': {
+    'mes_atual': {
+      'mes': '2026-10',
+      'comissoes_liquidas': 13263158,
+      'iva_comissoes': 1856842,
+      'taxas_liquidas': 11578947,
+      'iva_taxas': 1621053,
+    },
+    'mes_anterior': {
+      'mes': '2026-09',
+      'comissoes_liquidas': 8719298,
+      'iva_comissoes': 1220702,
+      'taxas_liquidas': 0,
+      'iva_taxas': 0,
+    },
+  },
+  'cabecas_por_mes': [
+    for (final (mes, valor) in const [
+      ('2026-05', 0),
+      ('2026-06', 200000000),
+      ('2026-07', 310000000),
+      ('2026-08', 860000000),
+      ('2026-09', 1420000000),
+      ('2026-10', 2160000000),
+    ])
+      {'mes': mes, 'cabecas_pagas': valor ~/ 60000000, 'valor_pago': valor},
+  ],
 };
 
 ResponseBody json(int status, Object? corpo) => ResponseBody.fromString(
@@ -135,3 +164,8 @@ Future<void> preencher(WidgetTester tester, String codigo) async {
   );
   await tester.pump();
 }
+
+/// O router da app aberta pelo [abrir].
+GoRouter routerDe(WidgetTester tester) =>
+    ProviderScope.containerOf(tester.element(find.byType(KixiBackofficeApp)))
+        .read(routerProvider);

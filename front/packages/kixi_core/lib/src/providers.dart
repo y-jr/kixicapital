@@ -5,9 +5,11 @@ import 'api/problema_api.dart';
 import 'auth/autenticacao.dart';
 import 'auth/sessao.dart';
 import 'banco/candidaturas_banco.dart';
+import 'carteira/carteira.dart';
 import 'config.dart';
 import 'liquidacao/liquidacao.dart';
 import 'mercado/mercado.dart';
+import 'notificacoes/notificacoes.dart';
 import 'onboarding/validacao.dart';
 
 final configProvider = Provider<KixiConfig>((ref) => KixiConfig.doAmbiente());
@@ -50,6 +52,16 @@ final ciclosBancoProvider = Provider<ServicoCiclosBanco>(
 /// Backoffice: painel (O01), lotes (O05, O06), exceções (O07) e balancete (O08).
 final liquidacaoProvider = Provider<ServicoLiquidacao>(
   (ref) => ServicoLiquidacao(ref.watch(clienteApiProvider)),
+);
+
+/// Carteira, movimentos e comprovativos da taxa anual (ecrãs 11 e 20, RF-FAT-02).
+final carteiraProvider = Provider<ServicoCarteira>(
+  (ref) => ServicoCarteira(ref.watch(clienteApiProvider)),
+);
+
+/// Caixa, preferências e dispositivos (ecrãs 15 e 16, RF-NOT).
+final notificacoesProvider = Provider<ServicoNotificacoes>(
+  (ref) => ServicoNotificacoes(ref.watch(clienteApiProvider)),
 );
 
 final validacaoProvider = Provider<ServicoValidacao>(

@@ -13,6 +13,9 @@ class ServidorFalso implements HttpClientAdapter {
   final respostas = <String, ResponseBody Function(Map<String, dynamic>)>{};
   final pedidos = <(String, Map<String, dynamic>)>[];
 
+  /// (método, caminho, query) de cada pedido.
+  final consultas = <(String, String, Map<String, dynamic>)>[];
+
   @override
   Future<ResponseBody> fetch(
     RequestOptions opcoes,
@@ -23,6 +26,7 @@ class ServidorFalso implements HttpClientAdapter {
         ? opcoes.data as Map<String, dynamic>
         : <String, dynamic>{};
     pedidos.add((opcoes.path, dados));
+    consultas.add((opcoes.method, opcoes.path, opcoes.queryParameters));
     final resposta = respostas[opcoes.path];
     return resposta == null
         ? json(404, {'code': 'nao_existe'})
@@ -58,6 +62,8 @@ Future<(ServidorFalso, ArmazenamentoSessaoEmMemoria)> abrirApp(
   WidgetTester tester, {
   String? papelComSessao,
   Widget Function()? app,
+  // Respostas que têm de estar prontas antes de a app abrir (ex.: o sino).
+  void Function(ServidorFalso)? preparar,
 }) async {
   // Telemóvel (mockups 01 a 05): 390 × 844.
   tester.view.physicalSize = const Size(390, 844);
@@ -68,6 +74,13 @@ Future<(ServidorFalso, ArmazenamentoSessaoEmMemoria)> abrirApp(
   servidor.respostas['/me'] = (_) => json(200, perfilJson());
   servidor.respostas['/kixikilas'] = (_) => json(200, []);
   servidor.respostas['/me/capacidade'] = (_) => json(200, capacidadeJson());
+  servidor.respostas['/me/carteira'] = (_) => json(200, carteiraJson());
+  servidor.respostas['/me/movimentos'] = (_) => json(200, movimentosJson());
+  servidor.respostas['/me/notificacoes/nao-lidas'] = (_) =>
+      json(200, {'nao_lidas': 0});
+  servidor.respostas['/me/notificacoes/preferencias'] = (_) =>
+      json(200, preferenciasJson());
+  preparar?.call(servidor);
   final sessao = ArmazenamentoSessaoEmMemoria();
   if (papelComSessao != null) {
     await sessao.guardar(acesso: tokenDe(papelComSessao), refresh: 'r-0');
@@ -209,7 +222,7 @@ Map<String, dynamic> mandatoJson({String? aceiteEm}) => {
   'texto':
       'Autorizo o BAI a debitar da conta 0040 •••• 8901 100.000,00 Kz por mês, '
       'em 6 débitos.',
-  'versao_texto': '1.1',
+  'versao_texto': '1.2',
   'assinar_ate': '2026-12-07',
   'aceite_em': aceiteEm,
   'calendario': [
@@ -229,3 +242,124 @@ Map<String, dynamic> mandatoJson({String? aceiteEm}) => {
       },
   ],
 };
+
+/// GET /me/carteira com os valores dos mockups 11 e 20.
+Map<String, dynamic> carteiraJson() => {
+  'comprometido_mes': 15000000,
+  'reservado_em_analise': 10000000,
+  'salario_validado': 85000000,
+  'capacidade_disponivel': 500000,
+  'disponivel_por_nivel': {'terciario': 500000},
+  'total_contribuido': 95000000,
+  'total_recebido': 49500000,
+  'proximo_debito': {
+    'tipo': 'debito',
+    'data': '2026-11-18',
+    'valor': 15000000,
+    'referencia': 'K-1041',
+    'kixikila_id': 'k-41',
+    'ciclo': 4,
+    'ciclos': 6,
+    'posicao': null,
+    'condicional': false,
+  },
+  'proximo_recebimento': {
+    'tipo': 'recebimento',
+    'data': '2026-11-25',
+    'valor': 89100000,
+    'referencia': 'K-1041',
+    'kixikila_id': 'k-41',
+    'ciclo': 4,
+    'ciclos': 6,
+    'posicao': 4,
+    'condicional': false,
+  },
+};
+
+Map<String, dynamic> movimentoJson(
+  String id,
+  String tipo,
+  String data,
+  int valor,
+  String descricao, {
+  int? ciclo,
+  int? ciclos,
+  int? comissao,
+}) => {
+  'id': id,
+  'tipo': tipo,
+  'data': data,
+  'valor': valor,
+  'descricao': descricao,
+  'referencia': null,
+  'kixikila_id': null,
+  'banco': tipo == 'contribuicao' ? 'BAI' : null,
+  'ciclo': ciclo,
+  'ciclos': ciclos,
+  'cabeca': comissao == null ? null : valor + comissao,
+  'comissao': comissao,
+};
+
+/// GET /me/movimentos (ecrã 20).
+Map<String, dynamic> movimentosJson({
+  String tipo = 'todos',
+  String? cursor,
+}) => {
+  'itens': [
+    if (tipo == 'todos' || tipo == 'contribuicoes')
+      movimentoJson(
+        'm-1',
+        'contribuicao',
+        '2026-10-26',
+        -15000000,
+        'Contribuição K-1041',
+        ciclo: 3,
+        ciclos: 6,
+      ),
+    if (tipo == 'todos' || tipo == 'recebimentos')
+      movimentoJson(
+        'm-2',
+        'recebimento',
+        '2026-06-25',
+        49500000,
+        'Recebimento K-0987',
+        comissao: 500000,
+      ),
+    if (tipo == 'todos' || tipo == 'taxas')
+      movimentoJson('m-3', 'taxa', '2026-05-05', -100000, 'Taxa anual 2026'),
+  ],
+  'proximo_cursor': null,
+  'proximos': cursor != null
+      ? <Object>[]
+      : [
+          {
+            'tipo': 'debito',
+            'data': '2026-12-21',
+            'valor': 10000000,
+            'referencia': 'K-1045',
+            'kixikila_id': 'k-45',
+            'ciclo': 1,
+            'ciclos': 6,
+            'posicao': null,
+            'condicional': true,
+          },
+        ],
+};
+
+Map<String, dynamic> preferenciasJson({
+  bool sms = true,
+  bool novas = false,
+}) => {
+  'sms_debitos_recebimentos': sms,
+  'novas_kixikilas': novas,
+  'obrigatorias': ['cancelamento', 'debito', 'falha', 'mandato', 'seguranca'],
+  'sms_desligavel': ['debito', 'recebimento'],
+};
+
+/// Desloca até ao widget (a lista do telemóvel é comprida) e toca nele.
+Future<void> tocarVisivel(WidgetTester tester, Finder alvo) async {
+  await tester.ensureVisible(alvo);
+  await tester.pumpAndSettle();
+  await tester.tap(alvo);
+  await tester.pumpAndSettle();
+}

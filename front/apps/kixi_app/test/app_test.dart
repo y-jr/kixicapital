@@ -23,7 +23,7 @@ void main() {
       expect(find.text('Kixi Capital'), findsOneWidget);
       await tester.tap(find.text('Carteira').last);
       await tester.pumpAndSettle();
-      expect(find.text('RF-CAR-01'), findsOneWidget);
+      expect(find.text('COMPROMETIDO POR MÊS'), findsOneWidget);
     });
 
     testWidgets('terminar sessão chama a API e volta às boas-vindas', (
@@ -36,8 +36,12 @@ void main() {
       servidor.respostas['/auth/sair'] = (_) => json(204, null);
       await tester.tap(find.text('Perfil').last);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Terminar sessão'));
-      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('Terminar sessão'),
+        300,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tocarVisivel(tester, find.text('Terminar sessão'));
 
       expect(servidor.pedidos.map((p) => p.$1), contains('/auth/sair'));
       expect(await sessao.tokenRefresh(), isNull);

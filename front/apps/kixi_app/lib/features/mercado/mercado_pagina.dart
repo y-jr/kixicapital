@@ -252,7 +252,7 @@ String motivoBloqueio(String? motivo) => switch (motivo) {
   'salario_abaixo_do_minimo' => 'Salário abaixo do mínimo do nível',
   'incumprimento_reportado' => 'Contribuição por regularizar',
   'excede_limite' => 'Fora da capacidade',
-  'taxa_anual_em_atraso' => 'Taxa anual em atraso',
+  'taxa_anual_em_atraso' => 'Taxa anual por pagar',
   'excecao_aberta' => 'Há uma situação por resolver',
   _ => 'Indisponível',
 };
