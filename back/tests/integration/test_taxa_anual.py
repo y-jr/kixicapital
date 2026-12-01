@@ -28,6 +28,7 @@ from apoio import (
     kixikila_ativa,
     kixikila_publicada,
     operador,
+    sem_dados_pessoais,
     sessoes,
 )
 from sqlalchemy import select, text
@@ -45,6 +46,7 @@ from kixi.modules.liquidacao import clkc, lancamentos
 from kixi.modules.liquidacao import service as liquidacao
 from kixi.modules.liquidacao.models import Excecao, Instrucao, Lote
 from kixi.modules.mercado import service as mercado
+from kixi.modules.notificacoes.models import Notificacao
 from kixi.modules.notificacoes.service import MensageiroMemoria
 from kixi.modules.parametros.domain import (
     PARAMETROS_PADRAO,
@@ -100,6 +102,20 @@ async def _cenario(
         "ciclos": ciclos,
         "aniversario": aniversario(primeira, primeira.year + 1),
     }
+
+
+async def _avisos(engine: AsyncEngine, evento: str, quem: dict[str, Any]) -> list[Notificacao]:
+    async with sessoes(engine)() as s:
+        return list(
+            (
+                await s.scalars(
+                    select(Notificacao).where(
+                        Notificacao.evento == evento,
+                        Notificacao.utilizador_id == uuid.UUID(quem["id"]),
+                    )
+                )
+            ).all()
+        )
 
 
 async def _taxa(engine: AsyncEngine, quem: dict[str, Any]) -> TaxaAnual:
@@ -178,6 +194,10 @@ async def test_tc15_taxa_anual_no_lote_bloqueio_e_desbloqueio(
     assert antes.geradas == 0
     geradas = await correr(engine, faturacao.gerar_taxas_vencidas, aniv)
     assert (geradas.geradas, geradas.consideradas) == (2, 2)
+    # RF-NOT-01: o aviso de que a taxa vai ser debitada (um por taxa, também ao reexecutar).
+    a_debitar = await _avisos(engine, "taxa_anual_a_debitar", p1)
+    assert a_debitar and all(a.obrigatoria for a in a_debitar)
+    assert a_debitar[0].parametros["valor"] == TAXA
     assert (await correr(engine, faturacao.gerar_taxas_vencidas, aniv)).geradas == 0  # idem.
     taxa1 = await _taxa(engine, p1)
     assert (taxa1.estado, taxa1.valor, taxa1.iva, taxa1.vence_em) == (
@@ -243,6 +263,16 @@ async def test_tc15_taxa_anual_no_lote_bloqueio_e_desbloqueio(
         "iva_a_pagar": -IVA_TAXA,
     }
 
+    # RF-NOT-01: p1 recebe a cobrança; p2 a falha (obrigatória). Sem dados pessoais.
+    cobrada = await _avisos(engine, "taxa_anual_cobrada", p1)
+    assert cobrada and cobrada[0].parametros["taxa_id"] == str(taxa1.id)
+    assert await _avisos(engine, "taxa_anual_cobrada", p2) == []
+    falhou = await _avisos(engine, "taxa_anual_falhou", p2)
+    assert falhou and all(a.obrigatoria for a in falhou)
+    assert falhou[0].parametros == {"valor": TAXA, "ano": aniv.year, "taxa_id": str(taxa2.id)}
+    assert await _avisos(engine, "taxa_anual_falhou", p1) == []
+    sem_dados_pessoais(a_debitar + cobrada + falhou, [p1, p2])
+
     # --- Regra 6.6: p2 não se candidata; p1 sim ---
     criador = await operador(engine, Papel.KIXI_OPERADOR)
     publicador = await operador(engine, Papel.KIXI_OPERADOR)
@@ -250,6 +280,14 @@ async def test_tc15_taxa_anual_no_lote_bloqueio_e_desbloqueio(
     r = await candidatar(api, p2, nova["id"])
     assert (r.status_code, r.json()["code"]) == (403, "taxa_anual_em_atraso"), r.text
     assert (await candidatar(api, p1, nova["id"])).status_code == 201
+    # O mercado também o diz: nenhuma kixikila é compatível, com o motivo.
+    mercado_p2 = (await api.get(f"/api/v1/kixikilas/{nova['id']}", headers=cab(p2))).json()
+    assert (mercado_p2["compativel"], mercado_p2["motivo_bloqueio"]) == (
+        False,
+        "taxa_anual_em_atraso",
+    )
+    compativeis = await api.get("/api/v1/kixikilas", headers=cab(p2), params={"compativeis": True})
+    assert compativeis.json() == []
 
     # ... mas o ciclo em curso liquida na mesma (as participações em curso não são afetadas).
     await _liquidar_e_pagar(engine, fila, gateway, ciclo1, c["a"]["codigo"])
@@ -265,7 +303,10 @@ async def test_tc15_taxa_anual_no_lote_bloqueio_e_desbloqueio(
     await _responder(engine, gateway)
     taxa2 = await _taxa(engine, p2)
     assert (taxa2.estado, taxa2.tentativas, taxa2.falhas) == ("paga", 2, 1)
+    mercado_p2 = (await api.get(f"/api/v1/kixikilas/{nova['id']}", headers=cab(p2))).json()
+    assert (mercado_p2["compativel"], mercado_p2["motivo_bloqueio"]) == (True, None)
     assert (await candidatar(api, p2, nova["id"])).status_code == 201
+    assert len(await _avisos(engine, "taxa_anual_cobrada", p2)) >= 1
     r = await api.get("/api/v1/me/taxas", headers=cab(p2))
     [comprovativo] = r.json()
     assert (comprovativo["estado"], comprovativo["tentativas"]) == ("paga", 2)
@@ -344,6 +385,9 @@ async def test_tres_recusas_deixam_a_taxa_em_atraso(
         taxa = await _taxa(engine, p_b)
         assert taxa.estado == ("em_atraso" if numero == 3 else "falhou")
         assert taxa.falhas == numero
+    # Um aviso de falha por tentativa recusada (as referências são por tentativa).
+    falhas = await _avisos(engine, "taxa_anual_falhou", p_b)
+    assert {a.referencia.rsplit(":", 1)[1] for a in falhas} == {"1", "2", "3"}
     async with sessoes(engine)() as s:
         assert await faturacao.taxa_anual_em_atraso(s, uuid.UUID(p_b["id"]))
         assert await faturacao.bloquear_cobraveis(s, {uuid.UUID(p_b["id"])}) == []

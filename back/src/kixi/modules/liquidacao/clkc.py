@@ -67,6 +67,7 @@ from kixi.modules.liquidacao.models import (
     VerificacaoRazao,
 )
 from kixi.modules.mercado import service as mercado
+from kixi.modules.notificacoes import service as notificacoes
 from kixi.modules.onboarding import service as onboarding
 from kixi.modules.parametros.service import (
     parametros_financeiros,
@@ -143,8 +144,8 @@ async def abrir_excecao(
     aberta_por: uuid.UUID | None = None,
 ) -> Excecao:
     """Abre a exceção, ou devolve a que já está aberta com a mesma chave. **Sem commit.**
-    O alerta ao banco e ao Financeiro é, por agora, um log estruturado sem dados pessoais e
-    a exceção visível no portal e no backoffice: TODO(RF-NOT)."""
+    Uma exceção nova fica num log estruturado sem dados pessoais e avisa por e-mail
+    (`_avisar_excecao`, RF-NOT) o Financeiro e o banco responsável, na mesma transação."""
     novo_id = uuid7()
     async with com_acao(session, "abrir_excecao"):
         inserido = await session.scalar(
@@ -189,7 +190,53 @@ async def abrir_excecao(
                 "ciclo_id": str(ciclo_id) if ciclo_id else None,
             },
         )
+        await _avisar_excecao(session, excecao)
     return excecao
+
+
+# O banco do participante também acompanha as obrigações (B07, B08): o analista recebe estas.
+_EXCECOES_PARA_O_ANALISTA = ("contribuicao_em_falta",)
+
+
+async def _avisar_excecao(session: AsyncSession, excecao: Excecao) -> None:
+    """RF-NOT, regra 6.5: `excecao_aberta` (só e-mail, com o tipo, ids e a ligação ao
+    portal) ao Financeiro e, se a exceção tem banco responsável, ao supervisor desse banco
+    (e ao analista numa contribuição em falta). Um ficheiro rejeitado avisa com
+    `ficheiro_invalido` (quem chama). Uma exceção aberta pelo próprio banco (incumprimento
+    reportado) não volta ao banco. Idempotente pela exceção."""
+    if excecao.tipo == "ficheiro_rejeitado":
+        return
+    destinos: list[tuple[str, uuid.UUID | None]] = [("kixi_financeiro", None)]
+    if excecao.banco_id is not None and excecao.aberta_por is None:
+        destinos.append(("banco_supervisor", excecao.banco_id))
+        if excecao.tipo in _EXCECOES_PARA_O_ANALISTA:
+            destinos.append(("banco_analista", excecao.banco_id))
+    for destino in destinos:
+        await notificacoes.notificar(
+            session,
+            "excecao_aberta",
+            referencia=f"excecao:{excecao.id}",
+            dados={
+                "tipo": excecao.tipo,
+                "excecao_id": excecao.id,
+                "ciclo_id": excecao.ciclo_id,
+                "lote_id": excecao.lote_id,
+            },
+            destino_operadores=destino,
+        )
+
+
+async def _avisar_ficheiro_invalido(
+    session: AsyncSession, ficheiro_id: uuid.UUID, erro: str | None, excecao: Excecao
+) -> None:
+    """RF-BAN-03, RF-NOT: um ficheiro (retorno ou extrato) rejeitado avisa o Financeiro."""
+    await notificacoes.notificar(
+        session,
+        "ficheiro_invalido",
+        referencia=f"ficheiro:{ficheiro_id}",
+        dados={"ficheiro_id": ficheiro_id, "erro": erro, "excecao_id": excecao.id},
+        destino_operadores=("kixi_financeiro", None),
+    )
 
 
 _ID_SEGURO = re.compile(r"[^A-Za-z0-9-]")
@@ -881,6 +928,22 @@ async def _efeito_pagamento(
         if ciclo.estado == "pago":
             ciclo.estado = "fechado"
             await session.flush()
+    # RF-NOT-01: o beneficiário recebeu a cabeça líquida (idempotente pelo ciclo).
+    await notificacoes.notificar(
+        session,
+        "pagamento_recebido",
+        referencia=f"pag:{ciclo.id}",
+        utilizador_id=beneficiario.utilizador_id,
+        dados={
+            "valor": instrucao.valor,
+            "comissao": kixikila.contribuicao_mensal * kixikila.participantes - instrucao.valor,
+            "data": mercado.hoje(),
+            "ciclo_id": ciclo.id,
+            "referencia": kixikila.referencia,
+            "kixikila_id": kixikila.id,
+            "participacao_id": beneficiario.id,
+        },
+    )
     abertos = await session.scalar(
         select(func.count()).where(Ciclo.kixikila_id == kixikila.id, Ciclo.estado != "fechado")
     )
@@ -912,7 +975,14 @@ async def _efeito_taxa(session: AsyncSession, taxa: faturacao.TaxaAnual, agora: 
             lancamentos.taxa_anual_cobrada(str(taxa.utilizador_id), taxa.ano, taxa.valor, taxa.iva),
         )
         await faturacao.marcar_paga(session, taxa, agora)
-    # TODO(RF-NOT): avisar o participante de que a taxa anual foi cobrada (com o comprovativo).
+    # RF-NOT-01, RF-FAT-02: o comprovativo fica em `GET /me/taxas`.
+    await notificacoes.notificar(
+        session,
+        "taxa_anual_cobrada",
+        referencia=f"taxa:{taxa.id}",
+        utilizador_id=taxa.utilizador_id,
+        dados={"valor": taxa.valor, "ano": taxa.ano, "data": mercado.hoje(), "taxa_id": taxa.id},
+    )
 
 
 async def _falha_taxa(session: AsyncSession, instrucao: Instrucao) -> None:
@@ -928,10 +998,18 @@ async def _falha_taxa(session: AsyncSession, instrucao: Instrucao) -> None:
         "taxa_anual_recusada",
         extra={"taxa_id": str(taxa.id), "tentativa": taxa.tentativas, "estado": estado.value},
     )
-    # TODO(RF-NOT): avisar o participante de que o débito da taxa anual falhou (e de que não
-    # pode fazer novas candidaturas até ficar paga). Com `estado` EM_ATRASO:
-    # TODO(RF-NOT): avisar o participante e o Financeiro de que a taxa ficou em atraso.
-    # TODO(RF-FAT-01): cobrança manual de uma taxa em atraso (hoje fica bloqueada).
+    # RF-NOT-01, regra 6.6 (obrigatório): uma por tentativa recusada. Em `em_atraso` não se
+    # avisa o Financeiro com `excecao_aberta`: não há exceção (o convénio não cobre a taxa) e
+    # a cobrança manual ainda não existe.
+    # TODO(RF-FAT-01): cobrança manual de uma taxa em atraso e o seu aviso ao Financeiro.
+    await notificacoes.notificar(
+        session,
+        "taxa_anual_falhou",
+        referencia=f"taxa:{taxa.id}:{taxa.tentativas}",
+        utilizador_id=taxa.utilizador_id,
+        dados={"valor": taxa.valor, "ano": taxa.ano, "taxa_id": taxa.id},
+        obrigatoria=True,
+    )
 
 
 async def importar_retorno(session: AsyncSession, envelope: object) -> ResultadoRetorno:
@@ -1002,7 +1080,7 @@ async def importar_retorno(session: AsyncSession, envelope: object) -> Resultado
         await session.rollback()
         return ResultadoRetorno(ja_importado=True)
     if not valido or banco is None:
-        await abrir_excecao(
+        excecao = await abrir_excecao(
             session,
             tipo="ficheiro_rejeitado",
             chave=f"ficheiro:{ficheiro_id}",
@@ -1011,6 +1089,7 @@ async def importar_retorno(session: AsyncSession, envelope: object) -> Resultado
             lote_id=lote_id,
             detalhe=erro,
         )
+        await _avisar_ficheiro_invalido(session, ficheiro_id, erro, excecao)
         await session.commit()
         _log.error("retorno_rejeitado", extra={"ficheiro_id": str(ficheiro_id), "erro": erro})
         return ResultadoRetorno(valido=False, excecoes=1, ficheiro_id=ficheiro_id)
@@ -1393,8 +1472,7 @@ async def _suspender(session: AsyncSession, ciclo: Ciclo, kixikila: mercado.Kixi
         ciclo.estado = "suspenso"
         await session.flush()
     await mercado.suspender(session, kixikila)
-    # TODO(RF-NOT): alerta ao banco do participante e ao Financeiro (SMS/e-mail). Por agora,
-    # um log estruturado sem dados pessoais e as exceções no portal e no backoffice.
+    await _avisar_suspensao(session, ciclo, kixikila, em_falta)
     _log.warning(
         "ciclo_suspenso",
         extra={
@@ -1405,6 +1483,46 @@ async def _suspender(session: AsyncSession, ciclo: Ciclo, kixikila: mercado.Kixi
         },
     )
     return len(em_falta)
+
+
+async def _avisar_suspensao(
+    session: AsyncSession,
+    ciclo: Ciclo,
+    kixikila: mercado.Kixikila,
+    em_falta: list[Contribuicao],
+) -> None:
+    """RF-NOT-01, regra 6.5 (obrigatórios): quem tem a contribuição em falta recebe
+    `contribuicao_em_falta`; os outros participantes recebem `kixikila_suspensa`, **sem**
+    dizer quem falhou. O banco e o Financeiro já foram avisados pelas exceções
+    (`_avisar_excecao`). Idempotente pela contribuição e pelo ciclo."""
+    kixikila_dados = {"referencia": kixikila.referencia, "kixikila_id": kixikila.id}
+    faltosos = {c.participacao_id for c in em_falta}
+    for contribuicao in em_falta:
+        await notificacoes.notificar(
+            session,
+            "contribuicao_em_falta",
+            referencia=f"falta:{contribuicao.id}",
+            utilizador_id=contribuicao.utilizador_id,
+            dados={
+                "valor": contribuicao.valor,
+                "data": ciclo.data_liquidacao,
+                "ciclo_id": ciclo.id,
+                "participacao_id": contribuicao.participacao_id,
+                **kixikila_dados,
+            },
+            obrigatoria=True,
+        )
+    for p in await candidaturas.ativas_da_kixikila(session, kixikila.id):
+        if p.id in faltosos:
+            continue
+        await notificacoes.notificar(
+            session,
+            "kixikila_suspensa",
+            referencia=f"suspensa:{ciclo.id}",
+            utilizador_id=p.utilizador_id,
+            dados={"ciclo_id": ciclo.id, "participacao_id": p.id, **kixikila_dados},
+            obrigatoria=True,
+        )
 
 
 async def liquidar_ciclos_d0(session: AsyncSession, hoje: date | None = None) -> ResultadoD0:
@@ -2307,13 +2425,14 @@ async def importar_extrato(session: AsyncSession, envelope: object) -> Resultado
         await session.rollback()
         return ResultadoExtrato(ja_importado=True)
     if not valido:
-        await abrir_excecao(
+        excecao = await abrir_excecao(
             session,
             tipo="ficheiro_rejeitado",
             chave=f"extrato:{extrato_id}",
             banco_id=banco.id if banco else None,
             detalhe=f"extrato:{erro}",
         )
+        await _avisar_ficheiro_invalido(session, extrato_id, f"extrato_{erro}", excecao)
         await session.commit()
         return ResultadoExtrato(valido=False)
     await session.commit()

@@ -14,6 +14,7 @@ from kixi.core.db import get_session
 from kixi.core.security import Papel, exige_papel
 from kixi.modules.candidaturas import service as candidaturas
 from kixi.modules.elegibilidade.service import verificar_candidatura
+from kixi.modules.faturacao import service as faturacao
 from kixi.modules.identidade.service import nomes_dos_participantes
 from kixi.modules.liquidacao.service import (
     ciclos_da_kixikila,
@@ -64,6 +65,8 @@ async def _resumos(
     salario = await salario_validado_vigente(session, utilizador_id)
     compromisso = await candidaturas.compromisso_global(session, utilizador_id)
     incumprimento = bool(await utilizadores_com_incumprimento(session, {utilizador_id}))
+    # Regra 6.6: com a taxa anual em atraso, nenhuma kixikila é compatível.
+    taxa_em_atraso = await faturacao.taxa_anual_em_atraso(session, utilizador_id)
     resumos = []
     for k in kixikilas:
         # Regra 6.3: min(L) entre o nível desta kixikila e os níveis em que já participa.
@@ -74,6 +77,7 @@ async def _resumos(
             nivel=NivelMercado(k.nivel),
             niveis_atuais=compromisso.niveis,
             incumprimento_reportado=incumprimento,
+            taxa_anual_em_atraso=taxa_em_atraso,
         )
         minha = minhas.get(k.id)
         resumos.append(

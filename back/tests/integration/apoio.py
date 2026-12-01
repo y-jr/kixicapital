@@ -437,3 +437,20 @@ async def extrato_que_confere(engine: Any, banco: str, dia: Any, diferenca: int 
         liquidacao.importar_extrato,
         GatewaySimulado.extrato(banco, dia, saldo + diferenca),
     )
+
+
+def sem_dados_pessoais(avisos: list[Any], pessoas: list[dict[str, Any]]) -> None:
+    """Notificações (S5): só os campos do modelo, e nada de BI, NIF, conta, telefone,
+    e-mail ou nome dos participantes."""
+    import json
+
+    from kixi.modules.notificacoes.domain import MODELOS
+
+    for aviso in avisos:
+        assert set(aviso.parametros) <= MODELOS[aviso.evento].campos
+        texto = json.dumps(aviso.parametros, ensure_ascii=False)
+        for p in pessoas:
+            for campo in ("bilhete_identidade", "nif", "email", "nome_completo"):
+                assert str(p[campo]).lower() not in texto.lower()
+            for campo in ("numero_conta", "telefone"):
+                assert re.sub(r"\D", "", p[campo])[-9:] not in re.sub(r"\D", "", texto)

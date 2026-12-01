@@ -139,6 +139,8 @@ MODELOS: dict[str, Modelo] = {
             {"valor", "data", "ciclo_id", *_KIXIKILA},
         ),
         _modelo("kixikila_suspensa", Categoria.FALHA, {"ciclo_id", *_KIXIKILA}),
+        # RF-FAT-01: a taxa venceu e vai no próximo débito da kixikila (aviso de débito).
+        _modelo("taxa_anual_a_debitar", Categoria.DEBITO, {"valor", "ano", "taxa_id"}),
         _modelo("taxa_anual_cobrada", Categoria.TAXA, {"valor", "ano", "data", "taxa_id"}),
         _modelo("taxa_anual_falhou", Categoria.FALHA, {"valor", "ano", "taxa_id"}),
         # Avisos aos operadores: só e-mail, com o id e a ligação ao portal.
@@ -338,6 +340,11 @@ def _caixa(nome: str, d: Mapping[str, Valor], x: Mapping[str, str]) -> Texto:
                 f"A {ref} está suspensa",
                 "Falta uma contribuição deste ciclo. Retoma quando o valor chegar.",
             )
+        case "taxa_anual_a_debitar":
+            return Texto(
+                f"Taxa anual {d.get('ano')}: {_kz(d.get('valor'))}",
+                "Vai ser debitada com o próximo débito da tua kixikila (IVA incluído).",
+            )
         case "taxa_anual_cobrada":
             return Texto(
                 f"Taxa anual {d.get('ano')} cobrada: {_kz(d.get('valor'))}", _data(d.get("data"))
@@ -380,6 +387,7 @@ def _push(nome: str, d: Mapping[str, Valor]) -> Texto:
         "pagamento_recebido": f"Recebimento da {ref}",
         "contribuicao_em_falta": f"Contribuição em falta na {ref}",
         "kixikila_suspensa": f"A {ref} está suspensa",
+        "taxa_anual_a_debitar": "Taxa anual a debitar",
         "taxa_anual_cobrada": "Taxa anual cobrada",
         "taxa_anual_falhou": "Taxa anual por pagar",
     }

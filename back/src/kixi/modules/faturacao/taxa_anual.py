@@ -34,6 +34,7 @@ from kixi.modules.candidaturas import service as candidaturas
 from kixi.modules.faturacao.domain import aniversario, ano_devido, valores
 from kixi.modules.faturacao.models import TaxaAnual
 from kixi.modules.mercado import service as mercado
+from kixi.modules.notificacoes import service as notificacoes
 from kixi.modules.parametros.service import parametros_financeiros, parametros_taxa_anual
 
 _POR_INSERCAO = 1000
@@ -81,11 +82,11 @@ async def gerar_taxas_vencidas(session: AsyncSession, hoje: date | None = None) 
             devidas.append((utilizador_id, ano, vence_em))
 
     taxa = valores(financeiros.taxa_anual, financeiros.iva_taxa)
-    geradas = 0
+    novas: list[tuple[uuid.UUID, uuid.UUID, int]] = []
     async with com_acao(session, "gerar_taxa_anual"):
         for inicio in range(0, len(devidas), _POR_INSERCAO):
             lote = devidas[inicio : inicio + _POR_INSERCAO]
-            inseridas = await session.scalars(
+            inseridas = await session.execute(
                 pg_insert(TaxaAnual)
                 .values(
                     [
@@ -105,10 +106,17 @@ async def gerar_taxas_vencidas(session: AsyncSession, hoje: date | None = None) 
                     ]
                 )
                 .on_conflict_do_nothing(index_elements=["utilizador_id", "ano"])
-                .returning(TaxaAnual.id)
+                .returning(TaxaAnual.id, TaxaAnual.utilizador_id, TaxaAnual.ano)
             )
-            geradas += len(inseridas.all())
+            novas.extend(inseridas.all())
+    # RF-NOT-01 (aviso de débito, obrigatório): só as taxas novas; idempotente pela taxa.
+    for taxa_id, utilizador_id, ano in novas:
+        await notificacoes.notificar(
+            session,
+            "taxa_anual_a_debitar",
+            referencia=f"taxa:{taxa_id}",
+            utilizador_id=utilizador_id,
+            dados={"valor": taxa.valor, "ano": ano, "taxa_id": taxa_id},
+        )
     await session.commit()
-    # TODO(RF-NOT): aviso ao participante de que a taxa anual vai ser debitada no próximo
-    # débito da kixikila (ainda sem modelo de notificação).
-    return ResultadoTaxas(geradas=geradas, consideradas=len(por_utilizador))
+    return ResultadoTaxas(geradas=len(novas), consideradas=len(por_utilizador))
