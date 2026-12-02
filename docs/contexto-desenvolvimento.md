@@ -113,7 +113,7 @@ Os mockups estão em `docs/mockups/src/`. Cada ecrã novo deve seguir o mockup c
 
 ## 5. Próximos passos
 
-O plano tem 7 sprints de 2 semanas (secção 15). O **S0** (infraestrutura, CI/CD e login), o **S1** (validação bancária), o **S2** (mercado, candidaturas e limites), o **S3** (portal do banco e ordem de recebimento) e o **S4** (razão, CLKC e gateway) estão feitos; segue-se o **S5** (carteira, notificações e taxa anual).
+O plano tem 7 sprints de 2 semanas (secção 15). O **S0** (infraestrutura, CI/CD e login), o **S1** (validação bancária), o **S2** (mercado, candidaturas e limites), o **S3** (portal do banco e ordem de recebimento), o **S4** (razão, CLKC e gateway) e o **S5** (carteira, notificações e taxa anual) estão feitos; segue-se o **S6** (desempenho, segurança e pentest).
 
 1. ~~**Persistência base**~~ — **feito a 29/11/2026**:
    - migração `0001_esquema_inicial` com `identidade`, `parametros`, `auditoria`, `razao` e `banco` (dependência de FK);
@@ -297,6 +297,56 @@ O plano tem 7 sprints de 2 semanas (secção 15). O **S0** (infraestrutura, CI/C
      - notificações (os alertas da CLKC são hoje um log e a exceção visível: `TODO(RF-NOT)`);
      - substituição (questão 13);
      - menu do backoffice filtrado por papel.
+
+8. ~~**S5: carteira, notificações e taxa anual**~~, **feito a 02/12/2026** (ramo `s5/carteira-notificacoes-taxa`):
+   - **Taxa anual (RF-FAT-01/02, regra 6.6, TC-15)**, em `faturacao/` e na migração 0009:
+     - é gerada no 1.º aniversário da primeira ativação e debitada no lote D−5 do banco, na conta do mandato;
+     - lança D FLG / C Receita taxa anual / C IVA a pagar (100.000 = 87.719 + 12.281);
+     - até 3 tentativas, depois `em_atraso`; com a taxa em atraso, não há novas candidaturas nem kixikilas compatíveis no mercado;
+     - comprovativo em `GET /me/taxas`;
+     - a repartição mensal transfere também a receita da taxa (o FLG volta a zero).
+   - **Notificações (RF-NOT-01 a 03)**, em `notificacoes/` e nas migrações 0010 e 0011:
+     - outbox transacional e idempotente, com 5 tentativas;
+     - SMS, e-mail, push (driver por definir) e caixa na app;
+     - silêncio noturno das 21h às 8h;
+     - preferências, em que os avisos obrigatórios não se desligam;
+     - retenção de 12 meses, com a auditoria sem os parâmetros;
+     - SMS e push sem valores;
+     - os eventos de candidaturas, sorteio, mandato, ativação, cancelamento, validação, aviso de débito, pagamento, falta e suspensão (quem falhou não é revelado), exceções e ficheiros inválidos aos operadores, e taxa.
+   - **Carteira (RF-CAR-01 a 03)**, no módulo `carteira/` (ADR 0002): `GET /me/carteira` e `GET /me/movimentos`, com cursor e filtros.
+   - **O01 completo (RF-BKO-05)**: receitas sem IVA, com o IVA à parte, e cabeças pagas dos últimos 6 meses.
+   - **Flutter**:
+     - ecrãs 11, 20 e 15, a parte das notificações do 16 e os comprovativos;
+     - O01 com gráfico;
+     - menu do backoffice por papel.
+   - **Substituição (questão 13)**: antes do sorteio já funcionava e tem teste. Depois do sorteio fica fora, porque contradiz o TC-20.
+   - **Revisão de segurança aplicada** (2 médios, 7 baixos; sem críticos nem altos):
+     - a auditoria das notificações deixa de guardar os parâmetros;
+     - o valor da taxa fica preso à versão do mandato (v1.2);
+     - o token de push não passa de uma conta para outra (409) e é apagado no logout;
+     - o push só vai para participantes ativos, e uma falha parcial não repete o envio;
+     - um SAVEPOINT por entrega;
+     - os caracteres de controlo são recusados;
+     - os avisos da CLKC nunca desfazem operações financeiras.
+   - **A confirmar com a equipa Kixi:**
+     - a primeira taxa no 1.º aniversário (quem faz só uma kixikila de 6 meses nunca paga);
+     - o texto do mandato v1.2 com a cláusula da taxa (jurista);
+     - 3 tentativas e depois cobrança manual (por fazer);
+     - os fornecedores de SMS e FCM;
+     - o silêncio noturno;
+     - o SMS sem valores (DPO);
+     - a retenção de 12 meses (DPO);
+     - o aviso de débito 3 dias antes do D−5;
+     - o token de outra conta recusado com 409.
+   - **Para o S6**:
+     - desempenho (TC-22 e 23);
+     - segurança e pentest;
+     - TC-24 e 25;
+     - FCM real;
+     - cobrança manual da taxa;
+     - substituição depois do sorteio, se a equipa a aprovar;
+     - relatórios CSV (RF-BKO-05);
+     - `relatorios/api.py` por formatar.
 
 **Em cada RF:**
 1. Usa o agente `produto-requisitos` para confirmar o âmbito.
