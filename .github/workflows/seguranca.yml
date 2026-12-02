@@ -50,7 +50,9 @@ jobs:
           persist-credentials: false
       - name: Semgrep
         run: |
+          # Sem root, o HOME da imagem (/) não é gravável: o Semgrep guarda logs e cache em /tmp.
           docker run --rm --user "$(id -u):$(id -g)" -e SEMGREP_SEND_METRICS=off \
+            -e HOME=/tmp -e XDG_CONFIG_HOME=/tmp -e XDG_CACHE_HOME=/tmp \
             -v "$PWD:/src" -w /src "$SEMGREP_IMAGEM" semgrep scan --metrics=off --error \
             --severity ERROR --severity WARNING \
             --config p/python --config p/secrets --config p/dockerfile \
