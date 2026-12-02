@@ -1,0 +1,9 @@
+# Trivy (.github/workflows/seguranca.yml). A CI falha em HIGH/CRITICAL com correção
+# disponível (--ignore-unfixed). Só se ignora uma CVE aqui com:
+#   - o motivo (porque não se aplica ou porque ainda não há forma de corrigir);
+#   - a data de expiração (exp:AAAA-MM-DD), para voltar a ser avaliada;
+#   - revisão do revisor-seguranca.
+# Formato: <ID> exp:<data>   # motivo
+#
+# (vazio a 02/12/2026: os achados das imagens foram corrigidos nos Dockerfiles —
+#  apt-get upgrade, pip fora do runtime, gosu removido, Caddy recompilado com x/net 0.62.0)

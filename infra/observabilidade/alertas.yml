@@ -1,0 +1,55 @@
+# Regras de alerta do Prometheus (RNF-14, RNF-05), para quando a stack de observabilidade
+# existir na VPS (Prometheus + postgres_exporter + blackbox; secção 9.1). Até lá, o arquivo de
+# WAL e os backups já alertam por webhook a partir do serviço `backup`
+# (infra/postgres/kixi-arquivo-wal.sh, kixi-backup.sh).
+#
+# Os alertas de job falhado, razão desequilibrado e ficheiro bancário rejeitado dependem de
+# métricas da app que ainda não existem (kixi_job_*, kixi_razao_*, kixi_ficheiro_*): os nomes
+# abaixo são a proposta a implementar no backend (a confirmar).
+groups:
+  - name: kixi-backup
+    rules:
+      - alert: ArquivoWalFalhou
+        # A última tentativa do archive_command falhou (pg_stat_archiver).
+        expr: pg_stat_archiver_last_failed_time_seconds > pg_stat_archiver_last_archive_time_seconds
+        for: 5m
+        labels: {severidade: critica}
+        annotations:
+          resumo: "Arquivo de WAL a falhar: o RPO de 5 min deixa de estar garantido"
+          guiao: docs/operacao/restauro.md
+      - alert: ArquivoWalAtrasado
+        # Sem arquivo há mais de 10 min com escrita na base (archive_timeout=60 s).
+        expr: (time() - pg_stat_archiver_last_archive_time_seconds) > 600 and rate(pg_stat_database_xact_commit{datname="kixi"}[10m]) > 0
+        for: 5m
+        labels: {severidade: critica}
+        annotations:
+          resumo: "Nenhum segmento de WAL arquivado há mais de 10 minutos"
+      - alert: BackupCompletoEmFalta
+        # Métrica textfile escrita pelo serviço backup (a acrescentar com o node_exporter).
+        expr: (time() - kixi_backup_ultimo_completo_timestamp_seconds) > 26 * 3600
+        labels: {severidade: alta}
+        annotations:
+          resumo: "Sem backup completo nas últimas 26 h"
+
+  - name: kixi-api
+    rules:
+      - alert: Erros5xxAcimaDe1Porcento
+        expr: |
+          sum(rate(caddy_http_request_duration_seconds_count{code=~"5.."}[5m]))
+            / sum(rate(caddy_http_request_duration_seconds_count[5m])) > 0.01
+        for: 5m
+        labels: {severidade: alta}
+        annotations:
+          resumo: "Mais de 1% de respostas 5xx (RNF-14)"
+
+  - name: kixi-negocio  # métricas propostas, a implementar no backend
+    rules:
+      - alert: JobFalhou
+        expr: increase(kixi_job_falhas_total[15m]) > 0
+        labels: {severidade: alta}
+      - alert: RazaoDesequilibrado
+        expr: kixi_razao_desequilibrio_centimos != 0
+        labels: {severidade: critica}
+      - alert: FicheiroBancarioRejeitado
+        expr: increase(kixi_ficheiro_rejeitado_total[1h]) > 0
+        labels: {severidade: alta}

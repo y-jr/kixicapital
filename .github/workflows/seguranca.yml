@@ -1,0 +1,173 @@
+# Segurança automática (RNF-06, secção 14.1): em cada pull request e todas as semanas.
+# Três jobs em paralelo, para não atrasar o PR:
+#   - seguranca-codigo:  Semgrep (Python, Dart, Dockerfile, Actions, compose, segredos) e gitleaks
+#                        (histórico completo);
+#   - seguranca-imagens: Trivy nas imagens app, gateway, postgres e caddy construídas dos
+#                        Dockerfiles + Trivy fs/config ao repositório. Falha em HIGH/CRITICAL
+#                        com correção disponível;
+#   - seguranca-dast:    a API real (modo staging, papéis da BD, atrás do Caddy de produção) e o
+#                        build web do kixi_app; OWASP ZAP (baseline no PR, scan ativo à
+#                        semana) e a CSP verificada num Chromium.
+# Supressões com motivo por linha: .semgrepignore, .trivyignore, .gitleaks.toml,
+# infra/seguranca/zap-*.conf.
+#
+# Ações fixadas por SHA (comentário com a versão); ferramentas em imagens fixadas por digest.
+# Fixo em ubuntu-24.04 como o job backend da ci.yml (gpg do 26.04, secção 6 do contexto).
+# Nenhum segredo: o DAST usa chaves aleatórias geradas no próprio job e deitadas fora.
+name: seguranca
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "0 4 * * 1"  # segundas, 05:00 em Luanda
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: seguranca-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  SEMGREP_IMAGEM: semgrep/semgrep:1.187.0@sha256:0c8dfa7aa1ca8c50233ec9110e8cd88d139dedd603d56507493f74c6f4b3e062
+  GITLEAKS_IMAGEM: ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+  # O trivy-action e o setup-trivy foram comprometidos em 2026; usar só a imagem por digest.
+  TRIVY_IMAGEM: aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+  ZAP_IMAGEM: ghcr.io/zaproxy/zaproxy:2.17.1@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c
+  PLAYWRIGHT_IMAGEM: mcr.microsoft.com/playwright:v1.65.2-noble@sha256:d25b33f3d4d72b7cdc149823ebe8ced8df5d9cd2ceb543cfc92e1bfac071d2e5
+
+jobs:
+  seguranca-codigo:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0  # gitleaks percorre o histórico todo
+          persist-credentials: false
+      - name: Semgrep
+        run: |
+          docker run --rm --user "$(id -u):$(id -g)" -e SEMGREP_SEND_METRICS=off \
+            -v "$PWD:/src" -w /src "$SEMGREP_IMAGEM" semgrep scan --metrics=off --error \
+            --severity ERROR --severity WARNING \
+            --config p/python --config p/secrets --config p/dockerfile \
+            --config p/github-actions --config p/docker-compose --config r/dart \
+            --sarif -o semgrep.sarif
+      - name: gitleaks (histórico completo)
+        run: |
+          docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/repo" "$GITLEAKS_IMAGEM" \
+            git /repo --redact --no-banner -c /repo/.gitleaks.toml --exit-code 1
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: semgrep-sarif
+          path: semgrep.sarif
+          if-no-files-found: ignore
+
+  seguranca-imagens:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ~/.cache/trivy
+          key: trivy-db-${{ github.run_id }}
+          restore-keys: trivy-db-
+      - name: Construir as imagens (as mesmas da release)
+        run: |
+          docker build --target app -t kixi-app:ci back
+          docker build --target gateway -t kixi-gateway:ci back
+          docker build -t kixi-postgres:ci infra/postgres
+          docker build -t kixi-caddy:ci infra/caddy
+          docker build -t kixi-redis:ci infra/redis
+      - name: Trivy nas imagens (HIGH/CRITICAL corrigíveis)
+        run: |
+          for img in kixi-app:ci kixi-gateway:ci kixi-postgres:ci kixi-caddy:ci kixi-redis:ci; do
+            echo "::group::$img"
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+              -v "$HOME/.cache/trivy:/root/.cache/trivy" -v "$PWD/.trivyignore:/.trivyignore:ro" \
+              "$TRIVY_IMAGEM" image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed \
+              --ignorefile /.trivyignore --exit-code 1 "$img"
+            echo "::endgroup::"
+          done
+      - name: Trivy no repositório (dependências, segredos e configuração)
+        run: |
+          docker run --rm -v "$HOME/.cache/trivy:/root/.cache/trivy" -v "$PWD:/repo:ro" \
+            "$TRIVY_IMAGEM" fs --scanners vuln,secret,misconfig --severity HIGH,CRITICAL \
+            --ignore-unfixed --ignorefile /repo/.trivyignore --exit-code 1 /repo
+
+  seguranca-dast:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2  # v2.23.0
+        with:
+          channel: stable
+          flutter-version: 3.47.5  # igual à ci.yml
+      - name: Build web do kixi_app (CanvasKit e fontes da própria origem)
+        working-directory: front
+        run: |
+          flutter pub get
+          cd apps/kixi_app
+          flutter build web --release --no-web-resources-cdn \
+            --dart-define=KIXI_API_URL=https://api.kixi.test -o "$RUNNER_TEMP/web-app"
+      - name: Construir as imagens
+        run: |
+          docker build --target app -t kixi-app:local back
+          docker build -t kixi-postgres:local infra/postgres
+          docker build -t kixi-caddy:local infra/caddy
+      - name: Subir a API (staging, kixi_app) atrás do Caddy
+        env:
+          DAST_WEB_APP: ${{ runner.temp }}/web-app
+        run: |
+          bash infra/ci/dast-preparar.sh
+          docker compose -f infra/ci/docker-compose.dast.yml --env-file infra/ci/.dast/compose.env \
+            up -d --wait
+          docker compose -f infra/ci/docker-compose.dast.yml --env-file infra/ci/.dast/compose.env \
+            logs permissoes | tail -20
+      - name: IP real do cliente chega ao Uvicorn (X-Forwarded-For só do Caddy)
+        run: bash infra/ci/verificar-ip-cliente.sh
+      - name: ZAP na API (baseline no PR; scan ativo à semana)
+        env:
+          EVENTO: ${{ github.event_name }}
+        run: |
+          mkdir -m 0777 -p "$RUNNER_TEMP/zap" && cp infra/seguranca/zap-*.conf "$RUNNER_TEMP/zap/"
+          modo="-S"
+          if [ "$EVENTO" = "schedule" ] || [ "$EVENTO" = "workflow_dispatch" ]; then modo=""; fi
+          docker run --rm --network kixi-dast_borda -v "$RUNNER_TEMP/zap:/zap/wrk:rw" "$ZAP_IMAGEM" \
+            zap-api-scan.py -t http://api:8000/openapi.json -f openapi -O https://api.kixi.test \
+            $modo -I -c zap-api.conf -r api.html -J api.json
+      - name: ZAP baseline no kixi_app (web)
+        run: |
+          docker run --rm --network kixi-dast_borda -v "$RUNNER_TEMP/zap:/zap/wrk:rw" "$ZAP_IMAGEM" \
+            zap-baseline.py -t https://app.kixi.test/ -I -c zap-web.conf -r web.html -J web.json
+      - name: CSP em runtime (Chromium)
+        run: |
+          docker run --rm --network kixi-dast_borda -v "$PWD/infra/ci:/ci:ro" -w /tmp \
+            "$PLAYWRIGHT_IMAGEM" sh -c "npm i -s --no-save playwright@1.65.2 >/dev/null \
+            && cp /ci/verificar-csp.mjs . && node verificar-csp.mjs https://app.kixi.test/"
+      - name: Logs da API (sem segredos; só em falha)
+        if: failure()
+        run: |
+          docker compose -f infra/ci/docker-compose.dast.yml --env-file infra/ci/.dast/compose.env \
+            logs --tail 200 api caddy
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: zap-relatorios
+          path: ${{ runner.temp }}/zap/*.html
+          if-no-files-found: ignore
+      - if: always()
+        run: |
+          docker compose -f infra/ci/docker-compose.dast.yml --env-file infra/ci/.dast/compose.env \
+            down -v || true
+          rm -rf infra/ci/.dast

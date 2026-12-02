@@ -1,0 +1,32 @@
+# Semgrep (.github/workflows/seguranca.yml). Com este ficheiro, o Semgrep deixa de usar a sua
+# lista por omissão, por isso repetem-se aqui as pastas geradas. Cada exclusão tem o motivo.
+
+# Gerado / dependências instaladas: não é código nosso.
+.git/
+**/.venv/
+**/__pycache__/
+**/.dart_tool/
+**/build/
+**/.pytest_cache/
+**/.mypy_cache/
+**/.ruff_cache/
+**/node_modules/
+
+# Mockups HTML e exportações do Figma: especificação visual estática, sem código que corra em
+# produção; ficheiros grandes que fazem expirar a regra genérica de credenciais em URI.
+docs/mockups/
+docs/identidade/
+
+# Código gerado pelo Flutter (registo de plugins), reescrito em cada build.
+front/**/generated_plugin_registrant.dart
+front/**/*.g.dart
+front/**/*.freezed.dart
+
+# Testes: fixtures com chaves geradas em runtime (PGP, conta de serviço FCM, tokens OAuth falsos)
+# e SQL de preparação com text(), que nunca chegam a produção. Os segredos verdadeiros em
+# QUALQUER ficheiro, testes incluídos, continuam cobertos pelo gitleaks (histórico completo) e
+# pelo Trivy (secret scanner). Falsos positivos de 02/12/2026: test_gateway_config_worker.py:35,67;
+# test_push_fcm.py:46,86,131,182,183; integration/conftest.py:82; test_contrato_openapi.py:100.
+back/tests/
+front/**/test/
+front/**/integration_test/

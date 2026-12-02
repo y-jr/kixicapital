@@ -1,0 +1,105 @@
+# Ambiente efémero do DAST (OWASP ZAP) na CI e no portátil: as imagens da release (app,
+# postgres, caddy), os papéis da BD (migração como kixi_migracao, API como kixi_app) e o Caddy
+# com o Caddyfile de produção em TLS interno. Preparar com infra/ci/dast-preparar.sh.
+#
+#   infra/ci/dast-preparar.sh
+#   docker compose -f infra/ci/docker-compose.dast.yml --env-file infra/ci/.dast/compose.env up -d --wait
+#   (o ZAP corre na rede kixi-dast_borda; ver .github/workflows/seguranca.yml)
+name: kixi-dast
+
+services:
+  postgres:
+    image: ${DAST_IMAGEM_POSTGRES:-kixi-postgres:local}
+    # Sem repositório de backup no DAST: arquivo de WAL desligado.
+    command: ["postgres", "-c", "archive_mode=off", "-c", "log_min_error_statement=panic"]
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      KIXI_DIR_SEGREDOS: /segredos
+      KIXI_PG_REDE_APP: 172.31.20.0/24  # pg_hba: TCP só da rede interna
+    tmpfs: ["/tmp:uid=999,gid=999,mode=0700"]
+    volumes: ["./.dast/segredos:/segredos:ro"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h /var/run/postgresql -U postgres -d kixi"]
+      interval: 2s
+      retries: 30
+    networks: [interna]
+
+  redis:
+    image: redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    command: ["redis-server", "--user", "default", "off", "--user", "kixi", "on",
+              ">${REDIS_SENHA:?}", "~*", "&*", "+@all", "-@admin", "-@dangerous", "+info"]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping 2>&1 | grep -qE 'PONG|NOAUTH'"]
+      interval: 2s
+    networks: [interna]
+
+  migracao:
+    image: ${DAST_IMAGEM_APP:-kixi-app:local}
+    command: ["alembic", "upgrade", "head"]
+    env_file: [./.dast/app.env, ./.dast/migracao.env]
+    depends_on: {postgres: {condition: service_healthy}}
+    networks: [interna]
+
+  permissoes:
+    image: ${DAST_IMAGEM_POSTGRES:-kixi-postgres:local}
+    entrypoint: ["bash", "-c"]
+    command:
+      - >-
+        PGPASSWORD="$$(cat /segredos/pg_senha_kixi_migracao)" psql -h postgres -U kixi_migracao -d kixi
+        -v ON_ERROR_STOP=1 -q -f /kixi/permissoes.sql &&
+        PGPASSWORD="$$(cat /segredos/pg_senha_kixi_app)" psql -h postgres -U kixi_app -d kixi
+        -v ON_ERROR_STOP=1 -f /kixi/verificar-papeis.sql &&
+        PGPASSWORD="$$(cat /segredos/pg_senha_kixi_leitura)" psql -h postgres -U kixi_leitura -d kixi
+        -v ON_ERROR_STOP=1 -f /kixi/verificar-leitura.sql
+    volumes:
+      - ../postgres/permissoes.sql:/kixi/permissoes.sql:ro
+      - ../postgres/verificar-papeis.sql:/kixi/verificar-papeis.sql:ro
+      - ../postgres/verificar-leitura.sql:/kixi/verificar-leitura.sql:ro
+      - ./.dast/segredos:/segredos:ro
+    depends_on: {migracao: {condition: service_completed_successfully}}
+    networks: [interna]
+
+  api:
+    image: ${DAST_IMAGEM_APP:-kixi-app:local}
+    env_file: [./.dast/app.env]
+    environment:
+      FORWARDED_ALLOW_IPS: 172.31.10.2
+    read_only: true
+    tmpfs: [/tmp]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 3s
+      retries: 20
+    depends_on:
+      permissoes: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+    networks: [interna, borda]
+
+  caddy:
+    image: ${DAST_IMAGEM_CADDY:-kixi-caddy:local}
+    environment:
+      KIXI_DOMINIO_API: api.kixi.test
+      KIXI_DOMINIO_APP: app.kixi.test
+      KIXI_DOMINIO_BANCO: banco.kixi.test
+      KIXI_DOMINIO_BACKOFFICE: backoffice.kixi.test
+      KIXI_TLS: internal
+    sysctls: {net.ipv4.ip_unprivileged_port_start: 0}
+    read_only: true
+    tmpfs: ["/data:uid=10002,gid=10002,mode=0700", "/config:uid=10002,gid=10002,mode=0700"]
+    volumes:
+      - ${DAST_WEB_APP:-./.dast/web-vazio}:/srv/web/kixi_app:ro
+    depends_on: {api: {condition: service_healthy}}
+    networks:
+      borda:
+        ipv4_address: 172.31.10.2
+        aliases: [api.kixi.test, app.kixi.test, banco.kixi.test, backoffice.kixi.test]
+
+networks:
+  interna:
+    internal: true
+    ipam:
+      config: [{subnet: 172.31.20.0/24}]
+  borda:
+    ipam:
+      # IPs dinâmicos só na metade de cima: o .2 fica sempre para o Caddy.
+      config: [{subnet: 172.31.10.0/24, ip_range: 172.31.10.128/25}]

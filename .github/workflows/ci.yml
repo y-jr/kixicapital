@@ -1,5 +1,8 @@
 name: CI
 
+permissions:
+  contents: read
+
 on:
   pull_request:
   push:
@@ -16,11 +19,16 @@ jobs:
       run:
         working-directory: back
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: "3.12"
-      - run: pip install -e ".[dev,gateway]"
+      # Só versões do lock, com hashes (back/requirements/atualizar.sh); o projeto entra em modo
+      # editável sem dependências nem isolamento de build (o hatchling também vem do lock).
+      - run: pip install --require-hashes -r requirements/dev.txt -r requirements/build.txt
+      - run: pip install --no-deps --no-build-isolation -e .
       - run: ruff check src tests
       - run: lint-imports
       - run: mypy src || true  # tornar obrigatório quando os services estiverem implementados
@@ -28,6 +36,9 @@ jobs:
       - run: pytest -q -m integration  # Testcontainers usa o Docker do runner
       - run: bandit -q -r src
       - run: pip-audit
+      # Os locks das imagens (app e gateway), não só o ambiente de dev.
+      - run: pip-audit --require-hashes --disable-pip -r requirements/app.txt
+      - run: pip-audit --require-hashes --disable-pip -r requirements/gateway.txt
 
   frontend:
     runs-on: ubuntu-latest
@@ -35,8 +46,10 @@ jobs:
       run:
         working-directory: front
     steps:
-      - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2  # v2.23.0
         with:
           channel: stable
           # Versão fixa, igual à do desenvolvimento: o stable mais recente marca

@@ -25,7 +25,7 @@ services:
   # está desligado; nenhum serviço tem comandos de administração (-@admin -@dangerous).
   # Na VPS: palavras-passe do Vault e, se possível, chaves restritas por serviço.
   redis:
-    image: redis:7.4.12-alpine
+    image: redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     command:
       - redis-server
       - --user

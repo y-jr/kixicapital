@@ -1,0 +1,320 @@
+# Staging e produção na VPS (secção 9.4). O docker-compose.yml da raiz é só para dev.
+#
+#   cd /opt/kixi/infra && docker compose --env-file .env up -d
+#
+# Regras:
+# - mesma imagem em staging e produção (RNF-19): KIXI_IMAGEM_* com digest (@sha256:...),
+#   publicadas pela CI; nunca `build:` aqui;
+# - nenhum segredo neste ficheiro nem no .env: as palavras-passe e chaves são ficheiros em
+#   ${KIXI_DIR_SEGREDOS} (tmpfs escrito pelo Vault Agent; ver docs/operacao/vps.md);
+# - só o Caddy publica portas (80/443). Postgres, Redis e MinIO sem `ports:` (o Docker
+#   contorna o UFW);
+# - redes: `borda` (Caddy ↔ API, IP fixo do Caddy para o FORWARDED_ALLOW_IPS), `interna`
+#   (sem saída para a internet; sub-rede fixa, a única aceite pelo pg_hba), `saida_app` (SMS,
+#   e-mail: api e worker), `saida_proxy` (ACME: só o Caddy), `saida_bd` (S3 dos backups: só
+#   postgres, backup e restauro), `gateway` (sem saída)
+#   e `banco` (só o gateway). A app não alcança o banco; o gateway não alcança o Postgres.
+#
+# Gateway bancário: a secção 9.4 pede-o numa VM separada, sem entrada a partir da internet.
+# Aqui fica no perfil `gateway` para staging; em produção tem de ir para outra VM, com Redis e
+# MinIO por TLS (por fazer: docs/operacao/vps.md).
+name: kixi
+
+x-app: &app
+  image: ${KIXI_IMAGEM_APP:?definir KIXI_IMAGEM_APP com digest}
+  restart: unless-stopped
+  read_only: true
+  tmpfs: [/tmp]
+  security_opt: [no-new-privileges:true]
+  cap_drop: [ALL]
+  # Gerado pelo Vault Agent: KIXI_DATABASE_URL (kixi_app), KIXI_REDIS_URL (utilizador kixi),
+  # KIXI_JWT_SEGREDO, KIXI_CHAVE_*, KIXI_CONTAS_DESTINO, credenciais SMS/SMTP/S3.
+  env_file: ["${KIXI_DIR_SEGREDOS:-/run/kixi/segredos}/app.env"]
+  environment: &app_env
+    KIXI_AMBIENTE: ${KIXI_AMBIENTE:?staging ou producao}
+    KIXI_S3_ENDPOINT: http://minio:9000
+    KIXI_URL_APP: https://${KIXI_DOMINIO_APP}
+    KIXI_URL_BACKOFFICE: https://${KIXI_DOMINIO_BACKOFFICE}
+    KIXI_URL_PORTAL_BANCO: https://${KIXI_DOMINIO_BANCO}
+    KIXI_CORS_ORIGENS: '["https://${KIXI_DOMINIO_APP}","https://${KIXI_DOMINIO_BANCO}","https://${KIXI_DOMINIO_BACKOFFICE}"]'
+    TZ: Africa/Luanda
+  logging: &logs
+    driver: json-file
+    options: {max-size: "20m", max-file: "5"}
+
+services:
+  caddy:
+    image: ${KIXI_IMAGEM_CADDY:?definir KIXI_IMAGEM_CADDY com digest}
+    restart: unless-stopped
+    ports: ["80:80", "443:443", "443:443/udp"]
+    environment:
+      KIXI_DOMINIO_API: ${KIXI_DOMINIO_API}
+      KIXI_DOMINIO_APP: ${KIXI_DOMINIO_APP}
+      KIXI_DOMINIO_BANCO: ${KIXI_DOMINIO_BANCO}
+      KIXI_DOMINIO_BACKOFFICE: ${KIXI_DOMINIO_BACKOFFICE}
+      KIXI_ACME_EMAIL: ${KIXI_ACME_EMAIL}
+      KIXI_TLS: ""
+    volumes:
+      - caddy_dados:/data
+      - caddy_config:/config
+      - ${KIXI_DIR_WEB:-/opt/kixi/web}:/srv/web:ro
+    read_only: true
+    # Não-root sem capabilities: as portas baixas abrem-se só dentro do namespace de rede.
+    sysctls: {net.ipv4.ip_unprivileged_port_start: 0}
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    networks:
+      borda: {ipv4_address: 172.30.10.2}
+      saida_proxy: {}  # ACME (Let's Encrypt); não partilha rede com o Postgres
+    depends_on: [api]
+    logging: *logs
+
+  api:
+    <<: *app
+    environment:
+      <<: *app_env
+      # O IP do cliente só vem do X-Forwarded-For quando o pedido chega do Caddy.
+      FORWARDED_ALLOW_IPS: 172.30.10.2
+      # Processos Uvicorn (~1 por vCPU) e keep-alive > keepalive do Caddy (30 s): back/Dockerfile.
+      KIXI_WEB_WORKERS: ${KIXI_WEB_WORKERS:-4}
+      KIXI_WEB_KEEPALIVE: "75"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+    depends_on:
+      permissoes: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+    networks: [borda, interna, saida_app]
+
+  worker:
+    <<: *app
+    command: ["celery", "-A", "kixi.workers.celery_app", "worker", "-l", "info"]
+    depends_on:
+      permissoes: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+    networks: [interna, saida_app]
+
+  # Uma só instância (secção 9.1). Não escalar.
+  scheduler:
+    <<: *app
+    command: ["celery", "-A", "kixi.workers.celery_app", "beat", "-l", "info",
+              "-s", "/tmp/celerybeat-schedule"]
+    depends_on:
+      redis: {condition: service_healthy}
+    networks: [interna]
+
+  # Job de migração: corre como kixi_migracao (entra como kixi_owner, o dono do esquema).
+  # migracao.env tem só KIXI_DATABASE_URL com essa credencial e sobrepõe a do app.env.
+  migracao:
+    <<: *app
+    restart: "no"
+    command: ["alembic", "upgrade", "head"]
+    env_file:
+      - "${KIXI_DIR_SEGREDOS:-/run/kixi/segredos}/app.env"
+      - "${KIXI_DIR_SEGREDOS:-/run/kixi/segredos}/migracao.env"
+    depends_on:
+      postgres: {condition: service_healthy}
+    networks: [interna]
+
+  # Depois de cada migração: permissões de kixi_app e kixi_leitura (falha se houver tabelas
+  # sem política) e a verificação de que kixi_app não contorna os triggers.
+  permissoes:
+    image: ${KIXI_IMAGEM_POSTGRES:?definir KIXI_IMAGEM_POSTGRES com digest}
+    restart: "no"
+    entrypoint: ["bash", "-c"]
+    command:
+      - >-
+        PGPASSWORD="$$(cat /run/secrets/pg_senha_kixi_migracao)" psql -h postgres -U kixi_migracao -d kixi
+        -v ON_ERROR_STOP=1 -q -f /kixi/permissoes.sql &&
+        PGPASSWORD="$$(cat /run/secrets/pg_senha_kixi_app)" psql -h postgres -U kixi_app -d kixi
+        -v ON_ERROR_STOP=1 -q -f /kixi/verificar-papeis.sql &&
+        PGPASSWORD="$$(cat /run/secrets/pg_senha_kixi_leitura)" psql -h postgres -U kixi_leitura -d kixi
+        -v ON_ERROR_STOP=1 -q -f /kixi/verificar-leitura.sql
+    volumes:
+      - ./postgres/permissoes.sql:/kixi/permissoes.sql:ro
+      - ./postgres/verificar-papeis.sql:/kixi/verificar-papeis.sql:ro
+      - ./postgres/verificar-leitura.sql:/kixi/verificar-leitura.sql:ro
+    secrets: [pg_senha_kixi_migracao, pg_senha_kixi_app, pg_senha_kixi_leitura]
+    depends_on:
+      migracao: {condition: service_completed_successfully}
+    networks: [interna]
+    logging: *logs
+
+  postgres:
+    image: ${KIXI_IMAGEM_POSTGRES}
+    restart: unless-stopped
+    shm_size: 256mb
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_DB: postgres
+      POSTGRES_PASSWORD_FILE: /run/secrets/pg_senha_postgres
+      KIXI_AMBIENTE: ${KIXI_AMBIENTE}
+      # pg_hba gerado: TCP só desta sub-rede (rede `interna`), scram; `postgres` só por socket.
+      KIXI_PG_REDE_APP: 172.30.20.0/24
+      TZ: Africa/Luanda
+    secrets:
+      - pg_senha_postgres
+      - pg_senha_kixi_migracao
+      - pg_senha_kixi_app
+      - pg_senha_kixi_leitura
+      - pgbackrest_repo1_s3_endpoint
+      - pgbackrest_repo1_s3_bucket
+      - pgbackrest_repo1_s3_region
+      - pgbackrest_repo1_s3_key
+      - pgbackrest_repo1_s3_key_secret
+      - pgbackrest_repo1_cipher_pass
+    volumes:
+      - ${KIXI_VOLUME_PGDATA:-pgdata}:/var/lib/postgresql/data
+      - pgsocket:/var/run/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h /var/run/postgresql -U postgres -d kixi"]
+      interval: 5s
+      retries: 10
+    tmpfs: ["/tmp:uid=999,gid=999,mode=0700"]  # segredos do pgBackRest e pg_hba gerados
+    networks: [interna, saida_bd]  # saida_bd: archive_command para o S3 fora da VPS
+    logging: *logs
+
+  # Backup completo diário, retenção e vigilância do arquivo de WAL (RNF-05, RNF-14).
+  backup:
+    image: ${KIXI_IMAGEM_POSTGRES}
+    restart: unless-stopped
+    command: ["kixi-backup.sh"]
+    environment:
+      KIXI_AMBIENTE: ${KIXI_AMBIENTE}
+      KIXI_BACKUP_HORA: "02:30"
+      TZ: Africa/Luanda
+    secrets:
+      - pgbackrest_repo1_s3_endpoint
+      - pgbackrest_repo1_s3_bucket
+      - pgbackrest_repo1_s3_region
+      - pgbackrest_repo1_s3_key
+      - pgbackrest_repo1_s3_key_secret
+      - pgbackrest_repo1_cipher_pass
+      - alerta_webhook_url
+    volumes:
+      - ${KIXI_VOLUME_PGDATA:-pgdata}:/var/lib/postgresql/data
+      - pgsocket:/var/run/postgresql
+    depends_on:
+      postgres: {condition: service_healthy}
+    tmpfs: ["/tmp:uid=999,gid=999,mode=0700"]
+    networks: [saida_bd]
+    logging: *logs
+
+  # Restauro (docs/operacao/restauro.md): escreve num volume NOVO, nunca no `pgdata` atual.
+  #   docker compose --profile restauro run --rm restauro pgbackrest --stanza=kixi restore [...]
+  # Depois: KIXI_VOLUME_PGDATA=pgdata_restauro docker compose up -d postgres backup
+  restauro:
+    image: ${KIXI_IMAGEM_POSTGRES}
+    profiles: [restauro]
+    entrypoint: ["kixi-entrypoint.sh"]
+    command: ["pgbackrest", "--stanza=kixi", "info"]
+    secrets:
+      - pgbackrest_repo1_s3_endpoint
+      - pgbackrest_repo1_s3_bucket
+      - pgbackrest_repo1_s3_region
+      - pgbackrest_repo1_s3_key
+      - pgbackrest_repo1_s3_key_secret
+      - pgbackrest_repo1_cipher_pass
+    volumes:
+      - pgdata_restauro:/var/lib/postgresql/data
+    tmpfs: ["/tmp:uid=999,gid=999,mode=0700"]
+    networks: [saida_bd]
+    logging: *logs
+
+  redis:
+    # infra/redis/Dockerfile: a oficial (fixada por digest) + apk upgrade (CVEs do Alpine).
+    image: ${KIXI_IMAGEM_REDIS:?definir KIXI_IMAGEM_REDIS com digest}
+    restart: unless-stopped
+    # Utilizadores ACL (kixi, gateway; `default` desligado) num ficheiro do Vault, com as
+    # palavras-passe em SHA-256 (#<hash>), para não aparecerem em `docker inspect` nem no ps.
+    command: ["redis-server", "--aclfile", "/run/secrets/redis_users_acl",
+              "--appendonly", "yes", "--protected-mode", "yes"]
+    secrets: [redis_users_acl]
+    volumes: [redisdata:/data]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping 2>&1 | grep -qE 'PONG|NOAUTH'"]
+      interval: 5s
+    read_only: true
+    user: "999:1000"
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    networks: [interna, gateway]
+    logging: *logs
+
+  # Ficheiros bancários e extratos (10 anos). O gateway recusa arrancar fora de dev se o
+  # bucket não tiver object lock (kixi_bank_gateway/arquivo.py): criá-lo com lock na instalação.
+  minio:
+    image: cgr.dev/chainguard/minio:latest@sha256:fdbc0d5b977a24ad86a8525f49c6bec64fe869742f92b9009957e67f80729ae4
+    restart: unless-stopped
+    command: ["server", "/data"]
+    environment:
+      MINIO_ROOT_USER_FILE: minio_root_user
+      MINIO_ROOT_PASSWORD_FILE: minio_root_password
+      MINIO_BROWSER: "off"
+    secrets: [minio_root_user, minio_root_password]
+    volumes: [miniodata:/data]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    networks: [interna, gateway]
+    logging: *logs
+
+  bank-gateway:
+    image: ${KIXI_IMAGEM_GATEWAY:-kixi-gateway:indefinida}
+    profiles: [gateway]
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    env_file: ["${KIXI_DIR_SEGREDOS:-/run/kixi/segredos}/gateway.env"]
+    environment:
+      GATEWAY_AMBIENTE: ${KIXI_AMBIENTE}
+      GATEWAY_S3_ENDPOINT: minio:9000
+    depends_on: [redis, minio]
+    networks: [gateway, banco]
+    logging: *logs
+
+networks:
+  borda:
+    ipam:
+      # IPs dinâmicos só na metade de cima: o .2 fica sempre para o Caddy.
+      config: [{subnet: 172.30.10.0/24, ip_range: 172.30.10.128/25}]
+  interna:
+    internal: true
+    ipam:
+      config: [{subnet: 172.30.20.0/24}]  # = KIXI_PG_REDE_APP do postgres
+  saida_app: {}
+  saida_proxy: {}
+  saida_bd: {}
+  gateway:
+    internal: true
+  banco: {}
+
+volumes:
+  pgdata:
+  pgdata_restauro:
+  pgsocket:
+  redisdata:
+  miniodata:
+  caddy_dados:
+  caddy_config:
+
+# Todos os segredos vêm de ficheiros que o Vault Agent escreve em ${KIXI_DIR_SEGREDOS}
+# (tmpfs, dono root, 0400). Nada disto entra no git nem na CI.
+secrets:
+  pg_senha_postgres: {file: "${KIXI_DIR_SEGREDOS:-/run/kixi/segredos}/pg_senha_postgres"}
+  pg_senha_kixi_migracao: {file: "${KIXI_DIR_SEGREDOS:-/run/kixi/segredos}/pg_senha_kixi_migracao"}
+  pg_senha_kixi_app: {file: "${KIXI_DIR_SEGREDOS:-/run/kixi/segredos}/pg_senha_kixi_app"}
+  pg_senha_kixi_leitura: {file: "${KIXI_DIR_SEGREDOS:-/run/kixi/segredos}/pg_senha_kixi_leitura"}
+  pgbackrest_repo1_s3_endpoint: {file: "${KIXI_DIR_SEGREDOS:-/run/kixi/segredos}/pgbackrest_repo1_s3_endpoint"}
+  pgbackrest_repo1_s3_bucket: {file: "${KIXI_DIR_SEGREDOS:-/run/kixi/segredos}/pgbackrest_repo1_s3_bucket"}
+  pgbackrest_repo1_s3_region: {file: "${KIXI_DIR_SEGREDOS:-/run/kixi/segredos}/pgbackrest_repo1_s3_region"}
+  pgbackrest_repo1_s3_key: {file: "${KIXI_DIR_SEGREDOS:-/run/kixi/segredos}/pgbackrest_repo1_s3_key"}
+  pgbackrest_repo1_s3_key_secret: {file: "${KIXI_DIR_SEGREDOS:-/run/kixi/segredos}/pgbackrest_repo1_s3_key_secret"}
+  pgbackrest_repo1_cipher_pass: {file: "${KIXI_DIR_SEGREDOS:-/run/kixi/segredos}/pgbackrest_repo1_cipher_pass"}
+  alerta_webhook_url: {file: "${KIXI_DIR_SEGREDOS:-/run/kixi/segredos}/alerta_webhook_url"}
+  redis_users_acl: {file: "${KIXI_DIR_SEGREDOS:-/run/kixi/segredos}/redis_users.acl"}
+  minio_root_user: {file: "${KIXI_DIR_SEGREDOS:-/run/kixi/segredos}/minio_root_user"}
+  minio_root_password: {file: "${KIXI_DIR_SEGREDOS:-/run/kixi/segredos}/minio_root_password"}

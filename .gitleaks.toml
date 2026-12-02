@@ -1,0 +1,14 @@
+# gitleaks (.github/workflows/seguranca.yml): regras por omissão + exceções justificadas.
+# Uma exceção nova precisa de motivo e de revisão (revisor-seguranca). Nunca ignorar por
+# ficheiro inteiro quando o achado é um valor concreto.
+title = "Kixi Capital"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = """Cabeçalhos PGP sem material de chave nos testes do gateway (o valor da
+variável é só a linha BEGIN, para testar a validação da configuração).
+Achado de 02/12/2026: back/tests/unit/test_gateway_config_worker.py:35 (commit 45b4d421)."""
+regexTarget = "line"
+regexes = ['''"-----BEGIN PGP (PRIVATE|PUBLIC) KEY BLOCK-----",?\s*$''']
