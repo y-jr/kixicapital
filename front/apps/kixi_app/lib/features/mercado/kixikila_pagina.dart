@@ -8,9 +8,10 @@ import 'escolher_meses.dart';
 import 'mercado_pagina.dart';
 
 final kixikilaProvider = FutureProvider.autoDispose
-    .family<KixikilaMercado, String>(
-      (ref, id) => ref.watch(mercadoProvider).detalhe(id),
-    );
+    .family<KixikilaMercado, String>((ref, id) {
+      ref.exigirSessao();
+      return ref.watch(mercadoProvider).detalhe(id);
+    });
 
 /// Mockup 08 · Detalhe da kixikila (RF-MKT-03). Sem juros: recebes o que o grupo contribui,
 /// menos a comissão (regra 9: poupança coletiva, não investimento).

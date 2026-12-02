@@ -10,16 +10,22 @@ final filtroKixikilasProvider = NotifierProvider<_Filtro, String?>(_Filtro.new);
 
 class _Filtro extends Notifier<String?> {
   @override
-  String? build() => null;
+  String? build() {
+    ref.reiniciarComASessao();
+    return null;
+  }
 
   void escolher(String? estado) => state = estado;
 }
 
-final kixikilasAdminProvider = FutureProvider.autoDispose<List<KixikilaAdmin>>(
-  (ref) => ref
+final kixikilasAdminProvider = FutureProvider.autoDispose<List<KixikilaAdmin>>((
+  ref,
+) {
+  ref.exigirSessao();
+  return ref
       .watch(mercadoProvider)
-      .listarAdmin(estado: ref.watch(filtroKixikilasProvider)),
-);
+      .listarAdmin(estado: ref.watch(filtroKixikilasProvider));
+});
 
 /// Mockup O02 · Kixikilas (RF-MKT-01, 02, 06, RF-ORD-04). Publicar segue os quatro olhos:
 /// o botão não aparece a quem criou o rascunho (a API também o recusa). Uma kixikila que

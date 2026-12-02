@@ -6,9 +6,13 @@ import 'package:kixi_ui/kixi_ui.dart';
 
 import 'ciclos_pagina.dart';
 
-final cicloProvider = FutureProvider.autoDispose.family<CicloDoBanco, String>(
-  (ref, id) => ref.watch(ciclosBancoProvider).ciclo(id),
-);
+final cicloProvider = FutureProvider.autoDispose.family<CicloDoBanco, String>((
+  ref,
+  id,
+) {
+  ref.exigirSessao();
+  return ref.watch(ciclosBancoProvider).ciclo(id);
+});
 
 /// "executado", "recusado · SALDO_INSUFICIENTE" (coluna Retorno do B08).
 String textoRetorno(RetornoInstrucao? r) {

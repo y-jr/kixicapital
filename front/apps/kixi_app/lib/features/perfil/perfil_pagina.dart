@@ -183,9 +183,10 @@ class _Linha extends StatelessWidget {
 }
 
 final preferenciasProvider =
-    FutureProvider.autoDispose<PreferenciasNotificacao>(
-      (ref) => ref.watch(notificacoesProvider).preferencias(),
-    );
+    FutureProvider.autoDispose<PreferenciasNotificacao>((ref) {
+      ref.exigirSessao();
+      return ref.watch(notificacoesProvider).preferencias();
+    });
 
 /// Ecrã 16 · "Notificações" (RF-NOT-03). Só há dois interruptores: o SMS dos débitos e
 /// recebimentos (o e-mail e a app continuam) e as novas kixikilas (opt-in). Os avisos

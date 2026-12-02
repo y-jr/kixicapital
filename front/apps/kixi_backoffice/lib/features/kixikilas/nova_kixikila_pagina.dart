@@ -8,10 +8,6 @@ import 'package:kixi_ui/kixi_ui.dart';
 
 import 'kixikilas_pagina.dart';
 
-final _bancosProvider = FutureProvider.autoDispose<List<Banco>>(
-  (ref) => ref.watch(autenticacaoProvider).bancos(),
-);
-
 /// Mockup O03 · Nova kixikila (RF-MKT-01). Fica em rascunho: só aparece no mercado quando
 /// outro operador a publicar (quatro olhos, RF-MKT-02). O mockup tem "Enviar para
 /// publicação", mas a secção 4 não tem esse estado intermédio (questão em aberto).
@@ -131,7 +127,7 @@ class _NovaKixikilaPaginaState extends ConsumerState<NovaKixikilaPagina> {
   @override
   Widget build(BuildContext context) {
     final tema = Theme.of(context);
-    final bancos = ref.watch(_bancosProvider);
+    final bancos = ref.watch(listaBancosProvider);
     final largo = MediaQuery.sizeOf(context).width >= 1100;
     final formulario = Card(
       child: Padding(

@@ -9,6 +9,13 @@ void main() {
     expect(formatarKz(-225000), '-2.250,00 Kz');
   });
 
+  test('formata inteiros com separador de milhares', () {
+    expect(formatarInteiro(0), '0');
+    expect(formatarInteiro(999), '999');
+    expect(formatarInteiro(1234567), '1.234.567');
+    expect(formatarInteiro(-1500), '-1.500');
+  });
+
   test('formata datas dd/mm/aaaa', () {
     expect(formatarData(DateTime(2026, 11, 5)), '05/11/2026');
   });

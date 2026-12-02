@@ -4,9 +4,10 @@ import 'package:go_router/go_router.dart';
 import 'package:kixi_core/kixi_core.dart';
 import 'package:kixi_ui/kixi_ui.dart';
 
-final painelProvider = FutureProvider.autoDispose<PainelBanco>(
-  (ref) => ref.watch(candidaturasBancoProvider).painel(),
-);
+final painelProvider = FutureProvider.autoDispose<PainelBanco>((ref) {
+  ref.exigirSessao();
+  return ref.watch(candidaturasBancoProvider).painel();
+});
 
 const _diasDaSemana = [
   'segunda-feira',

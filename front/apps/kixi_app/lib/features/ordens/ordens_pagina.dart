@@ -7,15 +7,19 @@ import 'package:kixi_ui/kixi_ui.dart';
 import '../mercado/mercado_pagina.dart';
 
 final minhasParticipacoesProvider =
-    FutureProvider.autoDispose<List<Candidatura>>(
-      (ref) => ref.watch(mercadoProvider).minhasParticipacoes(),
-    );
+    FutureProvider.autoDispose<List<Candidatura>>((ref) {
+      ref.exigirSessao();
+      return ref.watch(mercadoProvider).minhasParticipacoes();
+    });
 
 final _historicoProvider = NotifierProvider<_Separador, bool>(_Separador.new);
 
 class _Separador extends Notifier<bool> {
   @override
-  bool build() => false;
+  bool build() {
+    ref.reiniciarComASessao();
+    return false;
+  }
 
   void escolher(bool historico) => state = historico;
 }

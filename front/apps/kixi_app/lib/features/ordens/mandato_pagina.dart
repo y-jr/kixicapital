@@ -6,9 +6,13 @@ import 'package:kixi_ui/kixi_ui.dart';
 
 import 'ordens_pagina.dart';
 
-final mandatoProvider = FutureProvider.autoDispose.family<Mandato, String>(
-  (ref, id) => ref.watch(mercadoProvider).mandato(id),
-);
+final mandatoProvider = FutureProvider.autoDispose.family<Mandato, String>((
+  ref,
+  id,
+) {
+  ref.exigirSessao();
+  return ref.watch(mercadoProvider).mandato(id);
+});
 
 /// "Depois do salário (dia 23) · dez 2026 a mai 2027" (ecrã 14). Regra 6.2: o débito é
 /// no dia de salários do banco ou nos dias úteis seguintes; as datas exatas estão no

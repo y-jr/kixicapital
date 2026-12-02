@@ -4,16 +4,27 @@ import 'package:go_router/go_router.dart';
 import 'package:kixi_core/kixi_core.dart';
 import 'package:kixi_ui/kixi_ui.dart';
 
-final capacidadeProvider = FutureProvider.autoDispose<Capacidade>(
-  (ref) => ref.watch(mercadoProvider).capacidade(),
-);
+/// Quanto tempo o mercado e a capacidade ficam em memória depois de sair do ecrã
+/// (RNF-16, TC-24): trocar de separador e voltar não repete os pedidos. Puxar para
+/// atualizar, candidatar-se ou desistir pedem de novo; sair da sessão apaga-os.
+const cacheMercado = Duration(minutes: 1);
+
+final capacidadeProvider = FutureProvider.autoDispose<Capacidade>((ref) {
+  ref
+    ..exigirSessao()
+    ..manterEmCache(cacheMercado);
+  return ref.watch(mercadoProvider).capacidade();
+});
 
 /// Nível escolhido no filtro (null = todos).
 final nivelFiltroProvider = NotifierProvider<_Nivel, NivelMercado?>(_Nivel.new);
 
 class _Nivel extends Notifier<NivelMercado?> {
   @override
-  NivelMercado? build() => null;
+  NivelMercado? build() {
+    ref.reiniciarComASessao();
+    return null;
+  }
 
   void escolher(NivelMercado? nivel) => state = nivel;
 }
@@ -25,15 +36,24 @@ final soCompativeisProvider = NotifierProvider<_Compativeis, bool>(
 
 class _Compativeis extends Notifier<bool> {
   @override
-  bool build() => true;
+  bool build() {
+    ref.reiniciarComASessao();
+    return true;
+  }
 
   void escolher(bool valor) => state = valor;
 }
 
-final mercadoListaProvider = FutureProvider.autoDispose<List<KixikilaMercado>>(
-  (ref) =>
-      ref.watch(mercadoProvider).mercado(nivel: ref.watch(nivelFiltroProvider)),
-);
+/// Todas as kixikilas do mercado num só pedido; o filtro de nível é aplicado no
+/// dispositivo, para mudar de nível não voltar a pedir a lista (RNF-16, TC-24).
+final mercadoListaProvider = FutureProvider.autoDispose<List<KixikilaMercado>>((
+  ref,
+) {
+  ref
+    ..exigirSessao()
+    ..manterEmCache(cacheMercado);
+  return ref.watch(mercadoProvider).mercado();
+});
 
 /// Mockups 07 (telemóvel) e 19 (web) · Mercado (RF-MKT-03 a 05); 18 sem resultados.
 class MercadoPagina extends ConsumerWidget {
@@ -41,9 +61,16 @@ class MercadoPagina extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final lista = ref.watch(mercadoListaProvider);
-    final soCompativeis = ref.watch(soCompativeisProvider);
     final nivel = ref.watch(nivelFiltroProvider);
+    final lista = ref
+        .watch(mercadoListaProvider)
+        .whenData(
+          (todas) => [
+            for (final k in todas)
+              if (nivel == null || k.nivel == nivel) k,
+          ],
+        );
+    final soCompativeis = ref.watch(soCompativeisProvider);
     final largo = MediaQuery.sizeOf(context).width >= 900;
     return RefreshIndicator(
       onRefresh: () async {

@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 
@@ -62,7 +64,7 @@ class ClienteApi {
                 response: resposta,
                 error: ProblemaApi.deJson(
                   resposta.statusCode ?? 0,
-                  resposta.data,
+                  _corpoDoErro(resposta.data),
                   retryAfter: resposta.headers.value('retry-after'),
                 ),
               ),
@@ -90,6 +92,30 @@ class ClienteApi {
 
   Future<T> obter<T>(String caminho, {Map<String, dynamic>? query}) =>
       _executar(() => _dio.get<T>(caminho, queryParameters: query));
+
+  /// Um ficheiro (ex.: CSV de um relatório) em bytes, como vem da API.
+  Future<Uint8List> obterBytes(
+    String caminho, {
+    Map<String, dynamic>? query,
+  }) async => Uint8List.fromList(
+    await _executar(
+      () => _dio.get<List<int>>(
+        caminho,
+        queryParameters: query,
+        options: Options(responseType: ResponseType.bytes),
+      ),
+    ),
+  );
+
+  /// Nos pedidos de bytes, o erro (problem+json) também chega em bytes.
+  static Object? _corpoDoErro(Object? dados) {
+    if (dados is! List<int>) return dados;
+    try {
+      return jsonDecode(utf8.decode(dados));
+    } on FormatException {
+      return null;
+    }
+  }
 
   /// Nas escritas financeiras vai sempre uma `Idempotency-Key` (RNF-11). Quem repete o
   /// mesmo pedido (ex.: falha de rede) passa a mesma [chaveIdempotencia], para não duplicar.

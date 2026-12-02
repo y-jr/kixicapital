@@ -11,7 +11,10 @@ final filtroExcecoesProvider =
 
 class FiltroExcecoes extends Notifier<(String, String?)> {
   @override
-  (String, String?) build() => ('por_resolver', null);
+  (String, String?) build() {
+    ref.reiniciarComASessao();
+    return ('por_resolver', null);
+  }
 
   void estado(String estado) => state = (estado, state.$2);
 
@@ -19,14 +22,16 @@ class FiltroExcecoes extends Notifier<(String, String?)> {
 }
 
 final excecoesProvider = FutureProvider.autoDispose<List<ExcecaoResumo>>((ref) {
+  ref.exigirSessao();
   final (estado, tipo) = ref.watch(filtroExcecoesProvider);
   return ref.watch(liquidacaoProvider).excecoes(estado: estado, tipo: tipo);
 });
 
 final excecaoProvider = FutureProvider.autoDispose
-    .family<ExcecaoDetalhe, String>(
-      (ref, id) => ref.watch(liquidacaoProvider).excecao(id),
-    );
+    .family<ExcecaoDetalhe, String>((ref, id) {
+      ref.exigirSessao();
+      return ref.watch(liquidacaoProvider).excecao(id);
+    });
 
 /// A exceção aberta no painel lateral.
 final excecaoEscolhidaProvider = NotifierProvider<ExcecaoEscolhida, String?>(
@@ -35,7 +40,10 @@ final excecaoEscolhidaProvider = NotifierProvider<ExcecaoEscolhida, String?>(
 
 class ExcecaoEscolhida extends Notifier<String?> {
   @override
-  String? build() => null;
+  String? build() {
+    ref.reiniciarComASessao();
+    return null;
+  }
 
   void escolher(String? id) => state = id;
 }

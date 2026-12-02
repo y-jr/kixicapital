@@ -4,9 +4,13 @@ import 'package:go_router/go_router.dart';
 import 'package:kixi_core/kixi_core.dart';
 import 'package:kixi_ui/kixi_ui.dart';
 
-final ordemProvider = FutureProvider.autoDispose.family<OrdemKixikila, String>(
-  (ref, id) => ref.watch(mercadoProvider).ordem(id),
-);
+final ordemProvider = FutureProvider.autoDispose.family<OrdemKixikila, String>((
+  ref,
+  id,
+) {
+  ref.exigirSessao();
+  return ref.watch(mercadoProvider).ordem(id);
+});
 
 /// Mockup O04 · Kixikila — ordem sorteada (RF-ORD-01, RF-ORD-02). O sorteio foi feito pelo
 /// sistema quando a última vaga foi aprovada; aqui só se consulta e reproduz.

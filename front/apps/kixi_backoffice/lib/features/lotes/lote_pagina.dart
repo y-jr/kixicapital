@@ -8,9 +8,13 @@ import 'package:kixi_ui/kixi_ui.dart';
 import '../painel/painel_pagina.dart';
 import 'lotes_pagina.dart';
 
-final loteProvider = FutureProvider.autoDispose.family<LoteDetalhe, String>(
-  (ref, id) => ref.watch(liquidacaoProvider).lote(id),
-);
+final loteProvider = FutureProvider.autoDispose.family<LoteDetalhe, String>((
+  ref,
+  id,
+) {
+  ref.exigirSessao();
+  return ref.watch(liquidacaoProvider).lote(id);
+});
 
 /// Mockup O06 · Detalhe e aprovação de um lote (RF-LIQ-03, RF-LIQ-04, TC-12). As contas
 /// vêm mascaradas da API; a comparação com o razão também. Aprovar pede um código TOTP

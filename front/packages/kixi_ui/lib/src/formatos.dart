@@ -9,13 +9,21 @@ String formatarKz(int centimos) {
   final absoluto = centimos.abs();
   final inteiro = absoluto ~/ 100;
   final decimais = (absoluto % 100).toString().padLeft(2, '0');
-  final digitos = inteiro.toString();
+  return '$sinal${_agrupar(inteiro)},$decimais Kz';
+}
+
+/// 1234567 -> "1.234.567" (contagens nas tabelas).
+String formatarInteiro(int valor) =>
+    '${valor < 0 ? '-' : ''}${_agrupar(valor.abs())}';
+
+String _agrupar(int absoluto) {
+  final digitos = absoluto.toString();
   final grupos = StringBuffer();
   for (var i = 0; i < digitos.length; i++) {
     if (i > 0 && (digitos.length - i) % 3 == 0) grupos.write('.');
     grupos.write(digitos[i]);
   }
-  return '$sinal$grupos,$decimais Kz';
+  return grupos.toString();
 }
 
 /// 2026-11-20 -> "20/11/2026"
