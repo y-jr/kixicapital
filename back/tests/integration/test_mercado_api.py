@@ -482,6 +482,22 @@ async def test_candidaturas_e_desistencias_limitadas_por_hora(
     assert codigos[20] == 429
 
 
+async def test_repetir_o_mesmo_pedido_nao_gasta_a_quota(
+    api: httpx.AsyncClient,
+    criador: dict[str, str],
+    publicador: dict[str, str],
+    validado: dict[str, Any],
+    banco_id: uuid.UUID,
+) -> None:
+    """RNF-11: uma repetição (rede fraca, reenvio do cliente) recebe sempre a resposta original,
+    mesmo depois de passar o número de pedidos por hora; nunca 429."""
+    k = await _publicada(api, criador, publicador, banco_id)
+    chave = uuid.uuid4().hex
+    respostas = [await _candidatar(api, validado, k["id"], chave) for _ in range(25)]
+    assert {r.status_code for r in respostas} == {201}
+    assert len({r.json()["id"] for r in respostas}) == 1
+
+
 async def test_desistir_duas_vezes_diz_que_ja_terminou(
     api: httpx.AsyncClient,
     criador: dict[str, str],

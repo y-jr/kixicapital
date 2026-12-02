@@ -800,3 +800,74 @@ async def test_expiracao_avisa_o_candidato(
     assert await correr(engine, candidaturas.expirar, depois) == 0
     linhas = await _linhas(engine, participante["id"], "candidatura_expirada")
     assert {n.canal for n in linhas} == {"sms", "email", "inapp"}
+
+
+async def test_fcm_token_sem_registo_apaga_o_dispositivo(
+    api: httpx.AsyncClient,
+    engine: AsyncEngine,
+    participante: dict[str, Any],
+) -> None:
+    """RF-NOT-02 (S6): o FCM responde `UNREGISTERED` → o dispositivo apaga-se (auditado) e
+    não se volta a tentar para ele; os outros telemóveis recebem. Sem nenhum válido, a
+    notificação falha sem novas tentativas."""
+    from kixi.modules.notificacoes.canais import TokenPushInvalido
+
+    for token in ("fcm:" + "Cc3" * 30, "fcm:" + "Dd4" * 30):
+        r = await api.post(
+            "/api/v1/me/dispositivos",
+            headers=cab(participante),
+            json={"token": token, "plataforma": "android"},
+        )
+        assert r.status_code == 201, r.text
+    eu = uuid.UUID(participante["id"])
+    invalidos = {"fcm:Dd4"}
+
+    class PushFcmFalso(PushMemoria):
+        async def enviar(self, mensagem: Any) -> None:
+            if mensagem.token[:7] in invalidos:
+                raise TokenPushInvalido("UNREGISTERED")
+            await super().enviar(mensagem)
+
+    async def aviso(session: Any, referencia: str) -> None:
+        await notificacoes.notificar(
+            session,
+            "kixikila_cancelada",
+            utilizador_id=eu,
+            referencia=referencia,
+            dados={"referencia": "K-7"},
+        )
+        await session.commit()
+
+    async def plataformas() -> int:
+        async with engine.connect() as conn:
+            return int(
+                await conn.scalar(
+                    text("SELECT count(*) FROM dispositivo WHERE utilizador_id = :u"), {"u": eu}
+                )
+                or 0
+            )
+
+    await correr(engine, aviso, "fcm-1")
+    push = PushFcmFalso()
+    await _enviar(engine, MensageiroMemoria(), _as_10h(), push)
+    assert [m.token[:7] for m in push.enviadas] == ["fcm:Cc3"]
+    assert await plataformas() == 1
+    async with engine.connect() as conn:
+        apagados = await conn.scalar(
+            text(
+                "SELECT count(*) FROM auditoria WHERE entidade = 'dispositivo'"
+                " AND acao = 'remover_dispositivo_invalido'"
+            )
+        )
+    assert apagados == 1
+
+    invalidos.add("fcm:Cc3")
+    await correr(engine, aviso, "fcm-2")
+    await _enviar(engine, MensageiroMemoria(), _as_10h(2), push)
+    assert await plataformas() == 0
+    [linha] = [
+        n
+        for n in await _linhas(engine, participante["id"], "kixikila_cancelada")
+        if n.canal == "push" and n.referencia == "fcm-2"
+    ]
+    assert (linha.estado, linha.erro, linha.tentativas) == ("falhou", "sem_dispositivo", 1)

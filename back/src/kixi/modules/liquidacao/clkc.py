@@ -33,6 +33,7 @@ import logging
 import re
 import uuid
 from collections import defaultdict
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
@@ -462,17 +463,16 @@ async def _revogar_pendentes(session: AsyncSession, lote_id: uuid.UUID) -> None:
 
 
 async def _chaves_ativas(session: AsyncSession, chaves: set[str]) -> set[str]:
-    if not chaves:
-        return set()
-    return set(
-        (
+    ativas: set[str] = set()
+    for bloco in _em_blocos(set(chaves)):
+        ativas.update(
             await session.scalars(
                 select(Instrucao.chave).where(
-                    Instrucao.chave.in_(chaves), Instrucao.estado != "revogada"
+                    Instrucao.chave.in_(bloco), Instrucao.estado != "revogada"
                 )
             )
-        ).all()
-    )
+        )
+    return ativas
 
 
 # --- RF-LIQ-01: cobrança em D−5 -------------------------------------------------------------
@@ -492,10 +492,12 @@ async def _cobrar_ciclo(
     """Cria as contribuições do ciclo e devolve (banco do participante, instrução). Debita a
     conta gravada no mandato (M2), não a principal do momento."""
     por_instruir = []
+    novas = []
     for p in await candidaturas.ativas_da_kixikila(session, ciclo.kixikila_id):
         if p.conta_bancaria_id is None:
             raise ErroNegocio("sem_conta", "Participante sem a conta do mandato.", 409)
         contribuicao = Contribuicao(
+            id=uuid7(),  # já aqui, para a chave da instrução; um só INSERT por ciclo (RNF-02)
             ciclo_id=ciclo.id,
             participacao_id=p.id,
             utilizador_id=p.utilizador_id,
@@ -503,8 +505,7 @@ async def _cobrar_ciclo(
             valor=contribuicao_mensal,
             estado="pendente",
         )
-        session.add(contribuicao)
-        await session.flush()
+        novas.append(contribuicao)
         por_instruir.append(
             (
                 p.banco_id,
@@ -521,6 +522,8 @@ async def _cobrar_ciclo(
                 ),
             )
         )
+    session.add_all(novas)
+    await session.flush()
     return por_instruir
 
 
@@ -897,60 +900,110 @@ class ResultadoRetorno:
     ficheiro_id: uuid.UUID | None = None
 
 
-async def _todas_creditadas(session: AsyncSession, ciclo_id: uuid.UUID) -> bool:
-    por_creditar = await session.scalar(
-        select(func.count()).where(
-            Contribuicao.ciclo_id == ciclo_id, Contribuicao.estado != "creditada"
-        )
-    )
-    return not por_creditar
+# Ids por lista IN: o asyncpg aceita até 32.767 parâmetros por consulta, e um ficheiro de
+# retorno (ou um D−5) pode ter dezenas de milhares de registos (RNF-02).
+_BLOCO_IDS = 5_000
 
 
-async def _efeito_contribuicao(
-    session: AsyncSession, instrucao: Instrucao, ciclo: Ciclo, kixikila: mercado.Kixikila
+def _em_blocos[T](itens: Iterable[T]) -> Iterator[list[T]]:
+    lista = sorted(itens)  # type: ignore[type-var]  # ids (UUID) e textos
+    for inicio in range(0, len(lista), _BLOCO_IDS):
+        yield lista[inicio : inicio + _BLOCO_IDS]
+
+
+async def _creditar_contribuicoes(
+    session: AsyncSession,
+    instrucoes: list[Instrucao],
+    ciclos: dict[uuid.UUID, Ciclo],
+    kixikilas: dict[uuid.UUID, mercado.Kixikila],
+    agora: datetime,
 ) -> None:
-    """A contribuição chegou ao FLG: creditada, lançada (FLG / Kixikila em liquidação) e,
-    se era a última, o ciclo fica reconciliado. Uma exceção de falta fica resolvida, e a
-    kixikila volta a ativa sem ciclos suspensos (regra 6.5)."""
-    contribuicao = await session.scalar(
-        select(Contribuicao)
-        .where(Contribuicao.id == instrucao.contribuicao_id)
-        .with_for_update()
-        .execution_options(populate_existing=True)
-    )
-    if contribuicao is None or contribuicao.estado == "creditada":
+    """As contribuições destas instruções (já executadas, com a kixikila e o ciclo
+    bloqueados) chegaram ao FLG: creditadas e lançadas (FLG / Kixikila em liquidação); as
+    exceções de falta ficam resolvidas; o ciclo com todas creditadas fica reconciliado; e a
+    kixikila volta a ativa sem ciclos suspensos (regra 6.5).
+
+    Em lote, por desempenho (RNF-02, TC-22): poucas idas à BD por ficheiro em vez de uma
+    dúzia por registo. Os bloqueios seguem a ordem de sempre (as contribuições depois das
+    instruções, por id), cada linha fica auditada com a mesma ação e o razão continua
+    idempotente pela chave de cada contribuição."""
+    por_contribuicao = {i.contribuicao_id: i for i in instrucoes if i.contribuicao_id}
+    contribuicoes: dict[uuid.UUID, Contribuicao] = {}
+    for bloco in _em_blocos(por_contribuicao):
+        contribuicoes.update(
+            (c.id, c)
+            for c in await session.scalars(
+                select(Contribuicao)
+                .where(Contribuicao.id.in_(bloco))
+                .order_by(Contribuicao.id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        )
+    novas = [c for _, c in sorted(contribuicoes.items()) if c.estado != "creditada"]
+    if not novas:
         return
+    # O ciclo da instrução (como no caminho de sempre), já bloqueado por quem chama.
+    ciclo_de = {c.id: ciclos[por_contribuicao[c.id].ciclo_id] for c in novas}  # type: ignore[index]
     async with com_acao(session, "creditar_contribuicao"):
-        contribuicao.estado = "creditada"
-        contribuicao.creditada_em = _agora()
+        for contribuicao in novas:
+            contribuicao.estado = "creditada"
+            contribuicao.creditada_em = agora
         await session.flush()
-        await razao.registar(
-            session,
-            lancamentos.contribuicao_creditada(
-                str(kixikila.id), str(contribuicao.participacao_id), ciclo.numero, instrucao.valor
-            ),
-        )
-    for excecao in await session.scalars(
-        select(Excecao).where(
-            Excecao.tipo == "contribuicao_em_falta",
-            Excecao.contribuicao_id == contribuicao.id,
-            Excecao.estado != "resolvida",
-        )
-    ):
-        await _resolver_automaticamente(session, excecao, "credito_recebido")
-    if ciclo.estado in ("em_cobranca", "suspenso") and await _todas_creditadas(session, ciclo.id):
-        estava_suspenso = ciclo.estado == "suspenso"
-        async with com_acao(session, "reconciliar_ciclo"):
-            ciclo.estado = "reconciliado"
-            await session.flush()
-        if estava_suspenso:
-            suspensos = await session.scalar(
-                select(func.count()).where(
-                    Ciclo.kixikila_id == kixikila.id, Ciclo.estado == "suspenso"
+        transacoes = []
+        for contribuicao in novas:
+            instrucao = por_contribuicao[contribuicao.id]
+            ciclo = ciclo_de[contribuicao.id]
+            transacoes.append(
+                lancamentos.contribuicao_creditada(
+                    str(ciclo.kixikila_id),
+                    str(contribuicao.participacao_id),
+                    ciclo.numero,
+                    instrucao.valor,
                 )
             )
-            if not suspensos:
-                await mercado.reativar(session, kixikila)
+        await razao.registar_varias(session, transacoes)
+    for bloco in _em_blocos(c.id for c in novas):
+        for excecao in await session.scalars(
+            select(Excecao)
+            .where(
+                Excecao.tipo == "contribuicao_em_falta",
+                Excecao.contribuicao_id.in_(bloco),
+                Excecao.estado != "resolvida",
+            )
+            .order_by(Excecao.id)
+        ):
+            await _resolver_automaticamente(session, excecao, "credito_recebido")
+    tocados = {
+        ciclo.id: ciclo
+        for ciclo in ciclo_de.values()
+        if ciclo.estado in ("em_cobranca", "suspenso")
+    }
+    por_creditar: set[uuid.UUID] = set()
+    for bloco in _em_blocos(tocados):
+        por_creditar.update(
+            (
+                await session.scalars(
+                    select(Contribuicao.ciclo_id)
+                    .where(Contribuicao.ciclo_id.in_(bloco), Contribuicao.estado != "creditada")
+                    .distinct()
+                )
+            ).all()
+        )
+    completos = [c for ciclo_id, c in sorted(tocados.items()) if ciclo_id not in por_creditar]
+    if not completos:
+        return
+    estavam_suspensas = sorted({c.kixikila_id for c in completos if c.estado == "suspenso"})
+    async with com_acao(session, "reconciliar_ciclo"):
+        for ciclo in completos:
+            ciclo.estado = "reconciliado"
+        await session.flush()
+    for kixikila_id in estavam_suspensas:
+        suspensos = await session.scalar(
+            select(func.count()).where(Ciclo.kixikila_id == kixikila_id, Ciclo.estado == "suspenso")
+        )
+        if not suspensos:
+            await mercado.reativar(session, kixikilas[kixikila_id])
 
 
 async def _efeito_pagamento(
@@ -1161,6 +1214,29 @@ async def importar_retorno(session: AsyncSession, envelope: object) -> Resultado
     return resultado
 
 
+def _contribuicao_a_creditar(
+    registo: dict[str, Any],
+    instrucao: Instrucao,
+    lote: Lote,
+    banco_id: uuid.UUID,
+    lote_do_cabecalho: uuid.UUID | None,
+) -> bool:
+    """Um débito de contribuição executado que passa todas as verificações de `_reconciliar`
+    (do banco e do lote do cabeçalho, enviado, ainda não executado nem revogado, com o
+    valor da instrução). Na dúvida é False e o registo segue o caminho de sempre."""
+    return (
+        registo["estado"] == "executado"
+        and instrucao.finalidade == "contribuicao"
+        and instrucao.ciclo_id is not None
+        and instrucao.contribuicao_id is not None
+        and instrucao.estado in ("pendente", "enviada", "recusada")
+        and registo["valor"] == instrucao.valor
+        and lote.banco_id == banco_id
+        and lote.estado not in ("gerado", "recusado", "rejeitado")
+        and (lote_do_cabecalho is None or instrucao.lote_id == lote_do_cabecalho)
+    )
+
+
 async def _reconciliar(
     session: AsyncSession,
     banco_id: uuid.UUID,
@@ -1178,40 +1254,53 @@ async def _reconciliar(
     ]
     referencias = {r["referencia"] for r in validos}
     # Bloqueios pela ordem de sempre: as kixikilas (por id), os ciclos e só depois as
-    # instruções, relidas já bloqueadas.
-    ciclo_ids = set(
-        (
-            await session.scalars(
+    # instruções, relidas já bloqueadas. Listas IN em blocos (RNF-02).
+    ciclo_ids: set[uuid.UUID] = set()
+    for bloco in _em_blocos(referencias):
+        ciclo_ids.update(
+            c
+            for c in await session.scalars(
                 select(Instrucao.ciclo_id).where(
-                    Instrucao.referencia.in_(referencias), Instrucao.ciclo_id.is_not(None)
+                    Instrucao.referencia.in_(bloco), Instrucao.ciclo_id.is_not(None)
                 )
             )
+            if c is not None
+        )
+    kixikila_ids: set[uuid.UUID] = set()
+    for bloco in _em_blocos(ciclo_ids):
+        kixikila_ids.update(
+            (await session.scalars(select(Ciclo.kixikila_id).where(Ciclo.id.in_(bloco)))).all()
+        )
+    kixikilas = await mercado.bloquear_varias(session, kixikila_ids)
+    ciclos: dict[uuid.UUID, Ciclo] = {}
+    for bloco in _em_blocos(ciclo_ids):
+        ciclos.update(
+            (c.id, c)
+            for c in await session.scalars(
+                select(Ciclo)
+                .where(Ciclo.id.in_(bloco))
+                .order_by(Ciclo.id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        )
+    instrucoes: dict[str, Instrucao] = {}
+    instrucao_ids: list[uuid.UUID] = []
+    for bloco in _em_blocos(referencias):
+        instrucao_ids += (
+            await session.scalars(select(Instrucao.id).where(Instrucao.referencia.in_(bloco)))
         ).all()
-    )
-    kixikila_ids = set(
-        (await session.scalars(select(Ciclo.kixikila_id).where(Ciclo.id.in_(ciclo_ids)))).all()
-    )
-    kixikilas = {k: await mercado.bloquear(session, k) for k in sorted(kixikila_ids)}
-    ciclos = {
-        c.id: c
-        for c in await session.scalars(
-            select(Ciclo)
-            .where(Ciclo.id.in_(ciclo_ids))
-            .order_by(Ciclo.id)
-            .with_for_update()
-            .execution_options(populate_existing=True)
+    for bloco in _em_blocos(instrucao_ids):  # bloqueadas por id, de bloco em bloco
+        instrucoes.update(
+            (i.referencia, i)
+            for i in await session.scalars(
+                select(Instrucao)
+                .where(Instrucao.id.in_(bloco))
+                .order_by(Instrucao.id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
         )
-    }
-    instrucoes = {
-        i.referencia: i
-        for i in await session.scalars(
-            select(Instrucao)
-            .where(Instrucao.referencia.in_(referencias))
-            .order_by(Instrucao.id)
-            .with_for_update()
-            .execution_options(populate_existing=True)
-        )
-    }
     lotes = {
         lote.id: lote
         for lote in await session.scalars(
@@ -1222,9 +1311,39 @@ async def _reconciliar(
     }
     executados = recusados = ignorados = excecoes = 0
     agora = _agora()
+    # RNF-02 (TC-22): uma contribuição executada que passa todas as verificações espera
+    # aqui e é creditada em lote (`_creditar_contribuicoes`). Qualquer outro registo
+    # credita primeiro as que esperam, por isso vê sempre o estado de quem veio antes
+    # (ex.: a mesma referência duas vezes no ficheiro fica `ignorados`).
+    a_creditar: dict[uuid.UUID, Instrucao] = {}
+
+    async def creditar_pendentes() -> None:
+        if not a_creditar:
+            return
+        async with com_acao(session, "reconciliar_instrucao"):
+            for pendente in a_creditar.values():
+                pendente.estado = "executada"
+                pendente.motivo_retorno = None
+                pendente.retorno_em = agora
+                pendente.ficheiro_retorno_id = ficheiro_id
+            await session.flush()
+        await _creditar_contribuicoes(session, list(a_creditar.values()), ciclos, kixikilas, agora)
+        a_creditar.clear()
+
     for registo in validos:
         referencia, valor = registo["referencia"], registo["valor"]
         instrucao = instrucoes.get(referencia)
+        if (
+            instrucao is not None
+            and instrucao.id not in a_creditar
+            and _contribuicao_a_creditar(
+                registo, instrucao, lotes[instrucao.lote_id], banco_id, lote_do_cabecalho
+            )
+        ):
+            a_creditar[instrucao.id] = instrucao
+            executados += 1
+            continue
+        await creditar_pendentes()
         if instrucao is None or lotes[instrucao.lote_id].banco_id != banco_id:
             await abrir_excecao(
                 session,
@@ -1313,8 +1432,7 @@ async def _reconciliar(
             if taxa is not None:
                 await _efeito_taxa(session, taxa, agora)
             elif instrucao.finalidade == "contribuicao" and instrucao.ciclo_id:
-                ciclo = ciclos[instrucao.ciclo_id]
-                await _efeito_contribuicao(session, instrucao, ciclo, kixikilas[ciclo.kixikila_id])
+                await _creditar_contribuicoes(session, [instrucao], ciclos, kixikilas, agora)
             elif instrucao.finalidade == "pagamento" and instrucao.ciclo_id:
                 ciclo = ciclos[instrucao.ciclo_id]
                 await _efeito_pagamento(session, instrucao, ciclo, kixikilas[ciclo.kixikila_id])
@@ -1355,6 +1473,7 @@ async def _reconciliar(
                 )
                 excecoes += 1
             recusados += 1
+    await creditar_pendentes()
     await _concluir_lotes(session, set(lotes))
     return ResultadoRetorno(
         executados=executados,
@@ -2235,9 +2354,8 @@ async def _problemas_cobranca(
         problemas.add("acima_do_limite_diario")
     ciclos = {
         c.id: c
-        for c in await session.scalars(
-            select(Ciclo).where(Ciclo.id.in_({i.ciclo_id for i in instrucoes if i.ciclo_id}))
-        )
+        for bloco in _em_blocos({i.ciclo_id for i in instrucoes if i.ciclo_id})
+        for c in await session.scalars(select(Ciclo).where(Ciclo.id.in_(bloco)))
     }
     kixikilas = await mercado.por_ids(session, {c.kixikila_id for c in ciclos.values()})
     participacoes = await candidaturas.participacoes_por_ids(
@@ -2245,11 +2363,8 @@ async def _problemas_cobranca(
     )
     contribuicoes = {
         c.id: c
-        for c in await session.scalars(
-            select(Contribuicao).where(
-                Contribuicao.id.in_({i.contribuicao_id for i in instrucoes if i.contribuicao_id})
-            )
-        )
+        for bloco in _em_blocos({i.contribuicao_id for i in instrucoes if i.contribuicao_id})
+        for c in await session.scalars(select(Contribuicao).where(Contribuicao.id.in_(bloco)))
     }
     ja_ativas = await _chaves_ativas(session, {i.chave for i in instrucoes})
     vistos: set[tuple[uuid.UUID | None, uuid.UUID | None]] = set()

@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from kixi.core.db import em_blocos
 from kixi.modules.auditoria.service import com_acao
 from kixi.modules.faturacao.domain import (
     ESTADOS_COBRAVEIS,
@@ -198,14 +199,13 @@ async def bloquear_cobraveis(
     """As taxas `pendente` ou `falhou` (com tentativas por fazer) destes utilizadores, FOR
     UPDATE, por id: o que a cobrança pode pôr no lote. Uma `falhou` cuja última falha já foi
     a última tentativa não aparece (fica `em_atraso` na própria falha)."""
-    if not utilizador_ids:
-        return []
-    return list(
-        (
+    taxas: list[TaxaAnual] = []
+    for bloco in em_blocos(set(utilizador_ids)):  # limite de parâmetros do asyncpg
+        taxas.extend(
             await session.scalars(
                 select(TaxaAnual)
                 .where(
-                    TaxaAnual.utilizador_id.in_(set(utilizador_ids)),
+                    TaxaAnual.utilizador_id.in_(bloco),
                     TaxaAnual.estado.in_(_COBRAVEIS),
                     TaxaAnual.falhas < parametros_taxa_anual().max_tentativas,
                 )
@@ -213,8 +213,8 @@ async def bloquear_cobraveis(
                 .with_for_update()
                 .execution_options(populate_existing=True)
             )
-        ).all()
-    )
+        )
+    return sorted(taxas, key=lambda t: t.id)
 
 
 async def taxas_por_ids(

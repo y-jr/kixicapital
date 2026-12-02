@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from kixi.config import get_settings
 from kixi.core.cifra import cifrar, decifrar
+from kixi.core.db import em_blocos
 from kixi.core.excecoes import ErroNegocio
 from kixi.core.money import formatar_kz
 from kixi.modules.auditoria.service import com_acao
@@ -43,6 +44,7 @@ __all__ = [
     "adiar",
     "ativar",
     "bloquear",
+    "bloquear_varias",
     "cancelar",
     "concluir",
     "criar",
@@ -50,6 +52,7 @@ __all__ = [
     "definir_ordem",
     "hoje",
     "listar_admin",
+    "listar_em_curso",
     "listar_no_mercado",
     "obter",
     "obter_para_candidatura",
@@ -369,9 +372,12 @@ async def concluir(session: AsyncSession, kixikila: Kixikila) -> None:
 
 
 async def por_ids(session: AsyncSession, ids: set[uuid.UUID]) -> dict[uuid.UUID, Kixikila]:
-    if not ids:
-        return {}
-    return {k.id: k for k in await session.scalars(select(Kixikila).where(Kixikila.id.in_(ids)))}
+    resultado: dict[uuid.UUID, Kixikila] = {}
+    for bloco in em_blocos(set(ids)):
+        resultado.update(
+            (k.id, k) for k in await session.scalars(select(Kixikila).where(Kixikila.id.in_(bloco)))
+        )
+    return resultado
 
 
 async def listar_admin(session: AsyncSession, estado: str | None = None) -> list[Kixikila]:
@@ -416,6 +422,30 @@ async def bloquear(session: AsyncSession, kixikila_id: uuid.UUID) -> Kixikila:
     return kixikila
 
 
+async def bloquear_varias(
+    session: AsyncSession, kixikila_ids: set[uuid.UUID]
+) -> dict[uuid.UUID, Kixikila]:
+    """`bloquear` de várias de uma vez (ex.: um ficheiro de retorno, RNF-02), pela mesma
+    ordem (id crescente: o ORDER BY bloqueia as linhas à medida que saem ordenadas). Recusa
+    se alguma não existir."""
+    ordenadas = sorted(kixikila_ids)
+    kixikilas: dict[uuid.UUID, Kixikila] = {}
+    for inicio in range(0, len(ordenadas), 5_000):  # parâmetros por consulta (asyncpg)
+        kixikilas.update(
+            (k.id, k)
+            for k in await session.scalars(
+                select(Kixikila)
+                .where(Kixikila.id.in_(ordenadas[inicio : inicio + 5_000]))
+                .order_by(Kixikila.id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        )
+    if len(kixikilas) != len(ordenadas):
+        raise _nao_encontrada()
+    return kixikilas
+
+
 async def obter_para_candidatura(session: AsyncSession, kixikila_id: uuid.UUID) -> Kixikila:
     """Bloqueia a kixikila (FOR UPDATE) para contar as vagas sem corridas (TC-06). Recusa se
     já não aceitar candidaturas."""
@@ -429,3 +459,30 @@ async def obter_para_candidatura(session: AsyncSession, kixikila_id: uuid.UUID) 
             "candidaturas_fechadas", "Esta kixikila já não aceita candidaturas.", status=409
         )
     return kixikila
+
+
+# --- RF-BKO-05: relatórios ---------------------------------------------------------------------
+
+ESTADOS_EM_CURSO = ("ativa", "suspensa")
+
+
+async def listar_em_curso(
+    session: AsyncSession,
+    banco_criador_id: uuid.UUID | None = None,
+    de: date | None = None,
+    ate: date | None = None,
+) -> list[Kixikila]:
+    """Kixikilas ativas ou suspensas (em curso), pela data de início. Com `de`/`ate`, só as
+    que têm meses de contribuição nesse intervalo (início ≤ `ate` e último mês ≥ `de`)."""
+    consulta = select(Kixikila).where(Kixikila.estado.in_(ESTADOS_EM_CURSO))
+    if banco_criador_id is not None:
+        consulta = consulta.where(Kixikila.banco_criador_id == banco_criador_id)
+    if ate is not None:
+        consulta = consulta.where(Kixikila.data_inicio <= ate)
+    kixikilas = (
+        await session.scalars(consulta.order_by(Kixikila.data_inicio, Kixikila.referencia))
+    ).all()
+    if de is not None:
+        primeiro_mes = de.replace(day=1)
+        kixikilas = [k for k in kixikilas if data_fim(k) >= primeiro_mes]
+    return list(kixikilas)

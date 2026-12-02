@@ -25,6 +25,7 @@ from apoio import (
     correr,
     criar_banco,
     extrato_que_confere,
+    hoje_luanda,
     kixikila_ativa,
     kixikila_publicada,
     operador,
@@ -72,7 +73,7 @@ async def engine(engine_isolado: AsyncEngine) -> AsyncIterator[AsyncEngine]:
 
 def _inicio_depois_do_aniversario() -> str:
     """Começa depois do 1.º aniversário da ativação (hoje): o primeiro D−5 já o apanha."""
-    return _primeiro_dia_depois(date.today() + timedelta(days=380)).isoformat()
+    return _primeiro_dia_depois(hoje_luanda() + timedelta(days=380)).isoformat()
 
 
 async def _cenario(

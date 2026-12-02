@@ -40,6 +40,7 @@ __all__ = [
     "criar_pedido",
     "decidir",
     "estado_do_participante",
+    "listar_bancos",
     "listar_bancos_ativos",
     "listar_validacoes",
     "nome_do_banco",
@@ -460,3 +461,9 @@ async def validacao_vigente(
     if decisao is None or decisao.salario_validado is None:
         return None
     return decisao.salario_validado, decisao.banco_id
+
+
+async def listar_bancos(session: AsyncSession) -> list[Banco]:
+    """Todos os bancos, ativos ou não, por nome (relatórios, RF-BKO-05: um banco desativado
+    continua a ter histórico)."""
+    return list((await session.scalars(select(Banco).order_by(Banco.nome))).all())

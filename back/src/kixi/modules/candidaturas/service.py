@@ -18,6 +18,7 @@ from sqlalchemy import func, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from kixi.config import get_settings
+from kixi.core.db import em_blocos
 from kixi.core.excecoes import ErroNegocio
 from kixi.core.money import formatar_kz
 from kixi.modules.auditoria.service import com_acao
@@ -64,6 +65,7 @@ __all__ = [
     "participacoes_para_taxa_anual",
     "participacoes_por_ids",
     "participacoes_vivas_de",
+    "participantes_por_nivel",
     "reproduzir_ordem",
 ]
 
@@ -223,6 +225,23 @@ async def _repetida(
     return repetida
 
 
+def _chave_do_pedido(utilizador_id: uuid.UUID, chave_idempotencia: str) -> str:
+    return hashlib.sha256(f"{utilizador_id}:{chave_idempotencia}".encode()).hexdigest()
+
+
+async def candidatura_repetida(
+    session: AsyncSession,
+    *,
+    utilizador_id: uuid.UUID,
+    kixikila_id: uuid.UUID,
+    chave_idempotencia: str,
+) -> Participacao | None:
+    """RNF-11: a candidatura que este pedido já criou, se for uma repetição. A API usa-a para
+    devolver a resposta original antes de gastar a quota (uma repetição nunca dá 429)."""
+    chave = _chave_do_pedido(utilizador_id, chave_idempotencia)
+    return await _repetida(session, chave, kixikila_id)
+
+
 # --- RF-CAN-01 a 03 ---------------------------------------------------------------------------
 
 
@@ -237,7 +256,7 @@ async def candidatar(
     """Uma só transação, com bloqueios por ordem fixa (kixikila, depois o participante):
     verifica a vaga (TC-06) e a capacidade global (TC-05, TC-04), reserva as duas e marca
     o prazo de análise do banco (RF-CAN-05). Faz commit."""
-    chave = hashlib.sha256(f"{utilizador_id}:{chave_idempotencia}".encode()).hexdigest()
+    chave = _chave_do_pedido(utilizador_id, chave_idempotencia)
     if (repetida := await _repetida(session, chave, kixikila_id)) is not None:
         return repetida
 
@@ -961,11 +980,13 @@ async def ativas_da_kixikila(session: AsyncSession, kixikila_id: uuid.UUID) -> l
 async def participacoes_por_ids(
     session: AsyncSession, ids: set[uuid.UUID]
 ) -> dict[uuid.UUID, Participacao]:
-    if not ids:
-        return {}
-    return {
-        p.id: p for p in await session.scalars(select(Participacao).where(Participacao.id.in_(ids)))
-    }
+    resultado: dict[uuid.UUID, Participacao] = {}
+    for bloco in em_blocos(set(ids)):
+        resultado.update(
+            (p.id, p)
+            for p in await session.scalars(select(Participacao).where(Participacao.id.in_(bloco)))
+        )
+    return resultado
 
 
 async def participacoes_do_banco(
@@ -1016,3 +1037,27 @@ async def participacoes_para_taxa_anual(session: AsyncSession) -> list[Participa
             )
         ).all()
     )
+
+
+# --- RF-BKO-05: contagens agregadas para os relatórios (sem dados pessoais) -----------------
+
+
+async def participantes_por_nivel(
+    session: AsyncSession, banco_id: uuid.UUID | None = None
+) -> dict[tuple[str, uuid.UUID], int]:
+    """(nível da kixikila, banco do participante) -> n.º de participantes distintos com uma
+    participação viva (em análise, aprovada, com mandato ou ativa) nesse nível. Quem está em
+    dois níveis conta nos dois. Só contagens (RNF-13)."""
+    consulta = select(
+        Participacao.kixikila_id, Participacao.banco_id, Participacao.utilizador_id
+    ).where(Participacao.estado.in_(ESTADOS_VIVOS))
+    if banco_id is not None:
+        consulta = consulta.where(Participacao.banco_id == banco_id)
+    linhas = (await session.execute(consulta.distinct())).all()
+    kixikilas = await mercado.por_ids(session, {kixikila for kixikila, _, _ in linhas})
+    pessoas: dict[tuple[str, uuid.UUID], set[uuid.UUID]] = {}
+    for kixikila_id, banco, utilizador_id in linhas:
+        k = kixikilas.get(kixikila_id)
+        if k is not None:
+            pessoas.setdefault((k.nivel, banco), set()).add(utilizador_id)
+    return {chave: len(ids) for chave, ids in sorted(pessoas.items(), key=lambda c: str(c[0]))}

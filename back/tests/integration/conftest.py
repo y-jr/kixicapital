@@ -12,6 +12,7 @@ import httpx
 import pytest
 from alembic import command
 from alembic.config import Config
+from fastapi import FastAPI
 from redis.asyncio import Redis
 from sqlalchemy import make_url, text
 from sqlalchemy.ext.asyncio import (
@@ -125,9 +126,9 @@ def fila() -> FilaMemoria:
 
 
 @pytest.fixture
-async def api(
+def app_testes(
     engine: AsyncEngine, redis: Redis, mensageiro: MensageiroMemoria, fila: FilaMemoria
-) -> AsyncIterator[httpx.AsyncClient]:
+) -> FastAPI:
     """A app real, com a BD, o Redis, o mensageiro e a fila dos testes."""
     app = create_app()
     sessoes = async_sessionmaker(engine, expire_on_commit=False, sync_session_class=SessaoKixi)
@@ -146,8 +147,24 @@ async def api(
     app.dependency_overrides[get_redis] = _redis
     app.dependency_overrides[get_mensageiro] = _mensageiro
     app.dependency_overrides[get_fila] = lambda: fila
-    transporte = httpx.ASGITransport(app=app, client=("10.9.8.7", 50000))
-    async with httpx.AsyncClient(transport=transporte, base_url="http://kixi.test") as cliente:
+    return app
+
+
+def cliente_de(app: FastAPI, ip: str) -> httpx.AsyncClient:
+    transporte = httpx.ASGITransport(app=app, client=(ip, 50000))
+    return httpx.AsyncClient(transport=transporte, base_url="http://kixi.test")
+
+
+@pytest.fixture
+async def api(app_testes: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
+    async with cliente_de(app_testes, "10.9.8.7") as cliente:
+        yield cliente
+
+
+@pytest.fixture
+async def api_outro_ip(app_testes: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
+    """A mesma app, vista de outro IP (bloqueio por conta e IP, RNF-09)."""
+    async with cliente_de(app_testes, "10.9.8.99") as cliente:
         yield cliente
 
 

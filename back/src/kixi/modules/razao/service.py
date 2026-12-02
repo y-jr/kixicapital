@@ -15,6 +15,7 @@ Angola: `saldo(conta, em=d)` conta o que foi lançado até ao fim do dia `d`.
 """
 
 import uuid
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
@@ -45,6 +46,7 @@ __all__ = [
     "fim_do_dia",
     "linhas_da_transacao",
     "registar",
+    "registar_varias",
     "resumo_por_tipo",
     "saldo",
     "saldos",
@@ -61,24 +63,6 @@ def fim_do_dia(dia: date) -> datetime:
     """O instante em que acaba `dia` no fuso de Angola (exclusivo)."""
     zona = ZoneInfo(get_settings().fuso_horario)
     return datetime.combine(dia + timedelta(days=1), time(0), tzinfo=zona)
-
-
-async def _conta_id(session: AsyncSession, conta: CodigoConta) -> uuid.UUID:
-    codigo = str(conta)
-    existente = await session.scalar(select(ContaRazao.id).where(ContaRazao.codigo == codigo))
-    if existente is not None:
-        return existente
-    # Duas transações a criar a mesma conta: a segunda espera pela primeira e não faz nada.
-    # `conta_razao` é só de acrescento; ON CONFLICT DO NOTHING não é um UPDATE.
-    await session.execute(
-        pg_insert(ContaRazao)
-        .values(id=uuid7(), codigo=codigo, tipo=conta.tipo.value, dono_id=conta.dono)
-        .on_conflict_do_nothing(index_elements=["codigo"])
-    )
-    criada = await session.scalar(select(ContaRazao.id).where(ContaRazao.codigo == codigo))
-    if criada is None:  # pragma: no cover - só se a BD falhar
-        raise RuntimeError(f"conta {codigo} por criar")
-    return criada
 
 
 async def linhas_da_transacao(session: AsyncSession, chave: str) -> dict[str, int] | None:
@@ -109,40 +93,141 @@ def _por_conta(transacao: Transacao) -> dict[str, int]:
 async def registar(session: AsyncSession, transacao: Transacao) -> bool:
     """Regista a transação (RF-RAZ-01). Devolve False se a chave já existir com as mesmas
     linhas (reprocessamento: nada muda). **Sem commit.**"""
-    contas = {str(linha.conta): await _conta_id(session, linha.conta) for linha in transacao.linhas}
-    transacao_id = uuid7()
-    inserida = await session.scalar(
-        pg_insert(TransacaoRazao)
-        .values(
-            id=transacao_id,
-            tipo=transacao.tipo,
-            referencia=transacao.referencia,
-            chave_idempotencia=transacao.chave_idempotencia,
-        )
-        .on_conflict_do_nothing(index_elements=["chave_idempotencia"])
-        .returning(TransacaoRazao.id)
-    )
-    if inserida is None:
-        if await linhas_da_transacao(session, transacao.chave_idempotencia) != _por_conta(
-            transacao
-        ):
-            raise TransacaoDivergente(
-                f"a chave {transacao.chave_idempotencia} já existe com outros valores"
+    return await registar_varias(session, [transacao]) == 1
+
+
+# Linhas por INSERT ou por lista IN: longe do limite de 32.767 parâmetros por consulta do
+# asyncpg, e poucas idas à BD num ficheiro de retorno com milhares de registos (RNF-02).
+_BLOCO = 2_000
+
+
+def _blocos[T](itens: Sequence[T]) -> Iterator[Sequence[T]]:
+    for inicio in range(0, len(itens), _BLOCO):
+        yield itens[inicio : inicio + _BLOCO]
+
+
+async def _contas_ids(session: AsyncSession, contas: set[CodigoConta]) -> dict[str, uuid.UUID]:
+    """O id de cada conta, criando as que faltam. Por ordem do código: duas transações que
+    criem as mesmas contas esperam uma pela outra pela mesma ordem (sem impasses)."""
+    por_codigo = {str(c): c for c in contas}
+    codigos = sorted(por_codigo)
+
+    async def ler(quais: Sequence[str]) -> dict[str, uuid.UUID]:
+        ids: dict[str, uuid.UUID] = {}
+        for bloco in _blocos(quais):
+            linhas = await session.execute(
+                select(ContaRazao.codigo, ContaRazao.id).where(ContaRazao.codigo.in_(bloco))
             )
-        return False
-    await session.execute(
-        pg_insert(Lancamento),
-        [
-            {
-                "id": uuid7(),
-                "transacao_id": transacao_id,
-                "conta_id": contas[str(linha.conta)],
-                "valor": linha.valor,
-            }
-            for linha in transacao.linhas
-        ],
+            ids.update({codigo: conta_id for codigo, conta_id in linhas.all()})
+        return ids
+
+    ids = await ler(codigos)
+    em_falta = [c for c in codigos if c not in ids]
+    if em_falta:
+        # Duas transações a criar a mesma conta: a segunda espera pela primeira e não faz
+        # nada. `conta_razao` é só de acrescento; ON CONFLICT DO NOTHING não é um UPDATE.
+        for bloco in _blocos(em_falta):
+            await session.execute(
+                pg_insert(ContaRazao)
+                .values(
+                    [
+                        {
+                            "id": uuid7(),
+                            "codigo": codigo,
+                            "tipo": por_codigo[codigo].tipo.value,
+                            "dono_id": por_codigo[codigo].dono,
+                        }
+                        for codigo in bloco
+                    ]
+                )
+                .on_conflict_do_nothing(index_elements=["codigo"])
+            )
+        ids.update(await ler(em_falta))
+    if len(ids) != len(codigos):  # pragma: no cover - só se a BD falhar
+        raise RuntimeError("contas do razão por criar")
+    return ids
+
+
+async def _linhas_das_transacoes(
+    session: AsyncSession, chaves: Sequence[str]
+) -> dict[str, dict[str, int]]:
+    """Saldo por conta de cada transação registada (as que existem)."""
+    resultado: dict[str, dict[str, int]] = {}
+    for bloco in _blocos(chaves):
+        linhas = await session.execute(
+            select(TransacaoRazao.chave_idempotencia, ContaRazao.codigo, func.sum(Lancamento.valor))
+            .join(Lancamento, Lancamento.transacao_id == TransacaoRazao.id)
+            .join(ContaRazao, ContaRazao.id == Lancamento.conta_id)
+            .where(TransacaoRazao.chave_idempotencia.in_(bloco))
+            .group_by(TransacaoRazao.chave_idempotencia, ContaRazao.codigo)
+        )
+        for chave, codigo, valor in linhas.all():
+            resultado.setdefault(chave, {})[codigo] = int(valor)
+    return resultado
+
+
+async def registar_varias(session: AsyncSession, transacoes: Sequence[Transacao]) -> int:
+    """`registar` para muitas transações de uma vez (ex.: um ficheiro de retorno, RNF-02),
+    com as mesmas garantias: idempotente pela chave (uma chave já registada com as mesmas
+    linhas não muda nada; com outras é `TransacaoDivergente`) e **sem commit**. A BD continua
+    a verificar cada transação no COMMIT (soma zero, 2 ou mais linhas, transação fechada).
+    Devolve quantas foram inseridas."""
+    unicas: dict[str, Transacao] = {}
+    for transacao in transacoes:
+        anterior = unicas.setdefault(transacao.chave_idempotencia, transacao)
+        if _por_conta(anterior) != _por_conta(transacao):
+            raise TransacaoDivergente(
+                f"a chave {transacao.chave_idempotencia} aparece duas vezes com outros valores"
+            )
+    if not unicas:
+        return 0
+    contas = await _contas_ids(
+        session, {linha.conta for t in unicas.values() for linha in t.linhas}
     )
-    return True
+    chaves = sorted(unicas)
+    ids = {chave: uuid7() for chave in chaves}
+    inseridas: set[str] = set()
+    for bloco in _blocos(chaves):
+        inseridas.update(
+            (
+                await session.scalars(
+                    pg_insert(TransacaoRazao)
+                    .values(
+                        [
+                            {
+                                "id": ids[chave],
+                                "tipo": unicas[chave].tipo,
+                                "referencia": unicas[chave].referencia,
+                                "chave_idempotencia": chave,
+                            }
+                            for chave in bloco
+                        ]
+                    )
+                    .on_conflict_do_nothing(index_elements=["chave_idempotencia"])
+                    .returning(TransacaoRazao.chave_idempotencia)
+                )
+            ).all()
+        )
+    ja_registadas = [chave for chave in chaves if chave not in inseridas]
+    if ja_registadas:
+        registadas = await _linhas_das_transacoes(session, ja_registadas)
+        for chave in ja_registadas:
+            if registadas.get(chave, {}) != _por_conta(unicas[chave]):
+                raise TransacaoDivergente(f"a chave {chave} já existe com outros valores")
+    lancamentos = [
+        {
+            "id": uuid7(),
+            "transacao_id": ids[chave],
+            "conta_id": contas[str(linha.conta)],
+            "valor": linha.valor,
+        }
+        for chave in chaves
+        if chave in inseridas
+        for linha in unicas[chave].linhas
+    ]
+    for parte in _blocos(lancamentos):
+        await session.execute(pg_insert(Lancamento), list(parte))
+    return len(inseridas)
 
 
 async def saldo(session: AsyncSession, conta: CodigoConta, em: date | None = None) -> int:

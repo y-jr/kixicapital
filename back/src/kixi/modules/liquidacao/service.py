@@ -17,12 +17,14 @@ Duas camadas, por causa das dependências entre módulos:
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import TYPE_CHECKING, Any
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from kixi.config import get_settings
 from kixi.core.money import Centimos, imposto_incluido, percentagem
 from kixi.modules.liquidacao.calendario import (
     datas_dos_ciclos,
@@ -63,6 +65,7 @@ __all__ = [
     "contribuicoes_creditadas",
     "dia_util",
     "enviar_lotes_aprovados",
+    "excecoes_para_relatorio",
     "gerar_ciclos",
     "gerar_lotes_cobranca",
     "importar_extrato",
@@ -70,6 +73,7 @@ __all__ = [
     "liquidar_ciclos_d0",
     "liquido_do_beneficiario",
     "pagamentos_confirmados",
+    "pagamentos_confirmados_entre",
     "primeiro_dia_util",
     "registar_envio",
     "registar_mensagem_recusada",
@@ -339,6 +343,65 @@ async def pagamentos_confirmados(
         )
         for i, ciclo in linhas.all()
     ]
+
+
+# --- Relatórios (RF-BKO-05): só leitura, sem dados pessoais -----------------------------------
+
+
+def _inicio_do_dia(dia: date) -> datetime:
+    """O instante em que começa `dia` no fuso de Angola."""
+    return datetime.combine(dia, time(0), tzinfo=ZoneInfo(get_settings().fuso_horario))
+
+
+async def excecoes_para_relatorio(
+    session: AsyncSession, desde: date, ate: date, banco_id: uuid.UUID | None
+) -> list[tuple[str, str, uuid.UUID | None, date, date | None]]:
+    """As exceções em aberto em algum momento entre `desde` e `ate` (inclusive): abertas até
+    ao fim de `ate` e não resolvidas antes de `desde` (a confirmar: só as abertas no
+    período?). Cada uma é (tipo, estado, banco responsável, aberta_em, resolvida_em), com as
+    datas no fuso de Angola. Nada de cliente, chave, detalhe nem notas (RNF-13)."""
+    zona = ZoneInfo(get_settings().fuso_horario)
+    consulta = (
+        select(
+            Excecao.tipo, Excecao.estado, Excecao.banco_id, Excecao.criado_em, Excecao.resolvida_em
+        )
+        .where(
+            Excecao.criado_em < _inicio_do_dia(ate + timedelta(days=1)),
+            (Excecao.resolvida_em.is_(None)) | (Excecao.resolvida_em >= _inicio_do_dia(desde)),
+        )
+        .order_by(Excecao.criado_em, Excecao.id)
+    )
+    if banco_id is not None:
+        consulta = consulta.where(Excecao.banco_id == banco_id)
+    return [
+        (
+            tipo,
+            estado,
+            banco,
+            aberta.astimezone(zona).date(),
+            resolvida.astimezone(zona).date() if resolvida else None,
+        )
+        for tipo, estado, banco, aberta, resolvida in (await session.execute(consulta)).all()
+    ]
+
+
+async def pagamentos_confirmados_entre(
+    session: AsyncSession, desde: datetime, ate: datetime
+) -> list[tuple[uuid.UUID, int]]:
+    """As cabeças pagas e confirmadas pelo banco (instrução de pagamento `executada`) com o
+    retorno em [desde, ate[: (participação beneficiária, valor). Quem chama agrupa pelo
+    banco do beneficiário (relatório de volume)."""
+    linhas = await session.execute(
+        select(Ciclo.beneficiario_id, Instrucao.valor)
+        .join(Ciclo, Ciclo.id == Instrucao.ciclo_id)
+        .where(
+            Instrucao.finalidade == "pagamento",
+            Instrucao.estado == "executada",
+            Instrucao.retorno_em >= desde,
+            Instrucao.retorno_em < ate,
+        )
+    )
+    return [(beneficiario, int(valor)) for beneficiario, valor in linhas.all()]
 
 
 # --- Regra 6.5: incumprimento reportado pelo banco --------------------------------------------

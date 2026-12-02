@@ -121,12 +121,28 @@ class ParametrosAutenticacao:
     # disto, nenhum código é aceite até passar o prazo (contra força bruta). A confirmar.
     otp_max_falhas_por_dia: int = 10
     conta_pendente_expira_segundos: int = 24 * 3600  # registo nunca verificado; a confirmar
+    # Job de limpeza dos registos pendentes expirados (RNF-13): no máximo isto por execução.
+    limpeza_pendentes_por_execucao: int = 500
     # Sessões (RNF-08): o refresh dura 7 dias desde o login, sem renovar o prazo a cada
     # rotação. Operadores: 12 h (ASVS L2 V3.3.2). A confirmar.
     sessao_operador_segundos: int = 12 * 3600
     email_ligacao_validade_segundos: int = 24 * 3600  # a confirmar
-    login_max_tentativas: int = 5  # RF-AUT-05
+    # RF-AUT-05, TC-18, RNF-09 (revisão S0 passo 3, S6): as falhas contam-se por (conta, IP).
+    # À 5.ª falha do mesmo IP em 15 min, esse par fica bloqueado 15 min; os outros IPs não
+    # (quem sabe o e-mail de alguém não lhe bloqueia a conta). Contra ataques distribuídos
+    # por muitos IPs, há um teto por conta, mais alto, que bloqueia a conta para todos.
+    login_max_tentativas: int = 5  # por (conta, IP)
     login_bloqueio_segundos: int = 15 * 60  # mockup 03 ("15 minutos"); a confirmar
+    # Teto por conta: falhas de qualquer IP em `login_janela_conta_segundos`. A confirmar.
+    login_max_falhas_conta: int = 20
+    login_janela_conta_segundos: int = 15 * 60  # a confirmar
+    # Atraso progressivo leve depois de cada falha do mesmo par (conta, IP): a partir da 2.ª,
+    # base × 2^(n−2), até ao teto. Com 5 tentativas: 0; 0,25; 0,5; 1 s; depois bloqueia.
+    login_atraso_base_ms: int = 250  # a confirmar
+    login_atraso_max_ms: int = 2000  # a confirmar
+    # Limites e bloqueios por IP (M1, revisão S6): um IPv6 conta pelo prefixo (o cliente tem
+    # normalmente um /64 inteiro); um IPv4 pelo endereço. A confirmar.
+    ip_prefixo_v6: int = 64
     login_max_pedidos_por_minuto_ip: int = 20  # RNF-09; a confirmar
     registo_max_pedidos_por_hora_ip: int = 10  # RNF-09; a confirmar
 
@@ -270,6 +286,26 @@ class ParametrosNotificacoes:
 
 
 PARAMETROS_NOTIFICACOES_PADRAO = ParametrosNotificacoes()
+
+
+@dataclass(frozen=True, slots=True)
+class ParametrosRelatorios:
+    """Relatórios do backoffice (RF-BKO-05). Propostas a confirmar com a equipa Kixi."""
+
+    versao: int = 1
+    meses_por_omissao: int = 6  # sem `de`: o mês atual e os 5 anteriores (como o O01)
+    meses_max: int = 24  # intervalo máximo de um pedido
+    pedidos_por_minuto: int = 30  # por operador (RNF-09)
+    # B3 (revisão S6): datas aceites nos filtros. O piloto começa depois de 2024; o futuro
+    # serve para ver os ciclos agendados. A confirmar.
+    data_minima: date = date(2024, 1, 1)
+    anos_futuro_max: int = 1
+    # Exceções por idade (dias desde a abertura): limites superiores de cada faixa; a
+    # última faixa é "mais de N dias".
+    faixas_idade_excecoes_dias: tuple[int, ...] = (1, 7, 30)
+
+
+PARAMETROS_RELATORIOS_PADRAO = ParametrosRelatorios()
 
 
 def verificar_taxa_e_mandato(

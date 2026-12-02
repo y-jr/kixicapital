@@ -9,17 +9,20 @@ As escritas ficam auditadas pelo trigger da BD (RF-BKO-06); `com_acao` dá-lhes 
 de negócio. Os códigos e ligações enviados nunca são registados.
 """
 
+import asyncio
 import hashlib
 import logging
 import secrets
 import uuid
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pyotp
 from redis.asyncio import Redis
-from sqlalchemy import delete, or_, select, update
+from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from kixi.config import get_settings
@@ -27,6 +30,7 @@ from kixi.core.cifra import cifrar, comparar, decifrar, hash_pesquisa
 from kixi.core.contexto import definir_ator
 from kixi.core.db import sincronizar_contexto, uuid7
 from kixi.core.errors import ErroNegocio
+from kixi.core.rede import chave_ip_do_pedido
 from kixi.core.security import (
     Papel,
     emitir_token_acesso,
@@ -67,11 +71,13 @@ __all__ = [
     "conta_principal",
     "conta_principal_mascarada",
     "contactos_de",
+    "contagens_participantes",
     "contas_mascaradas",
     "criar_operador",
     "dados_completos",
     "email_de_operador",
     "iniciar_login",
+    "limpar_registos_pendentes",
     "login_operador",
     "mascarar_conta",
     "nomes_dos_participantes",
@@ -193,11 +199,7 @@ async def registar(
     for existente in existentes:
         if existente.telefone_verificado_em is None and existente.criado_em < limite_pendente:
             async with com_acao(session, "expirar_registo_pendente"):
-                await apagar_pedidos_de(session, existente.id)
-                await session.execute(
-                    delete(ContaBancaria).where(ContaBancaria.utilizador_id == existente.id)
-                )
-                await session.delete(existente)
+                await _apagar_registo_pendente(session, existente)
         else:
             titulares.append(existente.email)
     if titulares:
@@ -252,6 +254,61 @@ async def registar(
         desafio_id=uuid.UUID(emitido.desafio_id),
         reenviar_em_segundos=p.otp_reenvio_segundos,
     )
+
+
+async def _apagar_registo_pendente(session: AsyncSession, utilizador: Utilizador) -> None:
+    """Um registo que nunca verificou o telefone (sem sessões, mandatos nem movimentos)."""
+    await apagar_pedidos_de(session, utilizador.id)
+    await session.execute(delete(ContaBancaria).where(ContaBancaria.utilizador_id == utilizador.id))
+    await session.delete(utilizador)
+
+
+async def limpar_registos_pendentes(session: AsyncSession, agora: datetime | None = None) -> int:
+    """RNF-13 (minimização; revisão S0 passo 3): apaga os registos pendentes com mais de
+    `conta_pendente_expira_segundos` (24 h), com os dados cifrados e a conta bancária. Job
+    periódico (`kixi.identidade.limpar_registos_pendentes`).
+
+    Idempotente: só apaga o que ainda está pendente e expirado, e repetir não faz nada. Cada
+    apagamento fica auditado pelo trigger (`expirar_registo_pendente`, sem dados pessoais) e
+    corre num SAVEPOINT: um registo que já tenha dependências (não devia) fica, com um aviso
+    no log, e não impede os outros. Faz commit."""
+    p = parametros_autenticacao()
+    limite = (agora or _agora()) - timedelta(seconds=p.conta_pendente_expira_segundos)
+    expirado = (
+        Utilizador.estado == "pendente",
+        Utilizador.telefone_verificado_em.is_(None),
+        Utilizador.criado_em < limite,
+    )
+    candidatos = (
+        await session.scalars(
+            select(Utilizador)
+            .where(*expirado)
+            .order_by(Utilizador.criado_em, Utilizador.id)
+            .limit(p.limpeza_pendentes_por_execucao)
+            # Um registo a ser tratado noutra transação (ex.: o mesmo BI a registar-se agora,
+            # ou outro worker) fica para a próxima execução.
+            .with_for_update(skip_locked=True)
+        )
+    ).all()
+    apagados = 0
+    for utilizador in candidatos:
+        utilizador_id = utilizador.id
+        try:
+            async with (
+                session.begin_nested(),
+                com_acao(session, "expirar_registo_pendente"),
+            ):
+                await _apagar_registo_pendente(session, utilizador)
+        except IntegrityError:
+            _log.warning("registo_pendente_por_apagar", extra={"utilizador_id": str(utilizador_id)})
+            continue
+        apagados += 1
+    if apagados:
+        await registar_evento(
+            session, "limpar_registos_pendentes", "utilizador", "lote", {"apagados": apagados}
+        )
+    await session.commit()
+    return apagados
 
 
 async def verificar_telefone(
@@ -393,34 +450,170 @@ def _credenciais_invalidas() -> ErroNegocio:
     return ErroNegocio("credenciais_invalidas", "Credenciais inválidas.", status=401)
 
 
-def _conta_bloqueada(conta: "Utilizador | Operador") -> ErroNegocio:
-    ate = conta.bloqueado_ate or _agora()
-    segundos = max(int((ate - _agora()).total_seconds()), 1)
+def _conta_bloqueada(segundos: int) -> ErroNegocio:
+    # A mesma resposta para o bloqueio do par (conta, IP) e para o da conta: quem tenta não
+    # fica a saber qual dos dois apanhou.
     return ErroNegocio(
         "conta_bloqueada",
         "Conta bloqueada temporariamente por tentativas falhadas. Tente mais tarde.",
         status=423,
-        cabecalhos={"Retry-After": str(segundos)},
+        cabecalhos={"Retry-After": str(max(segundos, 1))},
     )
 
 
-def _bloqueada(conta: Utilizador | Operador) -> bool:
-    return conta.bloqueado_ate is not None and conta.bloqueado_ate > _agora()
+# RNF-09, TC-18 (revisão S0 passo 3): as falhas contam-se por (conta, IP), em Redis, com
+# janela. Cinco falhas do mesmo IP bloqueiam só esse par; um teto mais alto, de qualquer
+# IP, bloqueia a conta inteira (`bloqueado_ate`, na BD e auditado). O IP entra nas chaves só
+# como HMAC, e um IPv6 pelo prefixo /64 (RNF-13; M1, revisão S6); a conta, pelo id.
+# B1 (revisão S6): um identificador que não existe tem o mesmo atraso e o mesmo bloqueio
+# por IP (a chave é o HMAC do identificador), para o tempo e o 423 não revelarem contas.
+_FALHAS_PAR = "login_falhas:{conta}:{ip}"
+_BLOQUEIO_PAR = "login_bloqueio:{conta}:{ip}"
+_FALHAS_CONTA = "login_falhas_conta:{conta}"
+
+# B2 (revisão S6): contar as falhas e gravar o bloqueio do par numa só operação atómica,
+# antes do commit da BD: o pedido seguinte, mesmo em paralelo, já vê o bloqueio.
+# KEYS: falhas do par, falhas da conta, bloqueio do par.
+# ARGV: janela do par (= bloqueio), janela da conta, máximo do par, máximo da conta.
+# Devolve {falhas do par, falhas da conta}.
+_LUA_FALHA = """
+local par = redis.call('INCR', KEYS[1])
+if par == 1 then redis.call('EXPIRE', KEYS[1], ARGV[1]) end
+local conta = redis.call('INCR', KEYS[2])
+if conta == 1 then redis.call('EXPIRE', KEYS[2], ARGV[2]) end
+if conta >= tonumber(ARGV[4]) then
+  redis.call('DEL', KEYS[1], KEYS[2])
+elseif par >= tonumber(ARGV[3]) then
+  redis.call('SET', KEYS[3], 1, 'EX', ARGV[1])
+  redis.call('DEL', KEYS[1])
+end
+return {par, conta}
+"""
+
+# Espera depois de uma falha (atraso progressivo). Os testes trocam-na.
+_esperar = asyncio.sleep
+
+
+def _chave_conta(conta: Utilizador | Operador) -> str:
+    return f"{'o' if isinstance(conta, Operador) else 'u'}:{conta.id}"
+
+
+def _chave_desconhecido(tipo: str, identificador: str) -> str:
+    """A "conta" de um identificador que não existe: HMAC do identificador normalizado."""
+    normalizado = identificador.strip().lower()
+    if "@" not in normalizado:
+        with suppress(ErroNegocio):
+            normalizado = domain.normalizar_telefone(normalizado)
+    return f"x{tipo}:{hash_pesquisa(normalizado, 'login_desconhecido')[:32]}"
+
+
+def _ip_do_pedido() -> str:
+    return chave_ip_do_pedido(parametros_autenticacao().ip_prefixo_v6)
+
+
+async def _bloqueio_do_par(redis: Redis, conta_chave: str) -> None:
+    restante = await redis.ttl(_BLOQUEIO_PAR.format(conta=conta_chave, ip=_ip_do_pedido()))
+    if restante > 0:
+        raise _conta_bloqueada(restante)
+
+
+async def _verificar_bloqueio(redis: Redis, conta: Utilizador | Operador) -> None:
+    """423 se a conta estiver bloqueada (teto por conta) ou se este IP estiver bloqueado
+    para ela (RF-AUT-05)."""
+    agora = _agora()
+    if conta.bloqueado_ate is not None and conta.bloqueado_ate > agora:
+        raise _conta_bloqueada(int((conta.bloqueado_ate - agora).total_seconds()))
+    await _bloqueio_do_par(redis, _chave_conta(conta))
+
+
+async def _contar_falha(
+    redis: Redis, conta_chave: str, p: ParametrosAutenticacao, max_conta: int
+) -> tuple[int, int]:
+    ip = _ip_do_pedido()
+    # redis-py tipa os comandos de redis.asyncio como "Awaitable[T] | T" (redis-py #3169).
+    resultado = await redis.eval(  # type: ignore[misc]
+        _LUA_FALHA,
+        3,
+        _FALHAS_PAR.format(conta=conta_chave, ip=ip),
+        _FALHAS_CONTA.format(conta=conta_chave),
+        _BLOQUEIO_PAR.format(conta=conta_chave, ip=ip),
+        str(p.login_bloqueio_segundos),
+        str(p.login_janela_conta_segundos),
+        str(p.login_max_tentativas),
+        str(max_conta),
+    )
+    falhas_par, falhas_conta = resultado
+    return int(falhas_par), int(falhas_conta)
+
+
+async def _esperar_depois_da_falha(falhas_par: int, p: ParametrosAutenticacao) -> None:
+    await _esperar(
+        domain.atraso_progressivo(falhas_par, p.login_atraso_base_ms, p.login_atraso_max_ms)
+    )
+
+
+async def _falha_desconhecido(
+    session: AsyncSession,
+    redis: Redis,
+    tipo: str,
+    identificador: str,
+    p: ParametrosAutenticacao,
+) -> ErroNegocio:
+    """B1: credenciais de uma conta que não existe. Mesmo atraso e mesmo bloqueio por IP
+    que uma conta real (sem teto por conta, que não tem titular a proteger). Auditado como
+    `login_falhado` de "desconhecido". Faz commit. Devolve o erro a lançar."""
+    chave = _chave_desconhecido(tipo, identificador)
+    falhas_par, _ = await _contar_falha(redis, chave, p, max_conta=2**31)
+    entidade = "operador" if tipo == "o" else "utilizador"
+    await registar_evento(session, "login_falhado", entidade, "desconhecido")
+    await session.commit()
+    if falhas_par >= p.login_max_tentativas:
+        return _conta_bloqueada(p.login_bloqueio_segundos)
+    await _esperar_depois_da_falha(falhas_par, p)
+    return _credenciais_invalidas()
 
 
 async def _registar_falha(
-    session: AsyncSession, conta: Utilizador | Operador, p: ParametrosAutenticacao
-) -> bool:
-    """Conta uma falha (palavra-passe ou código). À 5.ª, bloqueia (RF-AUT-05). Faz commit:
-    a falha fica registada mesmo que o pedido termine em erro. Devolve se bloqueou."""
+    session: AsyncSession, redis: Redis, conta: Utilizador | Operador, p: ParametrosAutenticacao
+) -> ErroNegocio | None:
+    """Conta uma falha (palavra-passe ou código) para o par (conta, IP) e para a conta.
+    Devolve o erro de bloqueio a lançar (à 5.ª do mesmo IP, ou ao teto da conta) ou None,
+    depois do atraso progressivo. Faz commit: a falha fica registada (e auditada como
+    `login_falhado`) mesmo que o pedido termine em erro. O bloqueio do par já está gravado
+    no Redis antes do commit (B2)."""
+    falhas_par, falhas_conta = await _contar_falha(
+        redis, _chave_conta(conta), p, p.login_max_falhas_conta
+    )
+    bloqueia_conta = falhas_conta >= p.login_max_falhas_conta
+    bloqueia_par = falhas_par >= p.login_max_tentativas
+
     async with com_acao(session, "login_falhado"):
-        conta.tentativas_falhadas += 1
-        bloqueou = conta.tentativas_falhadas >= p.login_max_tentativas
-        if bloqueou:
+        conta.tentativas_falhadas += 1  # desde o último login certo (informativo)
+        if bloqueia_conta:
             conta.bloqueado_ate = _agora() + timedelta(seconds=p.login_bloqueio_segundos)
             conta.tentativas_falhadas = 0
+    if bloqueia_par and not bloqueia_conta:
+        # O bloqueio do par não escreve na BD; fica auditado aqui (o IP vai na coluna `ip`).
+        await registar_evento(
+            session,
+            "bloquear_login",
+            "operador" if isinstance(conta, Operador) else "utilizador",
+            str(conta.id),
+            {"ambito": "conta_ip", "segundos": p.login_bloqueio_segundos},
+        )
     await session.commit()
-    return bloqueou
+
+    if bloqueia_conta or bloqueia_par:
+        return _conta_bloqueada(p.login_bloqueio_segundos)
+    await _esperar_depois_da_falha(falhas_par, p)
+    return None
+
+
+async def _limpar_falhas(redis: Redis, conta: Utilizador | Operador) -> None:
+    """Depois de um login certo, as falhas deste IP deixam de contar. O teto da conta
+    continua até acabar a janela (um ataque distribuído não se reinicia com o login do
+    titular)."""
+    await redis.delete(_FALHAS_PAR.format(conta=_chave_conta(conta), ip=_ip_do_pedido()))
 
 
 async def _procurar_utilizador(session: AsyncSession, identificador: str) -> Utilizador | None:
@@ -447,17 +640,15 @@ async def iniciar_login(
     p = parametros_autenticacao()
     utilizador = await _procurar_utilizador(session, identificador)
     if utilizador is None:
+        await _bloqueio_do_par(redis, _chave_desconhecido("u", identificador))
         await verificar_palavra_passe_async(_HASH_FALSO, palavra_passe)
-        await registar_evento(session, "login_falhado", "utilizador", "desconhecido")
-        await session.commit()
-        raise _credenciais_invalidas()
-    if _bloqueada(utilizador):
-        raise _conta_bloqueada(utilizador)
+        raise await _falha_desconhecido(session, redis, "u", identificador, p)
+    await _verificar_bloqueio(redis, utilizador)
     if utilizador.estado == "suspenso" or not await verificar_palavra_passe_async(
         utilizador.hash_palavra_passe, palavra_passe
     ):
-        if await _registar_falha(session, utilizador, p):
-            raise _conta_bloqueada(utilizador)
+        if bloqueio := await _registar_falha(session, redis, utilizador, p):
+            raise bloqueio
         raise _credenciais_invalidas()
 
     await session.commit()  # liberta o bloqueio da linha
@@ -482,17 +673,17 @@ async def concluir_login(
     utilizador = await session.get(Utilizador, uuid.UUID(sujeito), with_for_update=True)
     if utilizador is None or utilizador.estado == "suspenso":
         raise ErroNegocio("codigo_invalido", "Código inválido ou expirado.", status=400)
-    if _bloqueada(utilizador):
-        raise _conta_bloqueada(utilizador)
+    await _verificar_bloqueio(redis, utilizador)
     try:
         await otp.verificar(redis, str(desafio_id), OTP_LOGIN, codigo, p)
     except ErroNegocio:
-        if await _registar_falha(session, utilizador, p):
-            raise _conta_bloqueada(utilizador) from None
+        if bloqueio := await _registar_falha(session, redis, utilizador, p):
+            raise bloqueio from None
         raise
 
     definir_ator(f"{Papel.PARTICIPANTE.value}:{utilizador.id}")
     await sincronizar_contexto(session)
+    await _limpar_falhas(redis, utilizador)
     async with com_acao(session, "login"):
         utilizador.tentativas_falhadas = 0
         utilizador.bloqueado_ate = None
@@ -640,12 +831,10 @@ async def login_operador(
         select(Operador).where(Operador.email == domain.normalizar_email(email)).with_for_update()
     )
     if operador is None:
+        await _bloqueio_do_par(redis, _chave_desconhecido("o", email))
         await verificar_palavra_passe_async(_HASH_FALSO, palavra_passe)
-        await registar_evento(session, "login_falhado", "operador", "desconhecido")
-        await session.commit()
-        raise _credenciais_invalidas()
-    if _bloqueada(operador):
-        raise _conta_bloqueada(operador)
+        raise await _falha_desconhecido(session, redis, "o", email, p)
+    await _verificar_bloqueio(redis, operador)
 
     segredo = decifrar(operador.totp_segredo_cifrado, "operador.totp")
     palavra_passe_certa = await verificar_palavra_passe_async(
@@ -653,16 +842,18 @@ async def login_operador(
     )
     passo = _passo_totp(segredo, codigo_totp)
     if not (operador.ativo and palavra_passe_certa and passo is not None):
-        if await _registar_falha(session, operador, p):
-            raise _conta_bloqueada(operador)
+        if bloqueio := await _registar_falha(session, redis, operador, p):
+            raise bloqueio
         raise _credenciais_invalidas()
     if not await _passo_totp_novo(redis, operador.id, passo):
-        await _registar_falha(session, operador, p)
+        if bloqueio := await _registar_falha(session, redis, operador, p):
+            raise bloqueio
         raise _credenciais_invalidas()
 
     papel = Papel(operador.papel)
     definir_ator(f"{papel.value}:{operador.id}")
     await sincronizar_contexto(session)
+    await _limpar_falhas(redis, operador)
     async with com_acao(session, "login"):
         operador.tentativas_falhadas = 0
         operador.bloqueado_ate = None
@@ -710,12 +901,11 @@ async def confirmar_totp_operador(
     )
     if operador is None or not operador.ativo:
         raise ErroNegocio("sem_permissao", "Operador inativo.", status=403)
-    if _bloqueada(operador):
-        raise _conta_bloqueada(operador)
+    await _verificar_bloqueio(redis, operador)
     passo = _passo_totp(decifrar(operador.totp_segredo_cifrado, "operador.totp"), codigo_totp)
     if passo is None or not await _passo_totp_novo(redis, operador.id, passo):
-        if await _registar_falha(session, operador, p):
-            raise _conta_bloqueada(operador)
+        if bloqueio := await _registar_falha(session, redis, operador, p):
+            raise bloqueio
         raise ErroNegocio("codigo_invalido", "Código de autenticação inválido.", status=400)
 
 
@@ -800,8 +990,7 @@ async def concluir_recuperacao(
     utilizador = await session.get(Utilizador, uuid.UUID(sujeito), with_for_update=True)
     if utilizador is None:
         raise ErroNegocio("codigo_invalido", "Código inválido ou expirado.", status=400)
-    if _bloqueada(utilizador):
-        raise _conta_bloqueada(utilizador)
+    await _verificar_bloqueio(redis, utilizador)
     # Política primeiro: uma palavra-passe fraca não gasta o código.
     domain.validar_palavra_passe(
         nova_palavra_passe,
@@ -814,8 +1003,8 @@ async def concluir_recuperacao(
         await otp.verificar(redis, str(desafio_id), OTP_RECUPERAR, codigo, p)
     except ErroNegocio:
         # Os códigos errados da recuperação também contam para o bloqueio (A2).
-        if await _registar_falha(session, utilizador, p):
-            raise _conta_bloqueada(utilizador) from None
+        if bloqueio := await _registar_falha(session, redis, utilizador, p):
+            raise bloqueio from None
         raise
 
     definir_ator(f"{Papel.PARTICIPANTE.value}:{utilizador.id}")
@@ -828,6 +1017,7 @@ async def concluir_recuperacao(
             .distinct()
         )
     ).all()
+    await _limpar_falhas(redis, utilizador)
     async with com_acao(session, "recuperar_palavra_passe"):
         utilizador.hash_palavra_passe = novo_hash
         utilizador.tentativas_falhadas = 0
@@ -1067,3 +1257,25 @@ async def ativos_entre(session: AsyncSession, utilizador_ids: set[uuid.UUID]) ->
             )
         ).all()
     )
+
+
+# --- RF-BKO-05: contagens agregadas para os relatórios (sem dados pessoais) -----------------
+
+
+async def contagens_participantes(
+    session: AsyncSession, banco_id: uuid.UUID | None = None
+) -> list[tuple[str, uuid.UUID, int]]:
+    """(estado da conta, banco da conta principal, n.º de participantes). Só contagens
+    (RNF-13); com `banco_id`, só os desse banco."""
+    consulta = (
+        select(Utilizador.estado, ContaBancaria.banco_id, func.count(func.distinct(Utilizador.id)))
+        .join(
+            ContaBancaria,
+            (ContaBancaria.utilizador_id == Utilizador.id) & ContaBancaria.principal.is_(True),
+        )
+        .group_by(Utilizador.estado, ContaBancaria.banco_id)
+        .order_by(ContaBancaria.banco_id, Utilizador.estado)
+    )
+    if banco_id is not None:
+        consulta = consulta.where(ContaBancaria.banco_id == banco_id)
+    return [(estado, banco, int(n)) for estado, banco, n in (await session.execute(consulta)).all()]

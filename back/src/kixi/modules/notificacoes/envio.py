@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Protocol
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -34,6 +34,7 @@ from kixi.modules.notificacoes.canais import (
     EmissorPush,
     Mensagem,
     MensagemPush,
+    TokenPushInvalido,
 )
 from kixi.modules.notificacoes.domain import Canal, Categoria, compor, espera, fora_do_silencio
 from kixi.modules.notificacoes.models import CAMPO_CIFRA, Dispositivo, Notificacao
@@ -79,7 +80,11 @@ async def _extra(session: AsyncSession, n: Notificacao, banco: uuid.UUID | None)
 
 
 async def _entregar(
-    session: AsyncSession, n: Notificacao, mensageiro: Entregador, push: EmissorPush
+    session: AsyncSession,
+    n: Notificacao,
+    mensageiro: Entregador,
+    push: EmissorPush,
+    invalidos: list[uuid.UUID],
 ) -> None:
     canal = Canal(n.canal)
     if n.operador_id is not None:
@@ -98,7 +103,7 @@ async def _entregar(
         raise SemDestino("destinatario_inativo")
 
     if canal is Canal.PUSH:
-        await _entregar_push(session, n, push)
+        await _entregar_push(session, n, push, invalidos)
         return
 
     destino_contacto = contactos.telefone if canal is Canal.SMS else contactos.email
@@ -108,10 +113,16 @@ async def _entregar(
     await mensageiro.entregar(Mensagem(canal.value, destino_contacto, texto.titulo, texto.corpo))
 
 
-async def _entregar_push(session: AsyncSession, n: Notificacao, push: EmissorPush) -> None:
+async def _entregar_push(
+    session: AsyncSession, n: Notificacao, push: EmissorPush, invalidos: list[uuid.UUID]
+) -> None:
     """B3 (revisão S5): basta chegar a um telemóvel para contar como entregue, e uma falha
     parcial não volta a enviar aos que já a receberam. Só se nenhum a recebeu se propaga o
-    erro (e há nova tentativa, ou `falhou` se não houver fornecedor)."""
+    erro (e há nova tentativa, ou `falhou` se não houver fornecedor).
+
+    RF-NOT-02 (S6): um token que o FCM diz já não existir vai para `invalidos` (quem chama
+    apaga esses dispositivos fora do SAVEPOINT da entrega, para não se perder num erro). Se
+    todos os tokens forem inválidos, a notificação falha sem novas tentativas."""
     dispositivos = list(
         (
             await session.scalars(
@@ -135,10 +146,14 @@ async def _entregar_push(session: AsyncSession, n: Notificacao, push: EmissorPus
                 )
             )
             entregues += 1
+        except TokenPushInvalido:
+            invalidos.append(d.id)
         except Exception as exc:  # um token caducado não impede os outros telemóveis
             ultimo_erro = exc
     if entregues == 0 and ultimo_erro is not None:
         raise ultimo_erro
+    if entregues == 0:
+        raise SemDestino("sem_dispositivo")
     if ultimo_erro is not None:
         _log.warning(
             "push_parcial",
@@ -217,9 +232,10 @@ async def _tratar(
         return "adiada"
     erro: str | None = None
     definitivo = False
+    invalidos: list[uuid.UUID] = []
     try:
         async with session.begin_nested():
-            await _entregar(session, n, mensageiro, push)
+            await _entregar(session, n, mensageiro, push, invalidos)
     except SemDestino as exc:
         erro, definitivo = exc.codigo, True
     except CanalIndisponivel:
@@ -228,6 +244,10 @@ async def _tratar(
         erro = "erro_bd"
     except Exception as exc:  # falha do fornecedor ou da rede: tenta-se outra vez
         erro = type(exc).__name__[:60]
+    if invalidos:
+        # O FCM já não conhece estes tokens: o dispositivo deixa de existir (RF-NOT-02).
+        async with com_acao(session, "remover_dispositivo_invalido"):
+            await session.execute(delete(Dispositivo).where(Dispositivo.id.in_(invalidos)))
     async with com_acao(session, "enviar_notificacao"):
         resultado = _registar_resultado(n, erro, definitivo, agora)
     await session.commit()

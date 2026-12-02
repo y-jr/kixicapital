@@ -10,7 +10,7 @@ import logging
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from sqlalchemy.exc import DataError, IntegrityError
+from sqlalchemy.exc import DataError, DBAPIError, IntegrityError
 
 from kixi.core.excecoes import ErroNegocio
 
@@ -94,6 +94,23 @@ def registar_handlers(app: FastAPI) -> None:
             "dados_invalidos",
             request.url.path,
         )
+
+    @app.exception_handler(DBAPIError)
+    async def _bd(request: Request, exc: DBAPIError) -> JSONResponse:
+        # Uma "data exception" do PostgreSQL (SQLSTATE 22xxx) que o driver não mapeia para
+        # DataError: ex. um carácter NUL num texto (22021), vindo de um pedido (S6, contrato
+        # OpenAPI). É um 422; o resto continua a ser um erro do servidor.
+        codigo = getattr(exc.orig, "sqlstate", None) or getattr(exc.orig, "pgcode", None)
+        if isinstance(codigo, str) and codigo.startswith("22"):
+            _log.warning("valor invalido para a base de dados", extra={"sqlstate": codigo})
+            return _problema(
+                422,
+                "Dados inválidos",
+                "Há valores inválidos no pedido.",
+                "dados_invalidos",
+                request.url.path,
+            )
+        raise exc
 
     @app.exception_handler(IntegrityError)
     async def _integridade(request: Request, exc: IntegrityError) -> JSONResponse:
