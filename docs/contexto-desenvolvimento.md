@@ -1,6 +1,6 @@
 # Contexto para continuar o desenvolvimento
 
-Ponto de situação em 29/10/2026, para retomar o trabalho numa sessão nova do Claude Code.
+Ponto de situação em 02/12/2026, para retomar o trabalho numa sessão nova do Claude Code.
 
 As regras do projeto estão no [CLAUDE.md](../CLAUDE.md) e são carregadas automaticamente. Este documento diz o que existe, o que falta e por onde começar.
 
@@ -113,7 +113,7 @@ Os mockups estão em `docs/mockups/src/`. Cada ecrã novo deve seguir o mockup c
 
 ## 5. Próximos passos
 
-O plano tem 7 sprints de 2 semanas (secção 15). O **S0** (infraestrutura, CI/CD e login), o **S1** (validação bancária), o **S2** (mercado, candidaturas e limites), o **S3** (portal do banco e ordem de recebimento), o **S4** (razão, CLKC e gateway) e o **S5** (carteira, notificações e taxa anual) estão feitos; segue-se o **S6** (desempenho, segurança e pentest).
+O plano tem 7 sprints de 2 semanas (secção 15). O **S0** (infraestrutura, CI/CD e login), o **S1** (validação bancária), o **S2** (mercado, candidaturas e limites), o **S3** (portal do banco e ordem de recebimento), o **S4** (razão, CLKC e gateway), o **S5** (carteira, notificações e taxa anual) e o **S6** (desempenho e segurança) estão feitos; segue-se o **code freeze** e a **homologação (UAT) com o banco**.
 
 1. ~~**Persistência base**~~ — **feito a 29/11/2026**:
    - migração `0001_esquema_inicial` com `identidade`, `parametros`, `auditoria`, `razao` e `banco` (dependência de FK);
@@ -166,9 +166,9 @@ O plano tem 7 sprints de 2 semanas (secção 15). O **S0** (infraestrutura, CI/C
    | ~~S1~~ | ~~Validação bancária (ONB) e ecrãs B03–B04~~ — **feito a 29/11/2026** (ver abaixo) |
    | ~~S2~~ | ~~Mercado, candidaturas e limites~~ — **feito a 29/11/2026** (ver abaixo) |
    | ~~S3~~ | ~~Portal do banco e ordem de recebimento~~ — **feito a 30/11/2026** (ver abaixo) |
-   | S4 | Razão, CLKC e gateway |
-   | S5 | Carteira, notificações e taxa anual |
-   | S6 | Desempenho e segurança |
+   | ~~S4~~ | ~~Razão, CLKC e gateway~~ — **feito a 30/11/2026** (ver o item 7) |
+   | ~~S5~~ | ~~Carteira, notificações e taxa anual~~ — **feito a 02/12/2026** (ver o item 8) |
+   | ~~S6~~ | ~~Desempenho e segurança~~ — **feito a 02/12/2026** (ver o item 9) |
 
 **S1, validação bancária, feito a 29/11/2026:**
 - **Backend:**
@@ -319,7 +319,7 @@ O plano tem 7 sprints de 2 semanas (secção 15). O **S0** (infraestrutura, CI/C
      - ecrãs 11, 20 e 15, a parte das notificações do 16 e os comprovativos;
      - O01 com gráfico;
      - menu do backoffice por papel.
-   - **Substituição (questão 13)**: antes do sorteio já funcionava e tem teste. Depois do sorteio fica fora, porque contradiz o TC-20.
+   - **Substituição (questão 13)**: antes do sorteio já funcionava e tem teste. Depois do sorteio não contradiz o TC-20 (que só recusa a desistência voluntária), mas fica fora até a equipa Kixi definir a causa de saída depois do sorteio.
    - **Revisão de segurança aplicada** (2 médios, 7 baixos; sem críticos nem altos):
      - a auditoria das notificações deixa de guardar os parâmetros;
      - o valor da taxa fica preso à versão do mandato (v1.2);
@@ -348,6 +348,49 @@ O plano tem 7 sprints de 2 semanas (secção 15). O **S0** (infraestrutura, CI/C
      - relatórios CSV (RF-BKO-05);
      - `relatorios/api.py` por formatar.
 
+9. ~~**S6: desempenho e segurança**~~, **feito a 02/12/2026** (ramo `s6/desempenho-seguranca`):
+   - **Lote mensal (RNF-02, TC-22)**, em `tests/integration/test_desempenho_lote.py` (marcador `desempenho`, corre com `pytest -m desempenho`):
+     - 20.000 instruções e 6 bancos: de 925 s para 348 s (geração 182, aprovação 3, envio 21, reconciliação 141), no Docker Desktop em Windows; o limite é 15 min;
+     - otimizações: crédito em lote na reconciliação (`clkc._creditar_contribuicoes`), `razao.registar_varias` (o `registar` delega nele), `mercado.bloquear_varias`, um INSERT por ciclo e listas IN em blocos de 5.000;
+     - testes `test_razao_registar_varias.py` e `test_reconciliacao_em_lote.py`.
+   - **Carga da API (RNF-01, RNF-03, TC-23)**, em `scripts/carga/` (`semente.py`, `locustfile.py`) e `docs/operacao/testes-carga.md`: localmente, 500 utilizadores durante 5 min dão p95 de 310 ms nas leituras e 250 ms nas escritas, sem erros 5xx. O número oficial é o de staging (pendente).
+   - **Rede fraca (RNF-16, TC-24)**, em `test_tc24_tamanho_mercado.py` e `perf/tc24_peso_web.py`:
+     - o mercado com 200 kixikilas pesa 101 KB (14 KB com gzip); a carga seguinte, com cache, ~107 KB; a primeira carga, 3,4 MB com gzip;
+     - no Flutter: cache de 1 min do mercado, um só GET e novas tentativas só sem ligação ou com 502–504.
+   - **Restauro (RNF-05, TC-25)**: `infra/postgres` (pgBackRest, `archive_timeout` de 60 s, cifra), `infra/backup/ensaio-restauro.sh` e `docs/operacao/restauro.md`. Ensaio local com 490 MB: RTO de 15,7 s, perda de 47,7 s e PITR exato. Falta o ensaio em staging.
+   - **Segurança na CI (RNF-06)**: `.github/workflows/seguranca.yml` (Semgrep, gitleaks, Trivy, ZAP à API e à web, verificação da CSP), com as ações fixadas por SHA; 0 achados localmente. O MobSF não foi feito.
+   - **Qualidade (RNF-18)**: contrato OpenAPI com Schemathesis (`test_contrato_openapi.py`: 65 operações, 0 erros); cobertura de 92,1% global, 95,9% no razão, 98,6% na elegibilidade e 94,0% na liquidação (abaixo dos 95%); a CI ainda não tem limiar.
+   - **Relatórios (RF-BKO-05)**: `GET /admin/relatorios/{tipo}` (volume, comissão por banco, kixikilas ativas, participantes, exceções), em JSON e CSV (UTF-8 com BOM, `;`, fórmulas neutralizadas, cêntimos inteiros), auditado; ecrã `/relatorios` no `kixi_backoffice`.
+   - **Autenticação e dados pessoais:**
+     - bloqueio por (conta, IP) (RNF-09, TC-18): 5 falhas do mesmo IP bloqueiam o par durante 15 min; teto de 20 falhas por conta em 15 min; atraso progressivo até 2 s; vale para login, 2FA, recuperação, operadores e step-up;
+     - limpeza horária dos registos pendentes com mais de 24 h (RNF-13, `workers/identidade.py`);
+     - repetir uma candidatura com a mesma `Idempotency-Key` já não gasta a quota (RNF-11).
+   - **Push (RF-NOT-02)**: driver FCM HTTP v1 (`KIXI_PUSH_DRIVER=fcm`, `KIXI_FCM_*`), em `test_push_fcm.py`. Falta obter o token do FCM no telemóvel (`TODO(RF-NOT-02)` no `kixi_core`).
+   - **Infraestrutura:** Uvicorn com `KIXI_WEB_WORKERS` e keep-alive de 75 s; compressão da API exceto em `/auth` (BREACH); na web em release, o `config.dart` usa a origem (RNF-19); segredos em `/run/secrets` (`config.py`); CSP e `Referrer-Policy` no Caddy (`infra/caddy`, ADR 0003); âmbito do pentest em `docs/seguranca/pentest-ambito.md`; VPS em `docs/operacao/vps.md`.
+   - **Pendentes da secção 6 resolvidos:** ver a secção 6.
+   - **Revisão de segurança aplicada** (4 médios, 6 baixos; sem críticos nem altos):
+     - limites e bloqueios por IP contam o IPv6 pelo prefixo /64 (`core/rede.py`); o IP real do cliente é verificado no DAST e o IPv6 da VPS está no `vps.md`;
+     - `kixi_leitura` só com GRANT por coluna, sem hashes, segredos, contactos nem auditoria (`verificar-leitura.sql`);
+     - Postgres fora da rede do Caddy; `pg_hba` só aceita os papéis da app, a partir da rede interna; `postgres` só por socket;
+     - dependências com lock e hashes (`back/requirements/`, `--require-hashes` nas imagens e na CI);
+     - o atraso e o bloqueio do login são iguais para contas que não existem (sem enumeração); bloqueio do par atómico (Lua);
+     - datas fora de 2024-01-01 a hoje + 1 ano dão 422 nos relatórios; um carácter inválido para o Postgres dá 422 e não 500;
+     - semente de carga em `back/scripts/carga/`, com palavra-passe aleatória, ficheiro 0600, operadores desativados no fim e `--confirmo`;
+     - `persist-credentials: false` na CI; Redis com imagem própria fixada por digest; senha de cifra dos backups fora do ambiente do Postgres.
+   - **A confirmar com a equipa Kixi:**
+     - os limites da cobrança (500 milhões de Kz por lote e 2.000 milhões por dia e por banco) obrigam a aprovar todos os meses os lotes dos 3 maiores bancos;
+     - o ecrã principal do RNF-16 é o mercado (07);
+     - o destino dos backups (jurista);
+     - as colunas dos relatórios e o id do TC do RF-BKO-05;
+     - o projeto Firebase e o parecer do DPO para o push;
+     - a cobrança manual da taxa depois de 3 tentativas (por fazer, mecanismo por definir);
+     - a causa de saída depois do sorteio (questão 13), que fica fora até ser definida.
+   - **Riscos conhecidos:**
+     - reexecutar o job do lote demora ~100 s;
+     - `GET /kixikilas` não é paginado e passa os 300 KB perto das 600 kixikilas abertas.
+   - **Antes de produção:** TC-23 e TC-25 em staging, MobSF, pentest, limiar de cobertura na CI e a liquidação nos 95%, e os pendentes que restam na secção 6.
+   - **Segue-se** o code freeze e a homologação (UAT) com o banco.
+
 **Em cada RF:**
 1. Usa o agente `produto-requisitos` para confirmar o âmbito.
 2. Implementa com o agente da área.
@@ -369,7 +412,9 @@ Várias decisões ainda têm de ser validadas pelo banco piloto, pelo jurista ou
 
 **Figma.** O MCP do Figma está limitado pelo plano Starter. Para consultar ecrãs, usa primeiro os HTML locais e guarda as chamadas ao Figma para o que só existe lá.
 
-**Papéis da BD na VPS (antes de produção).** A revisão do S3 voltou a lembrá-lo: com o mesmo papel dono das tabelas, um SQLi ou credenciais roubadas chegam para `ALTER TABLE ... DISABLE TRIGGER`. A revisão de segurança do S0 mostrou que os triggers do razão só protegem se a aplicação não for dona das tabelas nem superutilizador. São precisos os papéis `kixi_owner`, `kixi_app` (sem TEMP) e `kixi_leitura`, e as portas do Postgres, Redis e MinIO não podem ser publicadas na VPS. O detalhe está em `back/migrations/versions/README.md`. Fica para o `devops-infra`.
+**Pendentes de segurança a 02/12/2026 (depois do S6).** Ficam por resolver: o refresh token da web num cookie `HttpOnly`, o hash encadeado na auditoria, o id da linha no AAD, o `X-Request-ID` gerado no servidor, a partição da auditoria, a reautenticação (12 h no ASVS ou 7 dias) e o ícone da app. Os restantes, marcados abaixo, foram resolvidos no S6.
+
+**~~Papéis da BD na VPS (antes de produção)~~, resolvido no S6:** `infra/postgres/initdb/10-papeis.sh` e `infra/postgres/permissoes.sql`. **Cada migração que cria tabelas tem de atualizar o `permissoes.sql`.** Contexto original: a revisão do S3 voltou a lembrá-lo: com o mesmo papel dono das tabelas, um SQLi ou credenciais roubadas chegam para `ALTER TABLE ... DISABLE TRIGGER`. A revisão de segurança do S0 mostrou que os triggers do razão só protegem se a aplicação não for dona das tabelas nem superutilizador. São precisos os papéis `kixi_owner`, `kixi_app` (sem TEMP) e `kixi_leitura`, e as portas do Postgres, Redis e MinIO não podem ser publicadas na VPS. O detalhe está em `back/migrations/versions/README.md`. Fica para o `devops-infra`.
 
 **gpg do Ubuntu 26.04 (30/11/2026).** Com o gpg 2.4.8 e a libgcrypt 1.12, a decifragem PGP falha com "Bad passphrase" com chaves cv25519 protegidas por senha. Acontece também na linha de comandos e de forma intermitente, por isso não é do nosso código. Já foram testados:
 - Ubuntu 24.04, com o gpg 2.4.4: funciona;
@@ -385,26 +430,27 @@ Por isso o job do backend na CI está fixo em `ubuntu-24.04`. Enquanto não se c
 - a imagem `gateway` do `Dockerfile` não traz o pacote `kixi` nem o simulador; a `app` não traz o gateway nem o gpg.
 
 **Pendentes da revisão de segurança da auditoria (S0, passo 2).**
-- `core/errors.py` não trata `IntegrityError`: o traceback pode levar `Key (email)=(...)` para os logs (RNF-13). Resolver no passo 3, junto com o registo.
-- Na VPS, o Uvicorn tem de correr com `--forwarded-allow-ips=<ip do proxy>`, nunca `*`. Sem isso, o IP auditado é o do proxy.
+- ~~`core/errors.py` não trata `IntegrityError`~~: já estava resolvido.
+- ~~Na VPS, o Uvicorn tem de correr com `--forwarded-allow-ips=<ip do proxy>`, nunca `*`~~: resolvido no S6 (`FORWARDED_ALLOW_IPS` fixo).
 - Para o histórico ficar à prova de quem controla a aplicação, encadear os registos por hash ou HMAC. É uma recomendação, não está nos requisitos.
 - Volume: particionar `auditoria` por mês e definir a retenção (10 anos, RNF-12) antes de haver operações em massa (lotes).
 - O `X-Request-ID` do cliente é aceite se for válido. Ponderar gerar sempre o id no servidor e guardar o do cliente à parte.
 
 **Pendentes da revisão de segurança da autenticação (S0, passo 3).**
-- **VPS:** `FORWARDED_ALLOW_IPS` com o IP do proxy, nunca `*`, e a API sem porta pública. O `Dockerfile` e o `docker-compose.yml` já estão preparados.
-- **Bloqueio de contas alheias:** 5 palavras-passe erradas bloqueiam qualquer conta durante 15 min, e os e-mails dos operadores adivinham-se. Proposta: contar as falhas por (conta, IP) e acrescentar um atraso progressivo.
+- ~~**VPS:** `FORWARDED_ALLOW_IPS` com o IP do proxy~~: resolvido no S6.
+- ~~**Bloqueio de contas alheias**~~: resolvido no S6 (falhas contadas por (conta, IP), teto por conta e atraso progressivo; ver o item 9).
 - **ASVS V3.3.2:** pede reautenticação a cada 12 h, mas os participantes têm 7 dias (RNF-08). A confirmar.
-- **Registos pendentes:** expiram só quando alguém volta a registar os mesmos dados. Falta um job periódico de limpeza (S5, junto com as tarefas agendadas).
+- ~~**Registos pendentes**~~: resolvido no S6 (limpeza horária, `workers/identidade.py`).
 - **AES-GCM:** o dado associado leva só o nome do campo. Ponderar acrescentar o id da linha, para um cifrado não se poder trocar entre linhas.
 - **Refresh em paralelo:** dois pedidos ao mesmo tempo revogam a sessão. É seguro, mas obriga a novo login. Ponderar uma janela de tolerância curta.
 
 **Pendentes da revisão de segurança do Flutter (S0, passo 4).**
 - **Na web, o refresh token fica no `sessionStorage`** (o token de acesso só em memória), por isso fechar o separador termina a sessão. A solução final é um cookie `HttpOnly; Secure; SameSite=Strict` emitido pelo backend.
-- **Proxy da VPS:** servir uma CSP restritiva e `Referrer-Policy: no-referrer` para as 3 apps web.
-- **iOS:** apagar os tokens no primeiro arranque depois de uma reinstalação, porque o Keychain sobrevive à desinstalação.
-- **Capturas de ecrã:** `FLAG_SECURE` no Android e ecrã oculto no app switcher do iOS, nos ecrãs com dados pessoais e financeiros (S1).
-- **Ao terminar a sessão,** invalidar os providers com dados do utilizador, quando existirem.
+- ~~**Proxy da VPS:** CSP e `Referrer-Policy`~~: resolvido no S6 (`infra/caddy`, `docs/adr/0003-proxy-caddy.md`).
+- ~~**iOS:** Keychain limpo depois de uma reinstalação~~: resolvido no S6.
+- ~~**Capturas de ecrã**~~: resolvido no S6 (`FLAG_SECURE` na app inteira, ecrã de privacidade no iOS).
+- ~~**Ao terminar a sessão,** invalidar os providers~~: resolvido no S6.
+- Falta verificar num dispositivo real os três pontos da app móvel acima (Keychain, capturas de ecrã e providers).
 - **Secção 11 dos requisitos:** registar os caminhos novos `GET /bancos` e os do passo 3.
 
 **Ícone da app.** O ícone oficial está em `docs/identidade/logos/kixi-icone-app.svg`, mas ainda não foi aplicado aos `mipmap` do Android nem ao `AppIcon` do iOS.
@@ -431,4 +477,6 @@ O CI (`.github/workflows/ci.yml`) corre estes passos e mais os seguintes:
 - os testes `-m integration`;
 - o build web do `kixi_app`.
 
-O `mypy` ainda não bloqueia o CI.
+O `.github/workflows/seguranca.yml` corre o Semgrep, o gitleaks, o Trivy, o ZAP (API e web) e a verificação da CSP. O teste do lote (TC-22) só corre à mão, com `pytest -m desempenho` (minutos, precisa de Docker).
+
+O `mypy` ainda não bloqueia o CI, nem há limiar de cobertura.
