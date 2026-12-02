@@ -23,8 +23,10 @@ from zoneinfo import ZoneInfo
 import httpx
 import pytest
 from apoio import (
+    PALAVRA_PASSE,
     cab,
     candidatar,
+    codigo_sms,
     correr,
     criar_banco,
     kixikila_ativa,
@@ -238,6 +240,10 @@ async def test_sem_dados_pessoais_na_tabela_na_auditoria_nem_nos_logs(
         participante["bilhete_identidade"],
         participante["numero_conta"].replace(" ", "")[-12:],
     ]
+    # M1 (revisão S5): nem os parâmetros (o nome do banco, a referência da kixikila, os
+    # valores) ficam na auditoria, só ids, evento, canal e estado.
+    assert '"parametros": "[omitido]"' in (auditoria or "")
+    assert "BAI" not in (auditoria or "")
     registos = " ".join(f"{r.getMessage()} {r.__dict__}" for r in caplog.records)
     for dado in pessoais:
         assert dado not in tabela
@@ -421,20 +427,261 @@ async def test_dispositivo_cifrado_unico_e_isolado(
     assert enviado.token == token
     assert "Kz" not in enviado.titulo + enviado.corpo and "150" not in enviado.titulo
 
-    # Outra pessoa no mesmo telemóvel: o token passa para ela; a minha remoção dá 404 a ela.
+    # B1 (revisão S5): outra pessoa no mesmo telemóvel não fica com o token em silêncio.
     outro = await participante_com_sessao(api, mensageiro, banco["id"])
     r = await api.delete(f"/api/v1/me/dispositivos/{meu['id']}", headers=cab(outro))
     assert r.status_code == 404
     r = await api.post("/api/v1/me/dispositivos", headers=cab(outro), json=pedido)
-    assert r.status_code == 201 and r.json()["id"] != meu["id"]
-    dele = r.json()["id"]
-    r = await api.delete(f"/api/v1/me/dispositivos/{meu['id']}", headers=cab(participante))
-    assert r.status_code == 404  # o registo antigo já não existe
-    r = await api.delete(f"/api/v1/me/dispositivos/{dele}", headers=cab(participante))
-    assert r.status_code == 404  # e o novo é do outro
+    assert (r.status_code, r.json()["code"]) == (409, "dispositivo_de_outra_conta")
     assert (
-        await api.delete(f"/api/v1/me/dispositivos/{dele}", headers=cab(outro))
+        await api.delete(f"/api/v1/me/dispositivos/{meu['id']}", headers=cab(participante))
     ).status_code == 204
+    r = await api.post("/api/v1/me/dispositivos", headers=cab(outro), json=pedido)
+    assert r.status_code == 201 and r.json()["id"] != meu["id"]
+
+
+async def _entrar(
+    api: httpx.AsyncClient, mensageiro: MensageiroMemoria, p: dict[str, Any]
+) -> dict[str, str]:
+    """Uma sessão nova (login + 2FA): o token de acesso e o refresh, para o logout."""
+    desafio = (
+        await api.post(
+            "/api/v1/auth/login",
+            json={"identificador": p["email"], "palavra_passe": PALAVRA_PASSE},
+        )
+    ).json()["desafio_id"]
+    tokens = (
+        await api.post(
+            "/api/v1/auth/2fa", json={"desafio_id": desafio, "codigo": codigo_sms(mensageiro)}
+        )
+    ).json()
+    return {
+        "Authorization": f"Bearer {tokens['access_token']}",
+        "refresh_token": tokens["refresh_token"],
+    }
+
+
+async def test_logout_apaga_os_dispositivos_dessa_sessao(
+    api: httpx.AsyncClient,
+    engine: AsyncEngine,
+    mensageiro: MensageiroMemoria,
+    participante: dict[str, Any],
+    banco: dict[str, Any],
+) -> None:
+    """B1: o telemóvel fica ligado à sessão em que foi registado; o logout (e a recuperação
+    da palavra-passe, que revoga as sessões) apaga-o, e o token fica livre para outra conta.
+    O dispositivo de outra sessão do mesmo participante fica."""
+    telemovel = await _entrar(api, mensageiro, participante)
+    tablet = await _entrar(api, mensageiro, participante)
+    pedido = {"token": "fcm:" + "Zz9" * 30, "plataforma": "android"}
+    r = await api.post("/api/v1/me/dispositivos", headers=cab(telemovel), json=pedido)
+    assert r.status_code == 201, r.text
+    outro_pedido = {"token": "fcm:" + "Yy8" * 30, "plataforma": "ios"}
+    r = await api.post("/api/v1/me/dispositivos", headers=cab(tablet), json=outro_pedido)
+    assert r.status_code == 201, r.text
+    outro = await participante_com_sessao(api, mensageiro, banco["id"])
+    r = await api.post("/api/v1/me/dispositivos", headers=cab(outro), json=pedido)
+    assert r.status_code == 409
+
+    r = await api.post("/api/v1/auth/sair", json={"refresh_token": telemovel["refresh_token"]})
+    assert r.status_code == 204
+    async with engine.connect() as conn:
+        plataformas = (
+            (
+                await conn.execute(
+                    text("SELECT plataforma FROM dispositivo WHERE utilizador_id = :u"),
+                    {"u": participante["id"]},
+                )
+            )
+            .scalars()
+            .all()
+        )
+    assert plataformas == ["ios"]  # só o da outra sessão
+    r = await api.post("/api/v1/me/dispositivos", headers=cab(outro), json=pedido)
+    assert r.status_code == 201, r.text
+
+
+async def test_push_so_para_participantes_ativos_e_falha_parcial_nao_repete(
+    api: httpx.AsyncClient,
+    engine: AsyncEngine,
+    participante: dict[str, Any],
+) -> None:
+    """B2: um participante suspenso não recebe push (como nos outros canais). B3: basta
+    um telemóvel receber; o que já recebeu não recebe outra vez."""
+    for token in ("fcm:" + "Aa1" * 30, "fcm:" + "Bb2" * 30):
+        r = await api.post(
+            "/api/v1/me/dispositivos",
+            headers=cab(participante),
+            json={"token": token, "plataforma": "android"},
+        )
+        assert r.status_code == 201, r.text
+    eu = uuid.UUID(participante["id"])
+
+    async def aviso(session: Any, referencia: str) -> None:
+        await notificacoes.notificar(
+            session,
+            "kixikila_cancelada",
+            utilizador_id=eu,
+            referencia=referencia,
+            dados={"referencia": "K-5"},
+        )
+        await session.commit()
+
+    class PushFalhaUm(PushMemoria):
+        async def enviar(self, mensagem: Any) -> None:
+            if mensagem.token.startswith("fcm:Bb2"):
+                raise OSError("token caducado")
+            await super().enviar(mensagem)
+
+    await correr(engine, aviso, "p-1")
+    push = PushFalhaUm()
+    await _enviar(engine, MensageiroMemoria(), _as_10h(), push)
+    await _enviar(engine, MensageiroMemoria(), _as_10h(2), push)
+    assert [m.token[:7] for m in push.enviadas] == ["fcm:Aa1"]  # uma vez só
+    [linha] = [
+        n
+        for n in await _linhas(engine, participante["id"], "kixikila_cancelada")
+        if n.canal == "push"
+    ]
+    assert (linha.estado, linha.tentativas) == ("enviada", 1)
+
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE utilizador SET estado = 'suspenso' WHERE id = :u"), {"u": eu}
+        )
+    await correr(engine, aviso, "p-2")
+    push = PushMemoria()
+    await _enviar(engine, MensageiroMemoria(), _as_10h(), push)
+    assert push.enviadas == []
+    falhadas = {
+        (n.canal, n.estado, n.erro)
+        for n in await _linhas(engine, participante["id"], "kixikila_cancelada")
+        if n.referencia == "p-2" and n.canal != "inapp"
+    }
+    assert falhadas == {
+        ("push", "falhou", "destinatario_inativo"),
+        ("sms", "falhou", "destinatario_inativo"),
+        ("email", "falhou", "destinatario_inativo"),
+    }
+
+
+async def test_notificacao_que_rebenta_nao_bloqueia_as_seguintes(
+    engine: AsyncEngine,
+    participante: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """B4: um erro de BD dentro da entrega (SAVEPOINT) ou fora dela (transação nova) conta
+    como tentativa e as outras notificações saem na mesma execução."""
+    from kixi.modules.notificacoes import envio
+
+    eu = uuid.UUID(participante["id"])
+
+    async def avisos(session: Any) -> None:
+        for referencia in ("veneno-bd", "veneno-fora", "boa"):
+            await notificacoes.notificar(
+                session,
+                "kixikila_cancelada",
+                utilizador_id=eu,
+                referencia=referencia,
+                dados={"referencia": "K-6"},
+            )
+        await session.commit()
+
+    await correr(engine, avisos)
+    extra_original = envio._extra
+
+    async def extra_que_rebenta(session: Any, n: Any, banco: Any) -> Any:
+        if n.referencia == "veneno-bd" and n.canal == "sms":
+            await session.execute(text("SELECT 1 / 0"))  # dentro do savepoint
+        return await extra_original(session, n, banco)
+
+    monkeypatch.setattr(envio, "_extra", extra_que_rebenta)
+    tratar_original = envio._tratar
+
+    async def tratar(session: Any, notificacao_id: Any, *args: Any) -> Any:
+        n = await session.get(envio.Notificacao, notificacao_id)
+        if n is not None and n.referencia == "veneno-fora" and n.canal == "email":
+            await session.execute(text("SELECT 1 / 0"))  # rebenta antes do savepoint
+        return await tratar_original(session, notificacao_id, *args)
+
+    monkeypatch.setattr(envio, "_tratar", tratar)
+    mensageiro = MensageiroMemoria()
+    await _enviar(engine, mensageiro, _as_10h())
+
+    linhas = {
+        (n.referencia, n.canal): n
+        for n in await _linhas(engine, participante["id"], "kixikila_cancelada")
+    }
+    veneno = linhas[("veneno-bd", "sms")]
+    assert (veneno.estado, veneno.tentativas, veneno.erro) == ("pendente", 1, "erro_bd")
+    assert veneno.proxima_tentativa_em > _as_10h()
+    fora = linhas[("veneno-fora", "email")]
+    assert (fora.estado, fora.tentativas) == ("pendente", 1)
+    for canal in ("sms", "email"):
+        assert linhas[("boa", canal)].estado == "enviada"
+    assert linhas[("veneno-fora", "sms")].estado == "enviada"
+
+
+async def test_aviso_obrigatorio_sem_canal_da_log_de_erro(
+    engine: AsyncEngine,
+    participante: dict[str, Any],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Ponto 9: um aviso obrigatório que falha por falta de fornecedor fica num log de erro
+    estruturado (`aviso_obrigatorio_falhou`), sem dados pessoais."""
+    from kixi.modules.notificacoes.service import CanalIndisponivel
+
+    class SemSms(MensageiroMemoria):
+        async def entregar(self, mensagem: Any) -> None:
+            if mensagem.canal == "sms":
+                raise CanalIndisponivel("sem fornecedor")
+            await super().entregar(mensagem)
+
+    eu = uuid.UUID(participante["id"])
+
+    async def aviso(session: Any) -> None:
+        await notificacoes.notificar(
+            session,
+            "kixikila_cancelada",
+            utilizador_id=eu,
+            referencia="sem-canal",
+            dados={"referencia": "K-8"},
+        )
+        await session.commit()
+
+    await correr(engine, aviso)
+    caplog.set_level(logging.INFO)
+    await _enviar(engine, SemSms(), _as_10h())
+    erros = [r for r in caplog.records if r.getMessage() == "aviso_obrigatorio_falhou"]
+    assert len(erros) == 1
+    [erro] = erros
+    assert erro.levelno == logging.ERROR
+    assert (erro.canal, erro.erro, erro.categoria) == ("sms", "canal_indisponivel", "cancelamento")
+    assert participante["telefone"].replace(" ", "")[-9:] not in str(erro.__dict__)
+
+
+async def test_alerta_opt_in_so_para_participantes_ativos(
+    api: httpx.AsyncClient,
+    engine: AsyncEngine,
+    participante: dict[str, Any],
+    banco: dict[str, Any],
+) -> None:
+    """Ponto 8: um participante suspenso com o alerta ligado não recebe nada."""
+    r = await api.put(
+        "/api/v1/me/notificacoes/preferencias",
+        headers=cab(participante),
+        json={"sms_debitos_recebimentos": True, "novas_kixikilas": True},
+    )
+    assert r.status_code == 200
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE utilizador SET estado = 'suspenso' WHERE id = :u"),
+            {"u": participante["id"]},
+        )
+    criador = await operador(engine, Papel.KIXI_OPERADOR)
+    publicador = await operador(engine, Papel.KIXI_OPERADOR)
+    await kixikila_publicada(api, criador, publicador, banco["id"])
+    assert await _linhas(engine, participante["id"], "kixikila_publicada") == []
 
 
 # --- Eventos ligados ----------------------------------------------------------------------------

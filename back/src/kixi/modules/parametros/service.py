@@ -25,6 +25,7 @@ from kixi.modules.parametros.domain import (
     ParametrosTaxaAnual,
     ParametrosValidacao,
     feriados,
+    verificar_taxa_e_mandato,
 )
 
 __all__ = [
@@ -45,6 +46,7 @@ __all__ = [
     "parametros_ordem",
     "parametros_taxa_anual",
     "parametros_validacao",
+    "taxa_e_mandato_incoerentes",
 ]
 
 
@@ -95,3 +97,11 @@ def parametros_notificacoes() -> ParametrosNotificacoes:
 def feriados_entre(inicio: date, fim: date) -> frozenset[date]:
     """Feriados de Angola entre duas datas (regra 6.2; lista a confirmar)."""
     return frozenset(d for d in feriados(range(inicio.year, fim.year + 1)) if inicio <= d <= fim)
+
+
+def taxa_e_mandato_incoerentes() -> list[str]:
+    """M2 (revisão S5): os problemas entre a taxa anual em vigor e o texto atual do mandato
+    (vazio se estiver certo). A API e o worker não arrancam com problemas."""
+    return verificar_taxa_e_mandato(
+        parametros_financeiros(), parametros_ordem(), parametros_taxa_anual()
+    )

@@ -77,9 +77,23 @@ class ParametrosTaxaAnual:
     # Débitos recusados pelo banco até a taxa ficar `em_atraso` (depois, só a cobrança
     # manual: TODO). A confirmar.
     max_tentativas: int = 3
-    # Versões do texto do mandato (ecrã 14) que autorizam o débito anual da taxa. Um mandato
-    # anterior não serve para a debitar. A confirmar com o jurista.
-    versoes_mandato_com_taxa: tuple[str, ...] = ("1.2",)
+    # M2 (revisão S5): o valor que cada versão do texto do mandato (ecrã 14) autoriza a
+    # debitar como taxa anual, em cêntimos com o IVA. Uma versão fora do mapa (ex.: a 1.1)
+    # não autoriza nenhum débito. Mudar a `taxa_anual` exige uma versão nova do texto com o
+    # valor novo (`verificar_taxa_e_mandato`, no arranque). A confirmar com o jurista.
+    taxa_autorizada_por_versao: dict[str, Centimos] = field(
+        default_factory=lambda: {"1.2": kz(1000)}
+    )
+
+    @property
+    def versoes_mandato_com_taxa(self) -> frozenset[str]:
+        return frozenset(self.taxa_autorizada_por_versao)
+
+    def autoriza(self, versao_mandato: str | None, valor: int) -> bool:
+        """O mandato desta versão autoriza debitar exatamente este valor de taxa."""
+        return versao_mandato is not None and (
+            self.taxa_autorizada_por_versao.get(versao_mandato) == valor
+        )
 
 
 PARAMETROS_TAXA_ANUAL_PADRAO = ParametrosTaxaAnual()
@@ -183,7 +197,8 @@ class ParametrosOrdem:
         "dia útil seguinte), para a kixikila {referencia}. Aceito o calendário e a posição "
         "{posicao}, em que recebo {recebes}. Se uma contribuição falhar, o pagamento do "
         "grupo nesse mês é suspenso. Autorizo também o {banco} a debitar desta conta, uma vez "
-        f"por ano, a taxa anual da Kixi Capital, de {formatar_kz(PARAMETROS_PADRAO.taxa_anual)} "
+        "por ano, a taxa anual da Kixi Capital, de "
+        f"{formatar_kz(PARAMETROS_TAXA_ANUAL_PADRAO.taxa_autorizada_por_versao['1.2'])} "
         "com IVA incluído, no aniversário da minha primeira kixikila ativada, enquanto tiver "
         "uma kixikila ativa."
     )
@@ -255,3 +270,28 @@ class ParametrosNotificacoes:
 
 
 PARAMETROS_NOTIFICACOES_PADRAO = ParametrosNotificacoes()
+
+
+def verificar_taxa_e_mandato(
+    financeiros: ParametrosFinanceiros,
+    ordem: ParametrosOrdem,
+    taxa: ParametrosTaxaAnual,
+) -> list[str]:
+    """M2 (revisão S5): a taxa anual em vigor tem de ser a que a versão atual do texto do
+    mandato autoriza, e esse texto tem de dizer o valor. Senão, os mandatos novos
+    autorizariam um valor e a CLKC debitaria outro. Devolve os problemas (vazio se estiver
+    tudo certo); a API não arranca com problemas."""
+    problemas = []
+    autorizada = taxa.taxa_autorizada_por_versao.get(ordem.versao_texto_mandato)
+    if autorizada is None:
+        problemas.append(
+            f"a versão {ordem.versao_texto_mandato} do mandato não autoriza a taxa anual"
+        )
+    elif autorizada != financeiros.taxa_anual:
+        problemas.append(
+            f"a taxa anual ({financeiros.taxa_anual}) não é a autorizada pela versão "
+            f"{ordem.versao_texto_mandato} do mandato ({autorizada}): mude a versão do texto"
+        )
+    if formatar_kz(financeiros.taxa_anual) not in ordem.texto_mandato:
+        problemas.append("o texto do mandato não diz o valor da taxa anual em vigor")
+    return problemas

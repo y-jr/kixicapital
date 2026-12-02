@@ -44,6 +44,7 @@ from kixi.modules.identidade.schemas import (
     RegistoResposta,
     Tokens,
 )
+from kixi.modules.notificacoes import service as notificacoes
 from kixi.modules.notificacoes.service import Mensageiro, Mensagem
 from kixi.modules.onboarding.service import (
     apagar_pedidos_de,
@@ -57,6 +58,7 @@ __all__ = [
     "Contactos",
     "DadosParticipante",
     "ResumoParticipante",
+    "ativos_entre",
     "concluir_login",
     "concluir_recuperacao",
     "confirmar",
@@ -565,6 +567,8 @@ async def _revogar_familia(session: AsyncSession, redis: Redis, familia_id: uuid
         .where(Sessao.familia_id == familia_id, Sessao.revogada_em.is_(None))
         .values(revogada_em=_agora())
     )
+    # Revisão S5 (B1): os telemóveis registados nesta sessão deixam de receber push.
+    await notificacoes.remover_dispositivos_da_sessao(session, familia_id)
 
 
 async def renovar_sessao(session: AsyncSession, redis: Redis, refresh_token: str) -> Tokens:
@@ -1048,3 +1052,18 @@ async def email_de_operador(
         )
     ).first()
     return (linha[0], linha[1]) if linha else None
+
+
+async def ativos_entre(session: AsyncSession, utilizador_ids: set[uuid.UUID]) -> set[uuid.UUID]:
+    """Dos `utilizador_ids`, os participantes ativos (avisos opt-in; revisão S5)."""
+    if not utilizador_ids:
+        return set()
+    return set(
+        (
+            await session.scalars(
+                select(Utilizador.id).where(
+                    Utilizador.id.in_(utilizador_ids), Utilizador.estado == "ativo"
+                )
+            )
+        ).all()
+    )

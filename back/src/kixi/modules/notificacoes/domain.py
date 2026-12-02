@@ -168,7 +168,8 @@ class DadosInvalidos(ValueError):
 
 # 9 ou mais algarismos seguidos (BI, NIF, conta, telefone), e-mails e ligações.
 _PESSOAL = re.compile(r"\d(?:[\s.\-/]?\d){8,}|@|https?:|www\.", re.IGNORECASE)
-_CODIGO = re.compile(r"[A-Za-z0-9_.\- ]{1,60}")
+# Controlo (inclui CR/LF) e direção do texto (bidi): nunca num texto guardado.
+_CONTROLO = re.compile("[\x00-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2066-\u2069]")
 _TEXTO_LIVRE_MAX = 120
 
 Valor = str | int | bool
@@ -192,7 +193,9 @@ def validar_dados(modelo: Modelo, dados: Mapping[str, object]) -> dict[str, Valo
         elif isinstance(valor, (date, datetime)):
             limpos[chave] = (valor.date() if isinstance(valor, datetime) else valor).isoformat()
         elif isinstance(valor, str):
-            texto = valor.strip()
+            texto = valor.strip(" ")
+            if _CONTROLO.search(texto):  # B6: nem CR/LF (cabeçalhos do e-mail) nem bidi
+                raise DadosInvalidos(f"o campo {chave} tem caracteres de controlo")
             if len(texto) > _TEXTO_LIVRE_MAX or _PESSOAL.search(texto):
                 raise DadosInvalidos(f"o campo {chave} parece ter dados pessoais")
             limpos[chave] = texto
@@ -394,9 +397,10 @@ def _push(nome: str, d: Mapping[str, Valor]) -> Texto:
     return Texto(titulos.get(nome, "Kixi Capital"), "Abre a app para ver o detalhe.")
 
 
-def _sms(nome: str, d: Mapping[str, Valor], caixa: Texto) -> Texto:
-    """SMS: curto, sem contas nem motivos (o motivo da rejeição pode ter dados do cliente:
-    vê-se na app)."""
+def _sms(nome: str, d: Mapping[str, Valor]) -> Texto:
+    """SMS: a mesma regra do push (revisão S5, B7; a confirmar com o DPO): fica no ecrã
+    bloqueado e no fornecedor de SMS, por isso vai sem valores nem contas, e sem motivos
+    (o motivo da rejeição pode ter dados do cliente). Os valores estão na app e no e-mail."""
     banco = str(d.get("banco", "o banco"))
     match nome:
         case "validacao_aprovada":
@@ -406,12 +410,10 @@ def _sms(nome: str, d: Mapping[str, Valor], caixa: Texto) -> Texto:
         case "validacao_rejeitada":
             texto = f"o {banco} não validou a tua conta. Vê o motivo na app."
         case "aviso_debito":
-            texto = (
-                f"débito de {_kz(d.get('valor'))} da {d.get('referencia')} a "
-                f"{_data(d.get('data'))}."
-            )
+            texto = f"débito da {d.get('referencia')} a {_data(d.get('data'))}. Vê o valor na app."
         case _:
-            texto = f"{caixa.titulo}. {caixa.corpo}"
+            push = _push(nome, d)
+            texto = f"{push.titulo}. {push.corpo}"
     return Texto("Kixi Capital", f"Kixi Capital: {texto}")
 
 
@@ -425,7 +427,7 @@ def compor(
     if canal is Canal.PUSH:
         return _push(nome, dados)
     if canal is Canal.SMS:
-        return _sms(nome, dados, caixa)
+        return _sms(nome, dados)
     if canal is Canal.EMAIL and not MODELOS.get(nome, _DESCONHECIDO).para_operadores:
         return Texto(
             caixa.titulo,

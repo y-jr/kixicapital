@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from kixi.modules.notificacoes.canais import assunto_seguro
 from kixi.modules.notificacoes.domain import (
     CATEGORIAS_OBRIGATORIAS,
     MODELOS,
@@ -230,10 +231,36 @@ def test_textos_do_ecra_15() -> None:
     assert sorteio.corpo.startswith("Recebes a 18/11/2026. Assina o mandato para ativar")
     sms = compor("validacao_aprovada", Canal.SMS, _DADOS)
     assert sms.corpo.startswith("Kixi Capital: o BAI validou a tua conta")
-    # O SMS do débito não leva a conta.
-    assert (
-        "••••" not in compor("aviso_debito", Canal.SMS, _DADOS, {"conta": "0040 •••• 8901"}).corpo
-    )
+    # O SMS do débito não leva a conta nem o valor, só a referência e a data.
+    sms_debito = compor("aviso_debito", Canal.SMS, _DADOS, {"conta": "0040 •••• 8901"}).corpo
+    assert sms_debito == "Kixi Capital: débito da K-1041 a 18/11/2026. Vê o valor na app."
+
+
+@pytest.mark.parametrize("nome", sorted(n for n, m in MODELOS.items() if Canal.SMS in m.canais))
+def test_sms_sem_valores_nem_contas(nome: str) -> None:
+    """B7 (revisão S5; a confirmar com o DPO): o SMS segue a regra do push. Os valores
+    ficam na caixa e no e-mail."""
+    texto = compor(nome, Canal.SMS, _DADOS, {"conta": "0040 •••• 8901"}).corpo
+    assert texto.startswith("Kixi Capital: ")
+    assert "Kz" not in texto and "••••" not in texto
+    assert "150.000" not in texto and "5.000" not in texto
+
+
+def test_caixa_e_email_mantem_os_valores() -> None:
+    for canal in (Canal.INAPP, Canal.EMAIL):
+        assert "150.000,00 Kz" in compor("aviso_debito", canal, _DADOS).titulo
+
+
+@pytest.mark.parametrize("valor", ["BAI\r\nBcc: x", "BAI\n", "BAI\x00", "BAI‮IAB", "BAI​"])
+def test_recusa_caracteres_de_controlo(valor: str) -> None:
+    """B6: nenhum CR/LF nem bidi entra nos parâmetros (e daí num cabeçalho do e-mail)."""
+    with pytest.raises(DadosInvalidos):
+        validar_dados(MODELOS["candidatura_aprovada"], {"banco": valor})
+
+
+def test_assunto_sem_quebras_de_linha() -> None:
+    assert assunto_seguro("Olá\r\nBcc: alguem\x00") == "Olá Bcc: alguem"
+    assert len(assunto_seguro("x" * 500)) == 200
 
 
 def test_aviso_a_operadores_so_com_id_e_ligacao() -> None:

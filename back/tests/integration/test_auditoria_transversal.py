@@ -425,6 +425,38 @@ CLASSIFICACAO: dict[str, dict[str, bool]] = {  # coluna -> é pessoal?
         "tentativas_falhadas": False,
         "bloqueado_ate": False,
     },
+    # M1 (revisão S5): a auditoria da notificação guarda só ids, evento, canal e estado; os
+    # parâmetros (valores, datas, conta) ficam omitidos, para a retenção apagar de facto.
+    "notificacao": {
+        "id": False,
+        "criado_em": False,
+        "atualizado_em": False,
+        "utilizador_id": False,
+        "operador_id": False,
+        "destinatario": False,
+        "canal": False,
+        "evento": False,
+        "referencia": False,
+        "categoria": False,
+        "obrigatoria": False,
+        "parametros": True,
+        "estado": False,
+        "tentativas": False,
+        "proxima_tentativa_em": False,
+        "enviada_em": False,
+        "erro": False,
+        "lida_em": False,
+    },
+    "dispositivo": {
+        "id": False,
+        "criado_em": False,
+        "atualizado_em": False,
+        "utilizador_id": False,
+        "plataforma": False,
+        "token_cifrado": True,
+        "token_hash": True,
+        "sessao_familia_id": False,
+    },
 }
 
 

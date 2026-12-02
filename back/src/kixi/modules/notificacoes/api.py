@@ -172,12 +172,20 @@ async def registar_dispositivo(
     session: Sessao,
     redis: Annotated[Redis, Depends(get_redis)],
 ) -> Dispositivo:
-    """Regista o token de push do telemóvel (depois do login). O mesmo token outra vez
-    devolve o mesmo registo. O token nunca volta na resposta."""
+    """Regista o token de push do telemóvel (depois do login), ligado a esta sessão: o
+    logout apaga-o. O mesmo token outra vez devolve o mesmo registo; o de outra conta dá
+    409. O token nunca volta na resposta."""
     await limitar(
         redis, f"dispositivos:{user['sub']}", parametros_notificacoes().dispositivos_por_hora, 3600
     )
-    d = await service.registar_dispositivo(session, _eu(user), pedido.token, pedido.plataforma)
+    sid = user.get("sid")
+    d = await service.registar_dispositivo(
+        session,
+        _eu(user),
+        pedido.token,
+        pedido.plataforma,
+        uuid.UUID(sid) if sid else None,
+    )
     return Dispositivo(id=d.id, plataforma=d.plataforma, criado_em=d.criado_em)
 
 

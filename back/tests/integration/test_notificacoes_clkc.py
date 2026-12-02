@@ -200,3 +200,72 @@ async def test_ficheiro_invalido_e_excecao_com_banco_avisam_os_operadores(
     assert c["analistas"][c["b"]["id"]]["id"] not in destinos
     assert {a.parametros["tipo"] for a in operadores} == {"referencia_desconhecida"}
     sem_dados_pessoais(avisos + operadores, c["participantes"])
+
+
+def _retorno_invalido(banco: str, erro: str) -> dict[str, Any]:
+    import secrets
+
+    from kixi.core.envelope import selar
+
+    sha = secrets.token_hex(32)
+    return selar(
+        "importar_retorno",
+        sha,
+        {
+            "banco": banco,
+            "nome": "RET.csv.pgp",
+            "sha256": sha,
+            "caminho_objeto": f"retorno/{banco}/x",
+            "recebido_em": "2026-12-05T10:00:00+01:00",
+            "valido": False,
+            "erro": erro,
+            "lote_id": None,
+            "registos": [],
+        },
+    )
+
+
+async def test_aviso_recusado_nao_desfaz_o_registo_do_ficheiro(
+    api: httpx.AsyncClient,
+    engine: AsyncEngine,
+    mensageiro: MensageiroMemoria,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """B5 (revisão S5): um código de erro com 9 algarismos vai para o aviso como
+    `codigo_omitido`, e um aviso recusado pela minimização (`DadosInvalidos`) não impede o
+    registo do ficheiro rejeitado nem a exceção."""
+    from kixi.modules.liquidacao.models import FicheiroBancario
+    from kixi.modules.notificacoes import service as notificacoes
+
+    c = await _cenario(api, engine, mensageiro)
+    banco_b = c["b"]["codigo"]
+
+    resultado = await correr(
+        engine, liquidacao.importar_retorno, _retorno_invalido(banco_b, "rejeitado_123456789")
+    )
+    [aviso, *_] = await _avisos(engine, "ficheiro_invalido")
+    assert aviso.parametros["erro"] == "codigo_omitido"
+    assert "123456789" not in json.dumps(aviso.parametros)
+
+    # Mesmo que a minimização recuse o aviso, o ficheiro e a exceção ficam.
+    async def recusa(*_: Any, **__: Any) -> int:
+        raise notificacoes.DadosInvalidos("campo recusado")
+
+    monkeypatch.setattr(notificacoes, "notificar", recusa)
+    outro = await correr(
+        engine, liquidacao.importar_retorno, _retorno_invalido(banco_b, "assinatura_invalida")
+    )
+    async with sessoes(engine)() as s:
+        ficheiros = {
+            f.id: f
+            for f in await s.scalars(
+                select(FicheiroBancario).where(
+                    FicheiroBancario.id.in_([resultado.ficheiro_id, outro.ficheiro_id])
+                )
+            )
+        }
+        excecoes = list(
+            (await s.scalars(select(Excecao).where(Excecao.ficheiro_id == outro.ficheiro_id))).all()
+        )
+    assert {f.valido for f in ficheiros.values()} == {False} and len(ficheiros) == 2
+    assert [e.tipo for e in excecoes] == ["ficheiro_rejeitado"]

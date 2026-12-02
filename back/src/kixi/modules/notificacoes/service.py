@@ -108,6 +108,7 @@ __all__ = [
     "preferencias_de",
     "registar_dispositivo",
     "remover_dispositivo",
+    "remover_dispositivos_da_sessao",
 ]
 
 
@@ -255,7 +256,7 @@ async def notificar_interessados(
         raise ValueError(f"{evento} não é um aviso opt-in")
     parametros = validar_dados(modelo, dados or {})
     agora = agora or _agora()
-    interessados = list(
+    com_alerta = set(
         (
             await session.scalars(
                 select(PreferenciasNotificacao.utilizador_id).where(
@@ -264,6 +265,12 @@ async def notificar_interessados(
             )
         ).all()
     )
+    if not com_alerta:
+        return 0
+    from kixi.modules.identidade import service as identidade
+
+    # Só participantes ativos (revisão S5): um suspenso ou por verificar não recebe.
+    interessados = sorted(await identidade.ativos_entre(session, com_alerta))
     if not interessados:
         return 0
     com_telemovel = set(
@@ -487,11 +494,17 @@ class DispositivoRegistado:
 
 
 async def registar_dispositivo(
-    session: AsyncSession, utilizador_id: uuid.UUID, token: str, plataforma: str
+    session: AsyncSession,
+    utilizador_id: uuid.UUID,
+    token: str,
+    plataforma: str,
+    sessao_familia_id: uuid.UUID | None = None,
 ) -> DispositivoRegistado:
-    """Guarda o token de push cifrado. O mesmo token outra vez devolve o mesmo registo; se
-    estava noutra conta (outra pessoa entrou no mesmo telemóvel), passa para esta. Acima
-    do máximo, sai o mais antigo. Faz commit."""
+    """Guarda o token de push cifrado, ligado à sessão (`sid` do token de acesso). O mesmo
+    token outra vez devolve o mesmo registo. Um token que já é de outra conta é recusado
+    com 409 (B1, revisão S5; a confirmar): não se move em silêncio. Deixa de ser dela
+    quando ela termina a sessão nesse telemóvel. Acima do máximo, sai o mais antigo. Faz
+    commit."""
     token = token.strip()
     if not _TOKEN.fullmatch(token):
         raise ErroNegocio("token_invalido", "Token de notificações inválido.")
@@ -501,17 +514,26 @@ async def registar_dispositivo(
     existente = await session.scalar(
         select(Dispositivo).where(Dispositivo.token_hash == chave).with_for_update()
     )
-    if existente is not None and existente.utilizador_id == utilizador_id:
+    if existente is not None:
+        if existente.utilizador_id != utilizador_id:
+            raise ErroNegocio(
+                "dispositivo_de_outra_conta",
+                "Este telemóvel está associado a outra conta. Termina a sessão dessa conta "
+                "e volta a entrar.",
+                status=409,
+            )
+        if sessao_familia_id is not None and existente.sessao_familia_id != sessao_familia_id:
+            async with com_acao(session, "registar_dispositivo"):
+                existente.sessao_familia_id = sessao_familia_id
+            await session.commit()
         return DispositivoRegistado(existente.id, existente.plataforma, existente.criado_em)
     async with com_acao(session, "registar_dispositivo"):
-        if existente is not None:
-            await session.delete(existente)
-            await session.flush()
         dispositivo = Dispositivo(
             utilizador_id=utilizador_id,
             plataforma=plataforma,
             token_cifrado=cifrar(token, CAMPO_CIFRA),
             token_hash=chave,
+            sessao_familia_id=sessao_familia_id,
         )
         session.add(dispositivo)
         await session.flush()
@@ -531,6 +553,18 @@ async def registar_dispositivo(
     await session.commit()
     await session.refresh(dispositivo)
     return DispositivoRegistado(dispositivo.id, dispositivo.plataforma, dispositivo.criado_em)
+
+
+async def remover_dispositivos_da_sessao(session: AsyncSession, familia_id: uuid.UUID) -> int:
+    """B1: a sessão foi revogada (logout, reutilização do refresh, recuperação da
+    palavra-passe): os telemóveis registados nela deixam de receber push. **Sem commit** nem
+    `com_acao` (corre na transação e com a ação de quem revoga)."""
+    resultado = await session.execute(
+        delete(Dispositivo)
+        .where(Dispositivo.sessao_familia_id == familia_id)
+        .returning(Dispositivo.id)
+    )
+    return len(resultado.all())
 
 
 async def remover_dispositivo(
@@ -590,8 +624,9 @@ def _meses_atras(instante: datetime, meses: int) -> datetime:
 
 async def apagar_antigas(session: AsyncSession, agora: datetime | None = None) -> int:
     """Retenção (Lei 22/11): apaga as notificações com mais de 12 meses (a confirmar com o
-    DPO se basta apagar ou se é preciso anonimizar). A auditoria fica com o modelo e os
-    ids, sem dados pessoais. Faz commit. Devolve quantas."""
+    DPO se basta apagar ou se é preciso anonimizar). Apaga de facto: desde a 0011 a
+    auditoria da `notificacao` guarda só os ids, o modelo, o canal e o estado (os
+    `parametros` ficam `[omitido]`). Faz commit. Devolve quantas."""
     corte = _meses_atras(agora or _agora(), parametros_notificacoes().retencao_meses)
     async with com_acao(session, "apagar_notificacoes_antigas"):
         resultado = await session.execute(

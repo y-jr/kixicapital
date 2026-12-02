@@ -23,9 +23,15 @@ from kixi.core.fila import FilaCelery
 from kixi.modules.candidaturas import service as candidaturas
 from kixi.modules.faturacao import service as faturacao
 from kixi.modules.liquidacao import service as liquidacao
+from kixi.modules.parametros.service import taxa_e_mandato_incoerentes
 from kixi.workers.celery_app import celery_app
 
 _log = logging.getLogger("kixi.workers")
+
+# M2 (revisão S5): o worker (que gera e cobra a taxa anual) não arranca com uma taxa que o
+# texto atual do mandato não autorize.
+if _problemas_da_taxa := taxa_e_mandato_incoerentes():
+    raise RuntimeError("; ".join(_problemas_da_taxa))
 
 # SQLSTATE de conflitos transitórios: falha de serialização e deadlock.
 _SQLSTATE_TRANSITORIOS = frozenset({"40001", "40P01"})

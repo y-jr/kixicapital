@@ -194,6 +194,34 @@ async def abrir_excecao(
     return excecao
 
 
+# B5 (revisão S5): um código vindo de fora (gateway, banco) só vai para um aviso sem nada que
+# pareça um dado pessoal: 9 ou mais algarismos (BI, NIF, conta, telefone), e-mail ou ligação.
+_PARECE_PESSOAL = re.compile(r"\d(?:[\s.\-/:]?\d){8,}|@|https?:|www\.", re.IGNORECASE)
+
+
+def _codigo_para_aviso(codigo: str | None) -> str | None:
+    """O código de erro para os parâmetros de um aviso: curto (`_CODIGO_CURTO`) e sem nada
+    que pareça um dado pessoal; senão `codigo_omitido`."""
+    if codigo is None:
+        return None
+    if not _CODIGO_CURTO.fullmatch(codigo) or _PARECE_PESSOAL.search(codigo):
+        return "codigo_omitido"
+    return codigo
+
+
+async def _notificar(session: AsyncSession, evento: str, **argumentos: Any) -> None:
+    """B5 (revisão S5): um aviso nunca desfaz a operação financeira que o originou. Um
+    parâmetro recusado pela minimização (`DadosInvalidos`, antes de qualquer escrita) fica
+    num log estruturado, só com o evento e a referência (ids), e a operação continua."""
+    try:
+        await notificacoes.notificar(session, evento, **argumentos)
+    except notificacoes.DadosInvalidos:
+        _log.error(
+            "notificacao_recusada",
+            extra={"evento": evento, "referencia": str(argumentos.get("referencia", ""))[:120]},
+        )
+
+
 # O banco do participante também acompanha as obrigações (B07, B08): o analista recebe estas.
 _EXCECOES_PARA_O_ANALISTA = ("contribuicao_em_falta",)
 
@@ -212,7 +240,7 @@ async def _avisar_excecao(session: AsyncSession, excecao: Excecao) -> None:
         if excecao.tipo in _EXCECOES_PARA_O_ANALISTA:
             destinos.append(("banco_analista", excecao.banco_id))
     for destino in destinos:
-        await notificacoes.notificar(
+        await _notificar(
             session,
             "excecao_aberta",
             referencia=f"excecao:{excecao.id}",
@@ -230,11 +258,15 @@ async def _avisar_ficheiro_invalido(
     session: AsyncSession, ficheiro_id: uuid.UUID, erro: str | None, excecao: Excecao
 ) -> None:
     """RF-BAN-03, RF-NOT: um ficheiro (retorno ou extrato) rejeitado avisa o Financeiro."""
-    await notificacoes.notificar(
+    await _notificar(
         session,
         "ficheiro_invalido",
         referencia=f"ficheiro:{ficheiro_id}",
-        dados={"ficheiro_id": ficheiro_id, "erro": erro, "excecao_id": excecao.id},
+        dados={
+            "ficheiro_id": ficheiro_id,
+            "erro": _codigo_para_aviso(erro),
+            "excecao_id": excecao.id,
+        },
         destino_operadores=("kixi_financeiro", None),
     )
 
@@ -629,9 +661,10 @@ async def _taxas_a_cobrar(
 ) -> list[tuple[uuid.UUID, _PorInstruir]]:
     """RF-FAT-01, regra 6.6: a taxa anual `pendente` ou `falhou` de cada participante com uma
     contribuição nova neste D−5 vai no mesmo lote, como débito `taxa_anual` da conta do
-    mandato dessa participação. Só com um mandato cujo texto autoriza a taxa (v1.2, a
-    confirmar); sem ele, a taxa espera. Com contribuições em mais do que um banco, vai no
-    primeiro (por id). Uma recobrança não leva a taxa (o lote já fica por aprovar).
+    mandato dessa participação. Só com um mandato cujo texto autoriza **este valor** de taxa
+    (M2: `ParametrosTaxaAnual.taxa_autorizada_por_versao`, a confirmar); sem ele, a taxa
+    espera. Com contribuições em mais do que um banco, vai no primeiro (por id) que a
+    autorize. Uma recobrança não leva a taxa (o lote já fica por aprovar).
 
     A tentativa é a seguinte depois de uma falha, ou a mesma se a última foi revogada sem
     resposta (lote recusado ou rejeitado); com a chave dessa tentativa ainda ativa, a taxa
@@ -640,8 +673,8 @@ async def _taxas_a_cobrar(
     participacoes = await candidaturas.participacoes_por_ids(
         session, {i.participacao_id for i in novas if i.participacao_id}
     )
-    versoes = parametros_taxa_anual().versoes_mandato_com_taxa
-    escolha: dict[uuid.UUID, tuple[uuid.UUID, candidaturas.Participacao]] = {}
+    politica = parametros_taxa_anual()
+    candidatas: dict[uuid.UUID, list[tuple[uuid.UUID, candidaturas.Participacao]]] = {}
     for banco_id in sorted(por_banco):
         for i in por_banco[banco_id]:
             p = participacoes.get(i.participacao_id) if i.participacao_id else None
@@ -649,14 +682,24 @@ async def _taxas_a_cobrar(
                 i.recobranca
                 or i.finalidade != "contribuicao"
                 or p is None
-                or p.mandato_versao not in versoes
+                or p.mandato_versao not in politica.versoes_mandato_com_taxa
                 or p.conta_bancaria_id is None
             ):
                 continue
-            escolha.setdefault(p.utilizador_id, (banco_id, p))
+            candidatas.setdefault(p.utilizador_id, []).append((banco_id, p))
     por_instruir = []
-    for taxa in await faturacao.bloquear_cobraveis(session, set(escolha)):
-        banco_id, p = escolha[taxa.utilizador_id]
+    for taxa in await faturacao.bloquear_cobraveis(session, set(candidatas)):
+        escolha = next(
+            (
+                (banco_id, p)
+                for banco_id, p in candidatas[taxa.utilizador_id]
+                if politica.autoriza(p.mandato_versao, taxa.valor)
+            ),
+            None,
+        )
+        if escolha is None:  # nenhum mandato autoriza este valor: a taxa espera
+            continue
+        banco_id, p = escolha
         tentativa = faturacao.tentativa_a_instruir(taxa.tentativas, taxa.falhas)
         por_instruir.append(
             (
@@ -929,7 +972,7 @@ async def _efeito_pagamento(
             ciclo.estado = "fechado"
             await session.flush()
     # RF-NOT-01: o beneficiário recebeu a cabeça líquida (idempotente pelo ciclo).
-    await notificacoes.notificar(
+    await _notificar(
         session,
         "pagamento_recebido",
         referencia=f"pag:{ciclo.id}",
@@ -976,7 +1019,7 @@ async def _efeito_taxa(session: AsyncSession, taxa: faturacao.TaxaAnual, agora: 
         )
         await faturacao.marcar_paga(session, taxa, agora)
     # RF-NOT-01, RF-FAT-02: o comprovativo fica em `GET /me/taxas`.
-    await notificacoes.notificar(
+    await _notificar(
         session,
         "taxa_anual_cobrada",
         referencia=f"taxa:{taxa.id}",
@@ -1002,7 +1045,7 @@ async def _falha_taxa(session: AsyncSession, instrucao: Instrucao) -> None:
     # avisa o Financeiro com `excecao_aberta`: não há exceção (o convénio não cobre a taxa) e
     # a cobrança manual ainda não existe.
     # TODO(RF-FAT-01): cobrança manual de uma taxa em atraso e o seu aviso ao Financeiro.
-    await notificacoes.notificar(
+    await _notificar(
         session,
         "taxa_anual_falhou",
         referencia=f"taxa:{taxa.id}:{taxa.tentativas}",
@@ -1498,7 +1541,7 @@ async def _avisar_suspensao(
     kixikila_dados = {"referencia": kixikila.referencia, "kixikila_id": kixikila.id}
     faltosos = {c.participacao_id for c in em_falta}
     for contribuicao in em_falta:
-        await notificacoes.notificar(
+        await _notificar(
             session,
             "contribuicao_em_falta",
             referencia=f"falta:{contribuicao.id}",
@@ -1515,7 +1558,7 @@ async def _avisar_suspensao(
     for p in await candidaturas.ativas_da_kixikila(session, kixikila.id):
         if p.id in faltosos:
             continue
-        await notificacoes.notificar(
+        await _notificar(
             session,
             "kixikila_suspensa",
             referencia=f"suspensa:{ciclo.id}",
@@ -2245,7 +2288,8 @@ async def _problemas_taxas(
     """Invariantes de cada débito da taxa anual (RF-FAT-01): o valor é o do parâmetro em
     vigor e o da taxa; a taxa está por pagar (`pendente` ou `falhou`) e a tentativa é a
     devida; uma por utilizador, ano e tentativa; a conta é a do mandato de uma participação
-    ativa do próprio, neste banco, com um texto que autoriza a taxa."""
+    ativa do próprio, neste banco, com um texto que autoriza a taxa e **este valor** (M2,
+    revisão S5: senão `valor_nao_autorizado_pelo_mandato`)."""
     if not instrucoes:
         return set()
     problemas: set[str] = set()
@@ -2281,6 +2325,8 @@ async def _problemas_taxas(
             or participacao.mandato_versao not in politica.versoes_mandato_com_taxa
         ):
             problemas.add("taxa_sem_mandato")
+        elif not politica.autoriza(participacao.mandato_versao, i.valor):
+            problemas.add("valor_nao_autorizado_pelo_mandato")
         if participacao.conta_bancaria_id != i.conta_bancaria_id:
             problemas.add("conta_diferente_do_mandato")
         if (taxa.utilizador_id, taxa.ano) in vistas or i.chave in ja_ativas:

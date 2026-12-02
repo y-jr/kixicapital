@@ -11,6 +11,7 @@ Nenhum driver regista destinos nem conteúdos (RNF-13).
 
 import asyncio
 import logging
+import re
 import smtplib
 from dataclasses import dataclass, field
 from email.message import EmailMessage
@@ -19,6 +20,14 @@ from typing import Protocol
 from kixi.config import get_settings
 
 _log = logging.getLogger("kixi.notificacoes")
+
+
+_QUEBRAS = re.compile(r"[\x00-\x1f\x7f]+")
+
+
+def assunto_seguro(assunto: str) -> str:
+    """Sem caracteres de controlo (CR/LF) e com tamanho limitado."""
+    return _QUEBRAS.sub(" ", assunto).strip()[:200]
 
 
 class CanalIndisponivel(RuntimeError):
@@ -80,7 +89,8 @@ class MensageiroSmtp:
         email = EmailMessage()
         email["From"] = settings.email_remetente
         email["To"] = destino
-        email["Subject"] = mensagem.assunto
+        # B6 (revisão S5): nenhum CR/LF chega a um cabeçalho (injeção de cabeçalhos).
+        email["Subject"] = assunto_seguro(mensagem.assunto)
         email.set_content(mensagem.texto)
         await asyncio.to_thread(self._enviar, email)
 

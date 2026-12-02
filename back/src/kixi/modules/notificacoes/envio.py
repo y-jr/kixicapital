@@ -8,9 +8,11 @@ Corre de 30 em 30 segundos. Para cada notificação pendente que já pode sair:
 4. `enviada`; ou, numa falha, nova tentativa com espera exponencial até 5 tentativas, e
    depois `falhou`. Um canal sem fornecedor ou um destinatário sem contacto falha logo.
 
-Uma transação por notificação. Entrega pelo menos uma vez: se o commit falhar depois do
-envio, a mensagem pode repetir-se (o texto é igual). Os logs levam só o id, o canal e o
-modelo (RNF-13).
+Uma transação por notificação, com a entrega num SAVEPOINT: uma notificação que rebenta
+(erro de BD ou outro) conta como tentativa falhada e não impede as seguintes (B4, revisão
+S5). Entrega pelo menos uma vez: se o commit falhar depois do envio, a mensagem pode
+repetir-se (o texto é igual). Um aviso obrigatório que acaba `falhou` dá um log de erro
+(`aviso_obrigatorio_falhou`). Os logs levam só o id, o canal e o modelo (RNF-13).
 """
 
 import logging
@@ -20,6 +22,7 @@ from datetime import UTC, datetime
 from typing import Protocol
 
 from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from kixi.config import get_settings
@@ -90,21 +93,39 @@ async def _entregar(
     if n.utilizador_id is None:
         raise SemDestino("sem_destinatario")
 
+    contactos = await identidade.contactos_de(session, n.utilizador_id)
+    if contactos is None:  # B2: suspenso ou por verificar, em todos os canais (push incluído)
+        raise SemDestino("destinatario_inativo")
+
     if canal is Canal.PUSH:
-        dispositivos = list(
-            (
-                await session.scalars(
-                    select(Dispositivo).where(Dispositivo.utilizador_id == n.utilizador_id)
-                )
-            ).all()
-        )
-        if not dispositivos:
-            raise SemDestino("sem_dispositivo")
-        texto = compor(n.evento, canal, n.parametros)
-        ids = {
-            k: str(v) for k, v in n.parametros.items() if k in ("kixikila_id", "participacao_id")
-        }
-        for d in dispositivos:
+        await _entregar_push(session, n, push)
+        return
+
+    destino_contacto = contactos.telefone if canal is Canal.SMS else contactos.email
+    if not destino_contacto:
+        raise SemDestino("sem_telefone" if canal is Canal.SMS else "sem_email")
+    texto = compor(n.evento, canal, n.parametros, await _extra(session, n, None))
+    await mensageiro.entregar(Mensagem(canal.value, destino_contacto, texto.titulo, texto.corpo))
+
+
+async def _entregar_push(session: AsyncSession, n: Notificacao, push: EmissorPush) -> None:
+    """B3 (revisão S5): basta chegar a um telemóvel para contar como entregue, e uma falha
+    parcial não volta a enviar aos que já a receberam. Só se nenhum a recebeu se propaga o
+    erro (e há nova tentativa, ou `falhou` se não houver fornecedor)."""
+    dispositivos = list(
+        (
+            await session.scalars(
+                select(Dispositivo).where(Dispositivo.utilizador_id == n.utilizador_id)
+            )
+        ).all()
+    )
+    if not dispositivos:
+        raise SemDestino("sem_dispositivo")
+    texto = compor(n.evento, Canal.PUSH, n.parametros)
+    ids = {k: str(v) for k, v in n.parametros.items() if k in ("kixikila_id", "participacao_id")}
+    entregues, ultimo_erro = 0, None
+    for d in dispositivos:
+        try:
             await push.enviar(
                 MensagemPush(
                     token=decifrar(d.token_cifrado, CAMPO_CIFRA),
@@ -113,16 +134,127 @@ async def _entregar(
                     dados={"evento": n.evento, **ids},
                 )
             )
-        return
+            entregues += 1
+        except Exception as exc:  # um token caducado não impede os outros telemóveis
+            ultimo_erro = exc
+    if entregues == 0 and ultimo_erro is not None:
+        raise ultimo_erro
+    if ultimo_erro is not None:
+        _log.warning(
+            "push_parcial",
+            extra={
+                "notificacao_id": str(n.id),
+                "entregues": entregues,
+                "falhados": len(dispositivos) - entregues,
+            },
+        )
 
-    contactos = await identidade.contactos_de(session, n.utilizador_id)
-    if contactos is None:
-        raise SemDestino("destinatario_inativo")
-    destino_contacto = contactos.telefone if canal is Canal.SMS else contactos.email
-    if not destino_contacto:
-        raise SemDestino("sem_telefone" if canal is Canal.SMS else "sem_email")
-    texto = compor(n.evento, canal, n.parametros, await _extra(session, n, None))
-    await mensageiro.entregar(Mensagem(canal.value, destino_contacto, texto.titulo, texto.corpo))
+
+def _registar_resultado(n: Notificacao, erro: str | None, definitivo: bool, agora: datetime) -> str:
+    """Aplica o resultado de uma tentativa à notificação (bloqueada) e devolve o estado."""
+    p = parametros_notificacoes()
+    n.tentativas += 1
+    if erro is None:
+        n.estado, n.enviada_em, n.erro = "enviada", agora, None
+        return "enviada"
+    if definitivo or n.tentativas >= p.max_tentativas:
+        n.estado, n.erro = "falhou", erro
+        return "falhou"
+    n.erro = erro
+    n.proxima_tentativa_em = agora + espera(
+        n.tentativas, p.espera_base_segundos, p.espera_max_segundos
+    )
+    return "adiada"
+
+
+def _registar_log(n: Notificacao) -> None:
+    dados = {
+        "notificacao_id": str(n.id),
+        "canal": n.canal,
+        "evento": n.evento,
+        "estado": n.estado,
+        "erro": n.erro,
+    }
+    _log.info("notificacao", extra=dados)
+    if n.estado == "falhou" and n.obrigatoria:
+        # Ponto 9 da revisão S5: um aviso obrigatório que não saiu (ex.: sem fornecedor de
+        # SMS) é um alerta para a operação, não só um log de informação.
+        _log.error("aviso_obrigatorio_falhou", extra={**dados, "categoria": n.categoria})
+
+
+async def _tratar(
+    session: AsyncSession,
+    notificacao_id: uuid.UUID,
+    mensageiro: Entregador,
+    push: EmissorPush,
+    agora: datetime,
+) -> str:
+    """Uma notificação numa transação: bloqueia, adia (silêncio noturno) ou entrega e
+    regista. A entrega corre num SAVEPOINT (B4): um erro de BD dentro dela desfaz só o
+    savepoint e conta como tentativa falhada. Faz commit."""
+    p = parametros_notificacoes()
+    n = await session.scalar(
+        select(Notificacao)
+        .where(Notificacao.id == notificacao_id, Notificacao.estado == "pendente")
+        .with_for_update(skip_locked=True)
+        .execution_options(populate_existing=True)
+    )
+    if n is None:
+        await session.commit()
+        return "ignorada"  # outro worker já a tratou
+    alvo = fora_do_silencio(
+        agora,
+        Canal(n.canal),
+        Categoria(n.categoria),
+        fuso=get_settings().fuso_horario,
+        inicio_hora=p.silencio_inicio_hora,
+        fim_hora=p.silencio_fim_hora,
+    )
+    if alvo > agora:
+        async with com_acao(session, "adiar_notificacao"):
+            n.proxima_tentativa_em = alvo
+        await session.commit()
+        return "adiada"
+    erro: str | None = None
+    definitivo = False
+    try:
+        async with session.begin_nested():
+            await _entregar(session, n, mensageiro, push)
+    except SemDestino as exc:
+        erro, definitivo = exc.codigo, True
+    except CanalIndisponivel:
+        erro, definitivo = "canal_indisponivel", True
+    except SQLAlchemyError:
+        erro = "erro_bd"
+    except Exception as exc:  # falha do fornecedor ou da rede: tenta-se outra vez
+        erro = type(exc).__name__[:60]
+    async with com_acao(session, "enviar_notificacao"):
+        resultado = _registar_resultado(n, erro, definitivo, agora)
+    await session.commit()
+    _registar_log(n)
+    return resultado
+
+
+async def _falha_fora_da_entrega(
+    session: AsyncSession, notificacao_id: uuid.UUID, agora: datetime, erro: str
+) -> str:
+    """B4: a transação da notificação rebentou fora do savepoint. Numa transação nova,
+    conta a tentativa (com espera, ou `falhou` ao fim de 5): a notificação não volta a ser
+    a primeira da fila em todas as execuções."""
+    n = await session.scalar(
+        select(Notificacao)
+        .where(Notificacao.id == notificacao_id, Notificacao.estado == "pendente")
+        .with_for_update(skip_locked=True)
+        .execution_options(populate_existing=True)
+    )
+    if n is None:
+        await session.commit()
+        return "ignorada"
+    async with com_acao(session, "enviar_notificacao"):
+        resultado = _registar_resultado(n, erro, False, agora)
+    await session.commit()
+    _registar_log(n)
+    return resultado
 
 
 async def enviar_pendentes(
@@ -133,7 +265,6 @@ async def enviar_pendentes(
     agora: datetime | None = None,
 ) -> ResultadoEnvio:
     p = parametros_notificacoes()
-    fuso = get_settings().fuso_horario
     agora = agora or datetime.now(UTC)
     candidatas = list(
         (
@@ -146,65 +277,23 @@ async def enviar_pendentes(
         ).all()
     )
     await session.commit()
-    enviadas = falhadas = adiadas = 0
+    contagem = {"enviada": 0, "falhou": 0, "adiada": 0, "ignorada": 0}
     for notificacao_id in candidatas:
-        n = await session.scalar(
-            select(Notificacao)
-            .where(Notificacao.id == notificacao_id, Notificacao.estado == "pendente")
-            .with_for_update(skip_locked=True)
-            .execution_options(populate_existing=True)
-        )
-        if n is None:
-            await session.commit()
-            continue  # outro worker já a tratou
-        canal = Canal(n.canal)
-        alvo = fora_do_silencio(
-            agora,
-            canal,
-            Categoria(n.categoria),
-            fuso=fuso,
-            inicio_hora=p.silencio_inicio_hora,
-            fim_hora=p.silencio_fim_hora,
-        )
-        if alvo > agora:
-            async with com_acao(session, "adiar_notificacao"):
-                n.proxima_tentativa_em = alvo
-            await session.commit()
-            adiadas += 1
-            continue
-        erro: str | None = None
-        definitivo = False
         try:
-            await _entregar(session, n, mensageiro, push)
-        except SemDestino as exc:
-            erro, definitivo = exc.codigo, True
-        except CanalIndisponivel:
-            erro, definitivo = "canal_indisponivel", True
-        except Exception as exc:  # falha do fornecedor ou da rede: tenta-se outra vez
-            erro = type(exc).__name__[:60]
-        async with com_acao(session, "enviar_notificacao"):
-            n.tentativas += 1
-            if erro is None:
-                n.estado, n.enviada_em, n.erro = "enviada", agora, None
-                enviadas += 1
-            elif definitivo or n.tentativas >= p.max_tentativas:
-                n.estado, n.erro = "falhou", erro
-                falhadas += 1
-            else:
-                n.erro = erro
-                n.proxima_tentativa_em = agora + espera(
-                    n.tentativas, p.espera_base_segundos, p.espera_max_segundos
+            resultado = await _tratar(session, notificacao_id, mensageiro, push, agora)
+        except Exception as exc:  # B4: uma notificação "envenenada" não pára o outbox
+            await session.rollback()
+            _log.warning(
+                "notificacao_com_erro",
+                extra={"notificacao_id": str(notificacao_id), "erro": type(exc).__name__},
+            )
+            try:
+                resultado = await _falha_fora_da_entrega(
+                    session, notificacao_id, agora, type(exc).__name__[:60]
                 )
-                adiadas += 1
-        await session.commit()
-        _log.info(
-            "notificacao",
-            extra={
-                "notificacao_id": str(n.id),
-                "canal": n.canal,
-                "evento": n.evento,
-                "estado": n.estado,
-                "erro": n.erro,
-            },
-        )
-    return ResultadoEnvio(enviadas, falhadas, adiadas)
+            except Exception:
+                await session.rollback()
+                _log.exception("notificacao_sem_registo", extra={"id": str(notificacao_id)})
+                continue
+        contagem[resultado] += 1
+    return ResultadoEnvio(contagem["enviada"], contagem["falhou"], contagem["adiada"])

@@ -39,7 +39,9 @@ from kixi.config import get_settings
 from kixi.core.fila import FilaMemoria
 from kixi.core.money import imposto_incluido, kz
 from kixi.core.security import Papel
+from kixi.modules.candidaturas import service as candidaturas
 from kixi.modules.faturacao import service as faturacao
+from kixi.modules.faturacao import taxa_anual
 from kixi.modules.faturacao.domain import aniversario
 from kixi.modules.faturacao.models import TaxaAnual
 from kixi.modules.liquidacao import clkc, lancamentos
@@ -408,21 +410,67 @@ async def test_taxa_fora_do_padrao_ou_sem_mandato_que_a_autorize(
     mensageiro: MensageiroMemoria,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Sem um mandato cujo texto autorize a taxa, ela não entra no lote. Com o valor do
-    parâmetro diferente do da taxa, o lote fica por aprovar (`cobranca_fora_do_padrao`)."""
+    """Revisão S5:
+
+    - ponto 3: sem um mandato que autorize a taxa no aniversário, a taxa não nasce nem se
+      avisa;
+    - M2: um débito com um valor que o mandato não autoriza dá
+      `valor_nao_autorizado_pelo_mandato` (o lote ficaria por aprovar) e a CLKC nem o põe no
+      lote; com o parâmetro diferente da taxa, o lote fica por aprovar."""
     c = await _cenario(api, engine, mensageiro)
+    p1, _ = c["participantes"]
     ciclo1, ciclo2 = c["ciclos"]
     fila = FilaMemoria()
-    await correr(engine, faturacao.gerar_taxas_vencidas, c["aniversario"])
 
-    monkeypatch.setattr(
-        clkc, "parametros_taxa_anual", lambda: ParametrosTaxaAnual(versoes_mandato_com_taxa=())
-    )
+    # Ponto 3: só mandatos que não autorizam a taxa (como os v1.1) → nenhuma taxa, nenhum aviso.
+    so_v11 = ParametrosTaxaAnual(taxa_autorizada_por_versao={"1.1": TAXA})
+    monkeypatch.setattr(taxa_anual, "parametros_taxa_anual", lambda: so_v11)
+    sem = await correr(engine, faturacao.gerar_taxas_vencidas, c["aniversario"])
+    assert (sem.geradas, sem.sem_mandato_que_autorize) == (0, 2)
+    assert await _avisos(engine, "taxa_anual_a_debitar", p1) == []
+    monkeypatch.undo()
+    com = await correr(engine, faturacao.gerar_taxas_vencidas, c["aniversario"])
+    assert (com.geradas, com.sem_mandato_que_autorize) == (2, 0)
+
+    # M2: o invariante do lote, para o débito de p1 tal como a CLKC o faria.
+    taxa1 = await _taxa(engine, p1)
+    async with sessoes(engine)() as s:
+        [participacao] = [
+            p
+            for p in await candidaturas.ativas_da_kixikila(s, c["kixikila_id"])
+            if p.utilizador_id == taxa1.utilizador_id
+        ]
+        debito = clkc._PorInstruir(
+            tipo="debito",
+            finalidade="taxa_anual",
+            valor=TAXA,
+            destino="participante",
+            conta_bancaria_id=participacao.conta_bancaria_id,
+            participacao_id=participacao.id,
+            chave=faturacao.chave_instrucao(str(taxa1.utilizador_id), taxa1.ano, 1),
+            taxa_id=taxa1.id,
+            tentativa=1,
+        )
+        assert await clkc._problemas_taxas(s, participacao.banco_id, [debito]) == set()
+        outro_valor = ParametrosTaxaAnual(taxa_autorizada_por_versao={"1.2": kz(900)})
+        monkeypatch.setattr(clkc, "parametros_taxa_anual", lambda: outro_valor)
+        assert await clkc._problemas_taxas(s, participacao.banco_id, [debito]) == {
+            "valor_nao_autorizado_pelo_mandato"
+        }
+        sem_versao = ParametrosTaxaAnual(taxa_autorizada_por_versao={})
+        monkeypatch.setattr(clkc, "parametros_taxa_anual", lambda: sem_versao)
+        assert await clkc._problemas_taxas(s, participacao.banco_id, [debito]) == {
+            "taxa_sem_mandato"
+        }
+
+    # ... e a cobrança, com o mandato a autorizar outro valor, nem põe a taxa no lote.
+    monkeypatch.setattr(clkc, "parametros_taxa_anual", lambda: outro_valor)
     cobranca = await correr(engine, liquidacao.gerar_lotes_cobranca, fila, ciclo1.data_instrucao)
     async with sessoes(engine)() as s:
         lotes = list((await s.scalars(select(Lote).where(Lote.id.in_(cobranca.lotes)))).all())
     assert {lote.total for lote in lotes} == {CONTRIBUICAO}  # sem a taxa
     assert {lote.estado for lote in lotes} == {"aprovado"}
+    assert (await _taxa(engine, p1)).tentativas == 0
 
     monkeypatch.undo()
     monkeypatch.setattr(

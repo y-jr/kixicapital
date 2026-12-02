@@ -20,6 +20,7 @@ from kixi.modules.faturacao.domain import (
     tentativa_a_instruir,
     valores,
 )
+from kixi.modules.liquidacao.clkc import _codigo_para_aviso
 from kixi.modules.liquidacao.lancamentos import (
     FLG,
     IVA,
@@ -32,7 +33,11 @@ from kixi.modules.parametros.domain import (
     PARAMETROS_PADRAO,
     PARAMETROS_TAXA_ANUAL_PADRAO,
     NivelMercado,
+    ParametrosFinanceiros,
+    ParametrosOrdem,
+    verificar_taxa_e_mandato,
 )
+from kixi.modules.parametros.service import taxa_e_mandato_incoerentes
 from kixi.modules.razao.domain import saldos
 
 IVA_14 = PARAMETROS_PADRAO.iva_taxa
@@ -161,8 +166,40 @@ def test_elegibilidade_recusa_com_taxa_em_atraso() -> None:
     assert (r.elegivel, r.motivo) == (False, MotivoRecusa.TAXA_ANUAL_EM_ATRASO)
 
 
-def test_mandato_v12_autoriza_a_taxa() -> None:
+def test_mandato_v12_autoriza_a_taxa_e_so_o_seu_valor() -> None:
+    """M2 (revisão S5): o débito fica preso ao valor que a versão do mandato autoriza."""
     p = PARAMETROS_ORDEM_PADRAO
+    politica = PARAMETROS_TAXA_ANUAL_PADRAO
     assert p.versao_texto_mandato == "1.2"
-    assert p.versao_texto_mandato in PARAMETROS_TAXA_ANUAL_PADRAO.versoes_mandato_com_taxa
+    assert p.versao_texto_mandato in politica.versoes_mandato_com_taxa
     assert "taxa anual" in p.texto_mandato and "1.000,00 Kz" in p.texto_mandato
+    assert politica.autoriza("1.2", kz(1_000))
+    assert not politica.autoriza("1.2", kz(1_500))  # outro valor: ninguém o autorizou
+    assert not politica.autoriza("1.1", kz(1_000))  # o texto 1.1 não fala da taxa
+    assert not politica.autoriza(None, kz(1_000))
+
+
+def test_taxa_nao_muda_sem_mudar_a_versao_do_mandato() -> None:
+    """M2: a API e o worker não arrancam se a taxa em vigor não for a que o texto atual do
+    mandato autoriza (e diz)."""
+    assert taxa_e_mandato_incoerentes() == []
+    padrao = (PARAMETROS_PADRAO, PARAMETROS_ORDEM_PADRAO, PARAMETROS_TAXA_ANUAL_PADRAO)
+    assert verificar_taxa_e_mandato(*padrao) == []
+    outra_taxa = ParametrosFinanceiros(taxa_anual=kz(1_500))
+    problemas = verificar_taxa_e_mandato(
+        outra_taxa, PARAMETROS_ORDEM_PADRAO, PARAMETROS_TAXA_ANUAL_PADRAO
+    )
+    assert any("mude a versão do texto" in x for x in problemas)
+    assert any("não diz o valor" in x for x in problemas)
+    versao_nova = ParametrosOrdem(versao_texto_mandato="1.3")
+    assert verificar_taxa_e_mandato(PARAMETROS_PADRAO, versao_nova, PARAMETROS_TAXA_ANUAL_PADRAO)
+
+
+def test_codigo_de_erro_normalizado_para_o_aviso() -> None:
+    """B5 (revisão S5): nada que pareça um dado pessoal chega aos parâmetros de um aviso."""
+    assert _codigo_para_aviso("assinatura_invalida") == "assinatura_invalida"
+    assert _codigo_para_aviso("rejeitado_123456789") == "codigo_omitido"
+    assert _codigo_para_aviso("conta.004.000.012") == "codigo_omitido"
+    assert _codigo_para_aviso("www.exemplo.ao") == "codigo_omitido"
+    assert _codigo_para_aviso("x" * 41) == "codigo_omitido"
+    assert _codigo_para_aviso(None) is None

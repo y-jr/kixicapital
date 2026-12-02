@@ -40,7 +40,8 @@ class Notificacao(ComId, ComDatas, Base):
     Gravada na mesma transação do evento; o worker `kixi.notificacoes.enviar` envia-a
     depois do commit: pendente → enviada | falhou (5 tentativas com espera exponencial).
     Na caixa (`inapp`) nasce enviada. A chave (evento, referência, destinatário, canal) é
-    única: reexecutar um job ou repetir um evento não duplica."""
+    única: reexecutar um job ou repetir um evento não duplica. A auditoria omite os
+    `parametros` (0011): a retenção de 12 meses apaga-os de facto."""
 
     __tablename__ = "notificacao"
     __table_args__ = (
@@ -107,7 +108,9 @@ class PreferenciasNotificacao(ComId, ComDatas, Base):
 
 class Dispositivo(ComId, ComDatas, Base):
     """Token de push (FCM) de um telemóvel do participante (RF-NOT-02). Cifrado; o HMAC é
-    único: o mesmo telemóvel com outra conta passa a ser dessa conta."""
+    único: um token de outra conta é recusado (409) até essa conta terminar a sessão.
+    `sessao_familia_id`: a sessão em que foi registado; revogá-la (logout, reutilização do
+    refresh, recuperação da palavra-passe) apaga o dispositivo (0011)."""
 
     __tablename__ = "dispositivo"
     __table_args__ = (CheckConstraint("plataforma IN ('android', 'ios')", name="plataforma"),)
@@ -116,3 +119,4 @@ class Dispositivo(ComId, ComDatas, Base):
     plataforma: Mapped[str] = mapped_column(String(10))
     token_cifrado: Mapped[bytes]
     token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    sessao_familia_id: Mapped[uuid.UUID | None] = mapped_column(index=True)

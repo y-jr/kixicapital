@@ -12,6 +12,7 @@
 | `0008_revisao_seguranca_clkc` | S4 | revisão de segurança: lote `envio_incerto` e `recusa_chave`; exceções novas (`envio_incerto`, `envio_inesperado`, `mensagem_recusada`, `cobranca_fora_do_padrao`, `conta_destino_em_falta`, `retorno_divergente`), `aberta_por` e chaves de idempotência; `ck_excecao_quatro_olhos`; `participacao.conta_bancaria_id` (conta do mandato, imutável); `extrato_flg` e `verificacao_razao` (só de acrescento) |
 | `0009_taxa_anual` | S5 | `taxa_anual` (uma por utilizador e ano, CHECKs por estado), trigger `taxa_anual_proteger`, auditoria (RF-FAT-01, RF-FAT-02, regra 6.6) |
 | `0010_notificacoes` | S5 | `notificacao` (outbox transacional e caixa da app, chave única por evento, referência, destinatário e canal), `preferencias_notificacao` (ecrã 16), `dispositivo` (token de push cifrado); auditoria nas três (RF-NOT-01 a 03, Lei 22/11) |
+| `0011_revisao_notificacoes` | S5 | revisão de segurança: a auditoria da `notificacao` omite os `parametros` (M1: a retenção apaga de facto); `dispositivo.sessao_familia_id` (B1: o logout apaga o telemóvel) |
 
 ## Regras que a BD garante (0009, taxa anual)
 
@@ -41,9 +42,15 @@
    do INSERT); o texto compõe-se no envio. `dispositivo.token_cifrado` (AES-256-GCM) e
    `token_hash` (HMAC, único) ficam omitidos na auditoria pelo filtro de dados pessoais.
 6. **Retenção**: o job `kixi.notificacoes.retencao` apaga as notificações com mais de 12 meses
-   (a confirmar com o DPO); o `DELETE` fica auditado (só ids e o modelo).
+   (a confirmar com o DPO). Desde a 0011 (M1), o trigger `trg_notificacao_auditoria` recebe
+   `'parametros'` como campo a omitir: a auditoria guarda só ids, evento, canal e estado, por
+   isso apagar a notificação apaga de facto os valores. As linhas de auditoria anteriores à
+   0011 (só de dev) ficam, porque a `auditoria` é só de acrescento.
 7. `preferencias_notificacao` tem `id` próprio (o trigger de auditoria precisa dele) e
    `utilizador_id` único.
+8. **Dispositivos** (0011, B1): `sessao_familia_id` liga o token à sessão em que foi
+   registado; revogar a família (logout, reutilização do refresh, recuperação da
+   palavra-passe) apaga-o. Um token de outra conta é recusado com 409.
 
 ## Regras que a BD garante (0007, CLKC)
 

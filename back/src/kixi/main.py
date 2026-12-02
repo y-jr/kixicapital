@@ -27,7 +27,12 @@ API_V1 = "/api/v1"
 @asynccontextmanager
 async def _arranque(app: FastAPI) -> AsyncIterator[None]:
     """Fora de dev, a API não arranca sem conta de destino para cada banco ativo e para a
-    Kixi (M3, revisão S4; o esquema já foi validado em `config.py`)."""
+    Kixi (M3, revisão S4; o esquema já foi validado em `config.py`). Em nenhum ambiente
+    arranca com uma taxa anual que o texto atual do mandato não autorize (M2, revisão S5)."""
+    from kixi.modules.parametros.service import taxa_e_mandato_incoerentes
+
+    if problemas := taxa_e_mandato_incoerentes():
+        raise RuntimeError("; ".join(problemas))
     if get_settings().ambiente != "dev":
         from kixi.core.db import SessionLocal
         from kixi.modules.liquidacao.service import contas_destino_em_falta
