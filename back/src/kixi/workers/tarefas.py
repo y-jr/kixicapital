@@ -213,5 +213,6 @@ def balancete_diario() -> bool:
 
 @celery_app.task(name="kixi.razao.verificar_equilibrio")
 def verificar_equilibrio() -> bool:
-    """RF-RAZ-05, TC-14: a mesma verificação de 5 em 5 minutos (alerta em < 5 min)."""
+    """RF-RAZ-05, TC-14: a mesma verificação de `KIXI_BALANCETE_INTERVALO_MINUTOS` em
+    minutos (2 por omissão; alerta em < 5 min)."""
     return asyncio.run(_verificar_balancete())

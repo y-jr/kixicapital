@@ -28,6 +28,7 @@ from apoio import (
     operador,
     sessoes,
 )
+from apoio import mercado as mercado_da_api
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -194,6 +195,10 @@ async def test_envio_falhado_rejeita_o_lote_e_volta_a_cobrar(
     assert gateway.novos_lotes() == []
     [retido] = await _excecoes(engine, "cobranca_fora_do_padrao")
     assert retido.detalhe == "recobranca"
+    # Reexecutar com a recobrança já instruída (por aprovar) não instrui outra vez: o ciclo
+    # salta-se logo na leitura em conjunto (`_ciclos_por_recobrar`).
+    de_novo = await correr(engine, liquidacao.gerar_lotes_cobranca, fila, ciclo.data_instrucao)
+    assert (de_novo.contribuicoes, de_novo.lotes) == (0, [])
     financeiro = await operador(engine, Papel.KIXI_FINANCEIRO)
     await correr(
         engine, clkc.aprovar_lote, fila, retido.lote_id, uuid.UUID(financeiro["id"]), "chave-1234"
@@ -265,7 +270,7 @@ async def test_tc11_contribuicao_em_falta_suspende_e_o_credito_tardio_retoma(
     )
     r = await candidatar(api, cliente_b, outra["id"])
     assert (r.status_code, r.json()["code"]) == (403, "incumprimento_reportado")
-    mercado_b = (await api.get("/api/v1/kixikilas", headers=cab(cliente_b))).json()
+    mercado_b = await mercado_da_api(api, cliente_b)
     assert {k["motivo_bloqueio"] for k in mercado_b if k["id"] == outra["id"]} == {
         "incumprimento_reportado"
     }

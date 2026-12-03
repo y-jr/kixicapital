@@ -3,8 +3,12 @@ principal") pede à API cabe no orçamento de rede de 3G.
 
 RNF-16: < 300 KB por ecrã depois da primeira carga. Numa visita seguinte, os assets da app
 web vêm da cache do browser (ver `perf/tc24_peso_web.py`); o que viaja de novo são as
-respostas da API do ecrã: `GET /kixikilas`, `GET /me/capacidade` e o sino
-(`GET /me/notificacoes/nao-lidas`).
+respostas da API do ecrã: `GET /kixikilas` (a 1.ª página, desde o pós-S6), `GET
+/me/capacidade` e o sino (`GET /me/notificacoes/nao-lidas`).
+
+Pós-S6: o mercado é paginado (30 por omissão, 100 no máximo), por isso o tamanho deixa de
+crescer com o número de kixikilas publicadas. Mede-se a página por omissão (o ecrã 07) e a
+página máxima (o pior caso que um cliente pode pedir).
 
 A API não comprime as respostas (nem GZipMiddleware nem `encode` no bloco da API do Caddyfile), por
 isso hoje o orçamento aplica-se ao JSON sem compressão (mede-se o que é transferido, que passa
@@ -42,6 +46,8 @@ KIXIKILAS_PUBLICADAS = 200  # a confirmar com os dados do piloto
 ORCAMENTO_ECRA = 300 * 1024  # RNF-16: 300 KB por ecrã depois da primeira carga
 # Guarda contra respostas que incham sem se notar (o orçamento global ainda passaria):
 ORCAMENTO_POR_KIXIKILA = 1024  # bytes de JSON por cartão do mercado
+POR_PAGINA, MAXIMO_POR_PAGINA = 30, 100  # `GET /kixikilas` (mercado/api.py)
+ORCAMENTO_PAGINA = POR_PAGINA * ORCAMENTO_POR_KIXIKILA  # ~30 KB por página do ecrã 07
 ECRA_07 = ("/api/v1/kixikilas", "/api/v1/me/capacidade", "/api/v1/me/notificacoes/nao-lidas")
 
 # Contribuições dentro das faixas de cada nível (parametros: terciário 10.000–100.000 Kz,
@@ -80,7 +86,8 @@ async def _mercado_cheio(api: httpx.AsyncClient, engine: AsyncEngine) -> list[uu
 async def test_tc24_respostas_do_ecra_principal_cabem_no_orcamento_de_3g(
     api: httpx.AsyncClient, engine: AsyncEngine, mensageiro: MensageiroMemoria
 ) -> None:
-    """TC-24: com 200 kixikilas publicadas, as respostas do ecrã 07 somam < 300 KB."""
+    """TC-24: com 200 kixikilas publicadas, as respostas do ecrã 07 (com a 1.ª página do
+    mercado) somam < 300 KB."""
     bancos = await _mercado_cheio(api, engine)
     analista = await operador(engine, Papel.BANCO_ANALISTA, bancos[0])
     participante: dict[str, Any] = await participante_com_sessao(api, mensageiro, bancos[0])
@@ -94,7 +101,8 @@ async def test_tc24_respostas_do_ecra_principal_cabem_no_orcamento_de_3g(
         medidas[caminho] = (r.num_bytes_downloaded, len(gzip.compress(r.content)))
         comprimida = r.headers.get("content-encoding", "não")
         if caminho.endswith("/kixikilas"):
-            assert len(r.json()) == KIXIKILAS_PUBLICADAS
+            assert len(r.json()["itens"]) == POR_PAGINA
+            assert r.json()["proximo_cursor"] is not None
 
     total = sum(sem for sem, _ in medidas.values())
     total_gzip = sum(com for _, com in medidas.values())
@@ -104,4 +112,12 @@ async def test_tc24_respostas_do_ecra_principal_cabem_no_orcamento_de_3g(
     print(f"TC-24 total do ecrã 07: {total / 1024:.1f} KB (gzip {total_gzip / 1024:.1f} KB)")
 
     assert total < ORCAMENTO_ECRA
-    assert medidas[ECRA_07[0]][0] / KIXIKILAS_PUBLICADAS < ORCAMENTO_POR_KIXIKILA
+    assert medidas[ECRA_07[0]][0] < ORCAMENTO_PAGINA
+    assert medidas[ECRA_07[0]][0] / POR_PAGINA < ORCAMENTO_POR_KIXIKILA
+
+    # O pior caso que um cliente pode pedir (limite=100) também cabe no orçamento do ecrã.
+    r = await api.get(ECRA_07[0], headers=cab(participante), params={"limite": MAXIMO_POR_PAGINA})
+    assert r.status_code == 200 and len(r.json()["itens"]) == MAXIMO_POR_PAGINA
+    print(f"TC-24 página de {MAXIMO_POR_PAGINA}: {r.num_bytes_downloaded / 1024:.1f} KB")
+    assert r.num_bytes_downloaded < ORCAMENTO_ECRA
+    assert r.num_bytes_downloaded / MAXIMO_POR_PAGINA < ORCAMENTO_POR_KIXIKILA

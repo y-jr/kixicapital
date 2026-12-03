@@ -34,6 +34,7 @@ import uuid
 from collections import deque
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from locust import FastHttpUser, between, events, task
 from locust.exception import StopUser
@@ -109,6 +110,7 @@ class Participante(FastHttpUser):
         eu = dados["utilizadores"][indice]
         self.cabecalhos = {"Authorization": f"Bearer {eu['access_token']}"}
         self.kixikilas: list[dict[str, Any]] = []
+        self.cursor_mercado: str | None = None
         self.nao_lidas: list[str] = []
         self.todas: list[str] = []
         self.candidatura: str | None = None
@@ -156,11 +158,24 @@ class Participante(FastHttpUser):
 
     @task(6)
     def mercado(self) -> None:
-        """Ecrã 07: a lista e a capacidade disponível (o que a app pede ao abrir)."""
-        lista = self._get("/kixikilas")
-        if lista is not None:
-            self.kixikilas = lista
+        """Ecrã 07: a 1.ª página do mercado (RNF-16, 30 por omissão) e a capacidade
+        disponível (o que a app pede ao abrir)."""
+        pagina = self._get("/kixikilas")
+        if pagina is not None:
+            self.kixikilas = pagina["itens"]
+            self.cursor_mercado = pagina["proximo_cursor"]
         self._get("/me/capacidade")
+
+    @task(2)
+    def mercado_seguinte(self) -> None:
+        """Ecrã 07, deslizar até ao fim: a página seguinte, pelo cursor."""
+        if self.cursor_mercado:
+            pagina = self._get(
+                f"/kixikilas?cursor={quote(self.cursor_mercado)}", "/kixikilas?cursor"
+            )
+            if pagina is not None:
+                self.kixikilas += pagina["itens"]
+                self.cursor_mercado = pagina["proximo_cursor"]
 
     @task(3)
     def detalhe(self) -> None:

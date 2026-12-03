@@ -9,12 +9,13 @@ escrevem auditoria e nunca fazem commit parcial de operações financeiras.
 import hashlib
 import re
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, or_, select, text, update
+from sqlalchemy import ColumnElement, exists, func, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from kixi.config import get_settings
@@ -49,6 +50,7 @@ __all__ = [
     "compromisso_global",
     "compromissos_globais",
     "concluir_participacoes",
+    "condicao_com_vaga_ou_minha",
     "contagens_do_banco",
     "decidir",
     "desistir",
@@ -140,6 +142,35 @@ async def ocupacao(session: AsyncSession, kixikila_ids: list[uuid.UUID]) -> dict
         .group_by(Participacao.kixikila_id)
     )
     return {kixikila: int(n) for kixikila, n in linhas.all()}
+
+
+def condicao_com_vaga_ou_minha(
+    utilizador_id: uuid.UUID,
+) -> Callable[[ColumnElement[uuid.UUID], ColumnElement[int]], ColumnElement[bool]]:
+    """RF-MKT-03 na consulta do mercado (para paginar, RNF-16): a kixikila tem vagas
+    (participações vivas < participantes) ou o utilizador já tem lá uma participação viva.
+    Recebe as colunas `id` e `participantes` da kixikila (o mercado não conhece este
+    módulo; é a API que junta os dois)."""
+
+    def condicao(
+        kixikila_id: ColumnElement[uuid.UUID], participantes: ColumnElement[int]
+    ) -> ColumnElement[bool]:
+        vivas = (
+            select(func.count())
+            .where(
+                Participacao.kixikila_id == kixikila_id,
+                Participacao.estado.in_(ESTADOS_VIVOS),
+            )
+            .scalar_subquery()
+        )
+        minha = exists().where(
+            Participacao.kixikila_id == kixikila_id,
+            Participacao.utilizador_id == utilizador_id,
+            Participacao.estado.in_(ESTADOS_VIVOS),
+        )
+        return or_(vivas < participantes, minha)
+
+    return condicao
 
 
 async def participacoes_vivas_de(

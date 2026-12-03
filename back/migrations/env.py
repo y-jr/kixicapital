@@ -47,6 +47,8 @@ TABELAS_MIGRADAS = frozenset(
         "notificacao",
         "preferencias_notificacao",
         "dispositivo",
+        # Pós-S6 — selos da auditoria (0012; as partições `auditoria_p*` ficam de fora)
+        "auditoria_selo",
     }
 )
 

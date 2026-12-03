@@ -12,11 +12,12 @@ e a compatibilidade são juntadas na API.
 import hashlib
 import secrets
 import uuid
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
+from sqlalchemy import ColumnElement, and_, false, or_, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from kixi.config import get_settings
@@ -40,7 +41,9 @@ __all__ = [
     "ESTADOS_COM_ORDEM",
     "DadosKixikila",
     "ErroNegocio",
+    "FiltroMercado",
     "Kixikila",
+    "PaginaMercado",
     "adiar",
     "ativar",
     "bloquear",
@@ -53,9 +56,9 @@ __all__ = [
     "hoje",
     "listar_admin",
     "listar_em_curso",
-    "listar_no_mercado",
     "obter",
     "obter_para_candidatura",
+    "pagina_do_mercado",
     "por_ids",
     "publicar",
     "reativar",
@@ -391,21 +394,73 @@ async def listar_admin(session: AsyncSession, estado: str | None = None) -> list
 # --- RF-MKT-03 a 05: mercado do participante ------------------------------------------------
 
 
-async def listar_no_mercado(
+# Condição SQL sobre as colunas (id, participantes) da kixikila, vinda de outro módulo.
+type CondicaoKixikila = Callable[
+    [ColumnElement[uuid.UUID], ColumnElement[int]], ColumnElement[bool]
+]
+
+
+@dataclass(frozen=True, slots=True)
+class FiltroMercado:
+    """Filtros do ecrã 07, todos aplicados na consulta, antes de paginar (RNF-16)."""
+
+    nivel: NivelMercado | None = None
+    banco_id: uuid.UUID | None = None
+    # "Só compatíveis" (RF-MKT-05), já resolvido por quem chama (elegibilidade): a maior
+    # contribuição compatível por nível; um nível ausente não tem nenhuma. None = sem filtro.
+    tetos: Mapping[NivelMercado, int] | None = None
+    # RF-MKT-03, de quem chama (candidaturas): com vagas ou com participação do utilizador.
+    visivel: CondicaoKixikila | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class PaginaMercado:
+    kixikilas: list[Kixikila]
+    # Chave da última kixikila da página, se houver mais: (data de início, id).
+    seguinte: tuple[date, uuid.UUID] | None
+
+
+async def pagina_do_mercado(
     session: AsyncSession,
-    nivel: NivelMercado | None = None,
-    banco_id: uuid.UUID | None = None,
-) -> list[Kixikila]:
-    """Publicadas e ainda dentro do prazo das candidaturas, pela data de início."""
+    filtro: FiltroMercado,
+    *,
+    limite: int,
+    depois_de: tuple[date, uuid.UUID] | None = None,
+) -> PaginaMercado:
+    """Publicadas e dentro do prazo das candidaturas, por (data de início, id): uma ordem
+    total e estável, para o cursor (keyset) não repetir nem saltar kixikilas. Os filtros
+    vão todos para o WHERE, por isso as páginas vêm cheias."""
     consulta = select(Kixikila).where(
         Kixikila.estado == "publicada", Kixikila.candidaturas_ate >= _hoje()
     )
-    if nivel is not None:
-        consulta = consulta.where(Kixikila.nivel == nivel.value)
-    if banco_id is not None:
-        consulta = consulta.where(Kixikila.banco_criador_id == banco_id)
-    consulta = consulta.order_by(Kixikila.data_inicio, Kixikila.referencia).limit(200)
-    return list((await session.scalars(consulta)).all())
+    if filtro.nivel is not None:
+        consulta = consulta.where(Kixikila.nivel == filtro.nivel.value)
+    if filtro.banco_id is not None:
+        consulta = consulta.where(Kixikila.banco_criador_id == filtro.banco_id)
+    if filtro.tetos is not None:
+        consulta = consulta.where(
+            or_(
+                false(),
+                *(
+                    and_(Kixikila.nivel == nivel.value, Kixikila.contribuicao_mensal <= teto)
+                    for nivel, teto in filtro.tetos.items()
+                ),
+            )
+        )
+    if filtro.visivel is not None:
+        consulta = consulta.where(filtro.visivel(Kixikila.id, Kixikila.participantes))
+    if depois_de is not None:
+        consulta = consulta.where(tuple_(Kixikila.data_inicio, Kixikila.id) > tuple_(*depois_de))
+    linhas = list(
+        (
+            await session.scalars(
+                consulta.order_by(Kixikila.data_inicio, Kixikila.id).limit(limite + 1)
+            )
+        ).all()
+    )
+    pagina = linhas[:limite]
+    seguinte = (pagina[-1].data_inicio, pagina[-1].id) if len(linhas) > limite else None
+    return PaginaMercado(pagina, seguinte)
 
 
 async def bloquear(session: AsyncSession, kixikila_id: uuid.UUID) -> Kixikila:

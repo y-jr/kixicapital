@@ -22,7 +22,12 @@ celery_app = Celery(
     "kixi",
     broker=settings.redis_url,
     backend=settings.redis_url,
-    include=["kixi.workers.tarefas", "kixi.workers.notificacoes", "kixi.workers.identidade"],
+    include=[
+        "kixi.workers.tarefas",
+        "kixi.workers.notificacoes",
+        "kixi.workers.identidade",
+        "kixi.workers.auditoria",
+    ],
 )
 celery_app.conf.update(
     timezone=settings.fuso_horario,
@@ -83,9 +88,17 @@ celery_app.conf.beat_schedule = {
         "task": "kixi.identidade.limpar_registos_pendentes",
         "schedule": crontab(minute=20),
     },
-    # TC-14: alerta em menos de 5 minutos.
+    # TC-14: alerta em menos de 5 minutos (de 2 em 2 min por omissão; a confirmar).
     "verificar-equilibrio": {
         "task": "kixi.razao.verificar_equilibrio",
+        "schedule": crontab(minute=f"*/{settings.balancete_intervalo_minutos}"),
+    },
+    # RNF-12: partições mensais da auditoria e selagem por hash encadeado (0012).
+    "manter-auditoria": {
+        "task": "kixi.auditoria.manter",
         "schedule": crontab(minute="*/5"),
     },
 }
+
+# RNF-14: métricas do worker (sinais do Celery e servidor HTTP no arranque do worker).
+from kixi.workers import metricas as _metricas  # noqa: E402, F401

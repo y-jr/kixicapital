@@ -110,6 +110,9 @@ def test_producao_exige_chaves_diferentes_de_32_bytes() -> None:
         chave_fila_gateway=fila,
         chave_fila_gateway_anterior=base64.b64encode(os.urandom(32)).decode(),
         contas_destino='{"KIXI": "004000001234567", "BAI": "004000009876543"}',
+        url_app="https://app.kixicapital.ao",
+        url_portal_banco="https://banco.kixicapital.ao",
+        url_backoffice="https://backoffice.kixicapital.ao",
         **chaves,
     )
 

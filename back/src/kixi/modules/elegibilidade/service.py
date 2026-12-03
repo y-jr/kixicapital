@@ -18,6 +18,7 @@ from kixi.modules.elegibilidade.domain import (
     ResultadoElegibilidade,
     capacidade,
     contribuicao_na_faixa,
+    tetos_de_contribuicao,
     verificar,
 )
 from kixi.modules.parametros.service import NivelMercado, parametros_financeiros
@@ -28,6 +29,7 @@ __all__ = [
     "capacidade_no_nivel",
     "capacidade_por_nivel",
     "contribuicao_na_faixa_do_nivel",
+    "tetos_compativeis",
     "verificar_candidatura",
 ]
 
@@ -75,3 +77,23 @@ def capacidade_por_nivel(
 
 def contribuicao_na_faixa_do_nivel(contribuicao: int, nivel: NivelMercado) -> bool:
     return contribuicao_na_faixa(contribuicao, nivel, parametros_financeiros())
+
+
+def tetos_compativeis(
+    *,
+    salario_validado: int | None,
+    compromisso_atual: int,
+    niveis_atuais: Collection[NivelMercado] = (),
+    incumprimento_reportado: bool = False,
+    taxa_anual_em_atraso: bool = False,
+) -> dict[NivelMercado, Centimos]:
+    """A maior contribuição compatível por nível (equivalente a `verificar_candidatura`),
+    para filtrar o mercado na consulta. Um nível ausente não tem nenhuma compatível."""
+    return tetos_de_contribuicao(
+        salario_validado=salario_validado,
+        compromisso_atual=compromisso_atual,
+        niveis_atuais=niveis_atuais,
+        taxa_anual_em_atraso=taxa_anual_em_atraso,
+        incumprimento_reportado=incumprimento_reportado,
+        parametros=parametros_financeiros(),
+    )

@@ -6,6 +6,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    Index,
     LargeBinary,
     SmallInteger,
     String,
@@ -63,6 +64,8 @@ class Kixikila(ComId, ComDatas, Base):
             "estado NOT IN ('ativa', 'suspensa', 'concluida') OR ativada_em IS NOT NULL",
             name="ativa_com_data",
         ),
+        # RNF-16: páginas do mercado por (data_inicio, id) dentro do estado (migração 0013).
+        Index("ix_kixikila_estado_inicio_id", "estado", "data_inicio", "id"),
     )
 
     # K-1029: gerada pela BD (sequência da migração 0005).

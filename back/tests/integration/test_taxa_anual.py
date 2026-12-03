@@ -290,7 +290,7 @@ async def test_tc15_taxa_anual_no_lote_bloqueio_e_desbloqueio(
         "taxa_anual_em_atraso",
     )
     compativeis = await api.get("/api/v1/kixikilas", headers=cab(p2), params={"compativeis": True})
-    assert compativeis.json() == []
+    assert compativeis.json() == {"itens": [], "proximo_cursor": None}
 
     # ... mas o ciclo em curso liquida na mesma (as participações em curso não são afetadas).
     await _liquidar_e_pagar(engine, fila, gateway, ciclo1, c["a"]["codigo"])

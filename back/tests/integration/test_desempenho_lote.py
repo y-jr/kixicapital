@@ -68,6 +68,11 @@ KZ = 100
 INSTRUCOES = 20_000
 POR_KIXIKILA = 6
 LIMITE_SEGUNDOS = 15 * 60  # RNF-02
+# Reexecução do job D−5 logo a seguir à geração (acks_late): nada a fazer, por isso tem de
+# ser rápida. Antes da leitura em conjunto (`clkc._ciclos_por_recobrar`) demorava ~100 s.
+LIMITE_REEXECUCAO_SEGUNDOS = 15
+# O balancete (TC-14) corre de 2 em 2 min: uma fração pequena desse intervalo.
+LIMITE_BALANCETE_SEGUNDOS = 10
 QUOTAS_BANCOS = (30, 25, 15, 12, 10, 8)
 NIVEIS = (
     (NivelMercado.TERCIARIO, 70),
@@ -289,7 +294,9 @@ async def test_tc22_lote_mensal_de_20000_instrucoes(engine: AsyncEngine, capsys:
 
     # Reexecutar o job (acks_late) não cria nada (RF-LIQ-06).
     antes = await _contar(engine)
+    inicio = time.perf_counter()
     de_novo = await correr(engine, liquidacao.gerar_lotes_cobranca, fila, d5)
+    reexecucao = time.perf_counter() - inicio
     assert (de_novo.contribuicoes, de_novo.lotes) == (0, [])
     assert await _contar(engine) == antes
 
@@ -351,9 +358,11 @@ async def test_tc22_lote_mensal_de_20000_instrucoes(engine: AsyncEngine, capsys:
         print(
             f"\nTC-22: {INSTRUCOES} instruções, {semente['kixikilas']} kixikilas, "
             f"{len(semente['bancos'])} bancos ({len(retidos)} lotes retidos para aprovação)\n"
-            f"{linhas}"
+            f"{linhas}\n"
+            f"  {'reexecucao D-5':<14} {reexecucao:8.1f} s (fora do total)"
         )
     assert tempos["total"] < LIMITE_SEGUNDOS, tempos
+    assert reexecucao < LIMITE_REEXECUCAO_SEGUNDOS, reexecucao
 
     # Reimportar o mesmo ficheiro (SHA-256) e um ficheiro novo com as mesmas referências, e
     # voltar a correr o job: nenhum movimento novo (RF-LIQ-06, TC-09).
@@ -392,3 +401,12 @@ async def test_tc22_lote_mensal_de_20000_instrucoes(engine: AsyncEngine, capsys:
     assert em_liquidacao == {"soma": -semente["total"], "contas": semente["kixikilas"]}
     assert estados == Counter({"reconciliado": semente["kixikilas"]})
     assert lotes_concluidos == len(semente["bancos"])
+
+    # TC-14 / RNF-14: o job do balancete (razão, FLG, exceções e métricas) corre de 2 em 2
+    # min; com o razão de um mês inteiro tem de custar pouco face a esse intervalo.
+    inicio = time.perf_counter()
+    assert (await correr(engine, liquidacao.verificar_balancete)).equilibrado
+    custo_balancete = time.perf_counter() - inicio
+    with capsys.disabled():
+        print(f"  {'balancete':<14} {custo_balancete:8.1f} s (job de 2 em 2 min)")
+    assert custo_balancete < LIMITE_BALANCETE_SEGUNDOS, custo_balancete

@@ -263,7 +263,11 @@ async def test_todas_as_tabelas_tem_trigger_de_auditoria_ativo(engine: AsyncEngi
                 JOIN pg_namespace n ON n.oid = c.relnamespace
                 CROSS JOIN (VALUES ('_auditoria'), ('_auditoria_truncate')) AS s(sufixo)
                 WHERE n.nspname = 'public' AND c.relkind = 'r'
-                  AND c.relname NOT IN ('auditoria', 'alembic_version')
+                  -- A auditoria (e as suas partições, 0012) e os selos dela são a própria
+                  -- auditoria: auditá-los criaria linhas novas por selar a cada selagem.
+                  AND c.relname NOT IN ('auditoria', 'auditoria_selo', 'alembic_version')
+                  AND NOT (c.relispartition
+                           AND pg_partition_root(c.oid) = 'auditoria'::regclass)
                   AND NOT EXISTS (
                       SELECT 1 FROM pg_trigger t
                       WHERE t.tgrelid = c.oid AND t.tgname = 'trg_' || c.relname || sufixo

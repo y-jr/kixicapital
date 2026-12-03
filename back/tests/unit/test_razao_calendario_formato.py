@@ -35,6 +35,23 @@ def test_transacao_desequilibrada_e_recusada() -> None:
         Transacao("x", "r", "k", (debito(FLG, 100), credito(RECEITA, 99)))
 
 
+def test_transacao_com_uma_linha_ou_linha_a_zero_e_recusada() -> None:
+    """Invariante 2: pelo menos 2 linhas, nenhuma a zero (débito > 0, crédito < 0)."""
+    with pytest.raises(TransacaoDesequilibrada, match="2 linhas"):
+        Transacao("x", "r", "k", (debito(FLG, 100),))
+    with pytest.raises(TransacaoDesequilibrada, match="zero"):
+        Transacao("x", "r", "k", (debito(FLG, 100), credito(RECEITA, 100), debito(FLG, 0)))
+
+
+def test_conta_de_tipo_desconhecido_conta_como_natureza_errada() -> None:
+    """Uma conta com um tipo que este código não conhece (ex.: de uma versão mais nova) não
+    parte o balancete: aparece com a natureza errada, para alguém ver."""
+    from kixi.modules.razao.service import SaldoConta
+
+    assert SaldoConta("flg_custodia", "flg_custodia", None, 100).natureza_certa
+    assert not SaldoConta("tipo_novo:x", "tipo_novo", "x", 100).natureza_certa
+
+
 def test_estorno_anula_a_transacao() -> None:
     t = Transacao("x", "r", "k1", (debito(FLG, 100), credito(RECEITA, 100)))
     assert all(v == 0 for v in saldos([t, t.estorno("k2")]).values())

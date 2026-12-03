@@ -13,6 +13,85 @@
 | `0009_taxa_anual` | S5 | `taxa_anual` (uma por utilizador e ano, CHECKs por estado), trigger `taxa_anual_proteger`, auditoria (RF-FAT-01, RF-FAT-02, regra 6.6) |
 | `0010_notificacoes` | S5 | `notificacao` (outbox transacional e caixa da app, chave única por evento, referência, destinatário e canal), `preferencias_notificacao` (ecrã 16), `dispositivo` (token de push cifrado); auditoria nas três (RF-NOT-01 a 03, Lei 22/11) |
 | `0011_revisao_notificacoes` | S5 | revisão de segurança: a auditoria da `notificacao` omite os `parametros` (M1: a retenção apaga de facto); `dispositivo.sessao_familia_id` (B1: o logout apaga o telemóvel) |
+| `0012_auditoria_particionada_e_selada` | pós-S6 | `auditoria` particionada por mês (RANGE de `em`, UTC) com DEFAULT de segurança; `kixi_auditoria_garantir_particoes`; `auditoria_selo` (cadeia de selos HMAC, só de acrescento) (RNF-12; revisão de segurança S0) |
+| `0014_selo_auditoria_endurecido` | pós-S6 | revisão de segurança da selagem: o trigger dos selos valida contra os dados reais (M2); `kixi_auditoria_transacoes_abertas()` para o papel `kixi_selador` (I1) |
+
+## Auditoria particionada e selada (0012)
+
+1. **Partição mensal** (`auditoria_pAAAA_MM`, meses em UTC; `auditoria_padrao` = DEFAULT). A
+   chave primária é `(id, em)`. Os triggers de linha do pai (`trg_auditoria_so_acrescento`)
+   clonam-se para cada partição, incluindo as futuras, com `ENABLE ALWAYS`; o de TRUNCATE é
+   por instrução e é criado em cada partição por `kixi_auditoria_particao`.
+2. **Partições à frente**: o job `kixi.auditoria.manter` (a cada 5 min) chama
+   `kixi_auditoria_garantir_particoes(meses)` (SECURITY DEFINER do dono; o `kixi_app` só tem
+   EXECUTE) com `ParametrosAuditoria.meses_particoes_futuras` (3). As partições novas pertencem
+   ao dono e não dão acesso a ninguém: a app lê pela `auditoria` (o PostgreSQL só verifica os
+   privilégios no pai).
+3. **DEFAULT de segurança**: só recebe linhas se faltar a partição do mês (ex.: `em` no
+   futuro distante, ou o job parado meses). O job conta-as (`kixi_auditoria_linhas_na_padrao`)
+   e regista um log CRITICAL. Correção (como dono): `DETACH` da DEFAULT, criar a partição do
+   mês, copiar as linhas, voltar a ligar a DEFAULT vazia.
+4. **Retenção de 10 anos** (RNF-12): nada se apaga. O job lista (log WARNING) as partições
+   cujo mês acabou há mais de 10 anos; desanexá-las (`ALTER TABLE auditoria DETACH PARTITION
+   …`, só o dono), arquivá-las (pg_dump, com os selos) e decidir o DROP é operação com quatro
+   olhos. Depois, `verificar-auditoria --desde N` começa no primeiro selo ainda presente.
+5. **Selagem** (`auditoria_selo`): blocos de até 10.000 linhas, por ordem de id (UUIDv7):
+   intervalo de ids, n.º de linhas, SHA-256 do bloco (serialização canónica em
+   `auditoria/domain.py`) e HMAC-SHA256 encadeado com o selo anterior, com a chave
+   `KIXI_CHAVE_SELO_AUDITORIA` (só no worker e na CLI). Só se selam linhas mais velhas que a
+   margem (120 s) e anteriores ao início da transação aberta mais antiga que já escreveu
+   (`pg_stat_activity`): uma transação em curso pode ainda fazer COMMIT de ids mais baixos.
+   Duas selagens em paralelo: advisory lock, a segunda desiste. O trigger
+   `kixi_auditoria_selo_encadear` só aceita o selo seguinte (número + 1, `hash_anterior` certo,
+   ids depois do último); UPDATE, DELETE e TRUNCATE são recusados.
+6. **Verificação**: `python -m kixi.cli verificar-auditoria` recalcula a cadeia e mostra o
+   primeiro bloco adulterado (saída 1). O hash do último selo vai para os logs da selagem
+   (âncora fora da BD): apagar os últimos selos só se deteta comparando com ela.
+7. `auditoria_selo` e as partições não têm trigger de auditoria (são a própria auditoria);
+   `test_todas_as_tabelas_tem_trigger_de_auditoria_ativo` exclui-as.
+
+### Revisão de segurança da selagem (0014)
+
+8. **Selos validados contra os dados** (M2 a): `kixi_auditoria_selo_encadear` (SECURITY
+   DEFINER) só aceita um selo cujo `id_inicio` é a primeira linha por selar, cujo `id_fim`
+   existe na `auditoria` e cujo `n_linhas` é a contagem real do intervalo. Um selo forjado a
+   acabar no fim do espaço dos UUID (que parava a selagem) é recusado.
+9. **Papel `kixi_selador`** (M2 b): só ele insere em `auditoria_selo` (o kixi_app só lê).
+   Tem SELECT na `auditoria` e nos selos, INSERT nos selos e EXECUTE em
+   `kixi_auditoria_transacoes_abertas()`; mais nada (`infra/postgres/permissoes.sql`,
+   `verificar-selador.sql`). O worker liga-se com `KIXI_DATABASE_URL_SELO`. **Tarefa de
+   devops** (superutilizador; no `10-papeis.sh` e, numa base existente, à mão):
+
+   ```sql
+   CREATE ROLE kixi_selador LOGIN PASSWORD :'senha_selador' CONNECTION LIMIT 3;
+   ALTER ROLE kixi_selador SET idle_in_transaction_session_timeout = '5min';
+   ALTER ROLE kixi_selador SET statement_timeout = '5min';
+   GRANT pg_read_all_stats TO kixi_owner;   -- I1: ver as transações de todos os papéis
+   ```
+
+   e acrescentar `kixi_selador` à linha TCP do `pg_hba` em `kixi-entrypoint.sh`. O
+   `permissoes.sql` dá-lhe CONNECT, USAGE e as permissões acima (e avisa se o papel faltar).
+10. **Chave e ligação só no worker** (M2 c): `KIXI_CHAVE_SELO_AUDITORIA`,
+    `KIXI_DATABASE_URL_SELO`, `KIXI_ANCORA_AUDITORIA_URL` e `KIXI_ANCORA_AUDITORIA_TOKEN` vão
+    num env_file só do worker/beat; a API arranca sem elas e não as usa.
+11. **Métricas** (M2 d, `kixi.workers.auditoria`): `kixi_auditoria_linhas_por_selar`,
+    `kixi_auditoria_ultimo_selo_timestamp_segundos`, `kixi_auditoria_linhas_na_padrao`,
+    `kixi_auditoria_ancora_falhas_total`. Alerta proposto: `kixi_auditoria_linhas_por_selar >
+    0 and time() - kixi_auditoria_ultimo_selo_timestamp_segundos > 900` durante 10 min;
+    `kixi_auditoria_linhas_na_padrao > 0`; `increase(kixi_auditoria_ancora_falhas_total[2h]) >
+    0`.
+12. **Âncora externa** (M3): no fim de cada selagem com selos novos, e uma vez por hora, o
+    worker faz POST JSON `{origem, versao_formato, numero, hash, selado_em, chave_id,
+    publicado_em}` para `KIXI_ANCORA_AUDITORIA_URL` (HTTPS; fora da VPS; nenhum dado da
+    auditoria). `verificar-auditoria --ancora NUMERO:HASH` falha se a cadeia não tiver esse
+    selo com esse hash (selos apagados ou cadeia refeita). Quem recebe a âncora tem de a
+    guardar fora do alcance de quem administra a VPS (ex.: bucket com object lock noutra conta).
+13. **Migrações e selagem** (I1): a selagem só sela linhas anteriores à transação aberta mais
+    antiga (pelo `pg_stat_activity`, visto pelo dono com `pg_read_all_stats`) e com mais de
+    120 s. Sem `pg_read_all_stats`, uma migração longa (ou um psql aberto) não é vista e uma
+    linha dela pode cair num intervalo já selado: falso alarme na verificação. **Parar o
+    beat (`kixi-scheduler`) durante as migrações** e voltar a ligá-lo no fim; o job regista um
+    aviso se o dono não vir todas as sessões.
 
 ## Regras que a BD garante (0009, taxa anual)
 

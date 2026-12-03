@@ -3,7 +3,7 @@
 import uuid
 from typing import Annotated, Any
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Request, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, Request, Response, status
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -12,7 +12,7 @@ from kixi.core.excecoes import ErroNegocio
 from kixi.core.rede import chave_ip_do_pedido
 from kixi.core.redis_cliente import get_redis, limitar
 from kixi.core.security import Papel, exige_papel
-from kixi.modules.identidade import service
+from kixi.modules.identidade import service, sessao_web
 from kixi.modules.identidade.schemas import (
     DesafioDoisFatores,
     DoisFatoresPedido,
@@ -26,7 +26,7 @@ from kixi.modules.identidade.schemas import (
     RecuperarPedido,
     RecuperarResposta,
     ReenvioResposta,
-    RefreshPedido,
+    RefreshPedidoOpcional,
     RegistoPedido,
     RegistoResposta,
     Tokens,
@@ -125,39 +125,137 @@ async def login(
     )
 
 
+async def _cliente_web(
+    request: Request,
+    x_kixi_cliente: Annotated[
+        str | None,
+        Header(
+            max_length=16,
+            description="`web` nas apps web: o refresh token vai e vem no cookie HttpOnly "
+            "`__Host-kixi_refresh` em vez do JSON, e o `Origin` é obrigatório (tem de ser a "
+            "própria origem da app). Ausente na app móvel.",
+        ),
+    ] = None,
+) -> frozenset[Papel] | None:
+    """Os papéis que a app web do pedido pode usar, com a origem verificada (CSRF e
+    separação das apps, A1 da revisão pós-S6); None na app móvel."""
+    if not sessao_web.e_cliente_web(x_kixi_cliente):
+        return None
+    return sessao_web.papeis_da_origem(request)
+
+
+# None = app móvel; senão, os papéis da app web de onde vem o pedido.
+ClienteWeb = Annotated[frozenset[Papel] | None, Depends(_cliente_web)]
+
+
+def _entregar(tokens: Tokens, response: Response, web: frozenset[Papel] | None) -> Tokens:
+    """Na web, o refresh token sai do JSON para o cookie HttpOnly. As respostas com tokens
+    nunca ficam em cache."""
+    response.headers["Cache-Control"] = "no-store"
+    if web is None:
+        return tokens
+    if tokens.refresh_token is None or tokens.sessao_expira_em is None:
+        raise RuntimeError("tokens sem refresh token ou sem prazo da sessão")
+    sessao_web.definir_cookie(response, tokens.refresh_token, tokens.sessao_expira_em)
+    # Sem o refresh token no JSON (fica a null por omissão no esquema).
+    return Tokens(
+        access_token=tokens.access_token,
+        token_type=tokens.token_type,
+        expira_em_segundos=tokens.expira_em_segundos,
+    )
+
+
+def _refresh_do_pedido(
+    request: Request, web: frozenset[Papel] | None, pedido: RefreshPedidoOpcional | None
+) -> str | None:
+    """Na web, só o cookie conta (o corpo é ignorado); na app móvel, só o corpo."""
+    if web is not None:
+        return sessao_web.ler_cookie(request)
+    if pedido is None or pedido.refresh_token is None:
+        raise ErroNegocio("dados_invalidos", "Falta o refresh_token.", status=422)
+    return pedido.refresh_token
+
+
 @router.post("/auth/2fa")
-async def concluir_login(pedido: DoisFatoresPedido, session: Sessao, redis: RedisDep) -> Tokens:
-    """RF-AUT-03: 2.º passo, código SMS. Devolve os tokens."""
-    return await service.concluir_login(session, redis, pedido.desafio_id, pedido.codigo)
+async def concluir_login(
+    pedido: DoisFatoresPedido, session: Sessao, redis: RedisDep, response: Response, web: ClienteWeb
+) -> Tokens:
+    """RF-AUT-03: 2.º passo, código SMS. Devolve os tokens (na web, o refresh em cookie).
+    Na web, só pela app do participante (A1)."""
+    if web is not None and Papel.PARTICIPANTE not in web:
+        raise ErroNegocio(
+            "origem_invalida", "Esta sessão não pertence a esta aplicação.", status=403
+        )
+    tokens = await service.concluir_login(session, redis, pedido.desafio_id, pedido.codigo)
+    return _entregar(tokens, response, web)
 
 
 @router.post("/auth/operador/login")
-async def login_operador(pedido: LoginOperadorPedido, session: Sessao, redis: RedisDep) -> Tokens:
+async def login_operador(
+    pedido: LoginOperadorPedido,
+    session: Sessao,
+    redis: RedisDep,
+    response: Response,
+    web: ClienteWeb,
+) -> Tokens:
     """RF-BKO-07, TC-19, mockup B01: e-mail, palavra-passe e TOTP. Caminho novo (não está
-    na secção 11)."""
+    na secção 11). O backoffice e o portal do banco são web: refresh em cookie, e cada um
+    só aceita os seus papéis (A1)."""
     p = parametros_autenticacao()
     await limitar(redis, f"login:{_ip_anonimo()}", p.login_max_pedidos_por_minuto_ip, 60)
-    return await service.login_operador(
+    tokens = await service.login_operador(
         session,
         redis,
         str(pedido.email),
         pedido.palavra_passe.get_secret_value(),
         pedido.codigo_totp,
+        papeis_permitidos=web,
     )
+    return _entregar(tokens, response, web)
 
 
 @router.post("/auth/refresh")
-async def renovar(pedido: RefreshPedido, session: Sessao, redis: RedisDep) -> Tokens:
-    """RNF-08: rotação do refresh token. Não exige o token de acesso (pode já ter expirado)."""
-    return await service.renovar_sessao(session, redis, pedido.refresh_token)
+async def renovar(
+    request: Request,
+    session: Sessao,
+    redis: RedisDep,
+    response: Response,
+    web: ClienteWeb,
+    pedido: RefreshPedidoOpcional | None = None,
+) -> Tokens:
+    """RNF-08: rotação do refresh token. Não exige o token de acesso (pode já ter expirado).
+    Na web (`X-Kixi-Cliente: web`), o token vem do cookie `__Host-kixi_refresh` e o novo
+    volta no cookie; uma sessão inválida (ou cookies repetidos) apaga-o; uma sessão de outra
+    app é recusada (403)."""
+    refresh = _refresh_do_pedido(request, web, pedido)
+    if refresh is None:
+        raise sessao_web.sessao_invalida()
+    try:
+        tokens = await service.renovar_sessao(session, redis, refresh, papeis_permitidos=web)
+    except ErroNegocio as exc:
+        if web is not None and exc.status == 401:
+            exc.cabecalhos["set-cookie"] = sessao_web.cabecalho_apagar()
+        raise
+    return _entregar(tokens, response, web)
 
 
 @router.post("/auth/sair", status_code=status.HTTP_204_NO_CONTENT)
-async def sair(pedido: RefreshPedido, session: Sessao, redis: RedisDep) -> Response:
+async def sair(
+    request: Request,
+    session: Sessao,
+    redis: RedisDep,
+    web: ClienteWeb,
+    pedido: RefreshPedidoOpcional | None = None,
+) -> Response:
     """Mockup 16, "Terminar sessão". Caminho novo (não está na secção 11). Os tokens de
-    acesso desta sessão deixam de valer logo."""
-    await service.terminar_sessao(session, redis, pedido.refresh_token)
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
+    acesso desta sessão deixam de valer logo. Na web, lê e apaga o cookie (Max-Age=0)."""
+    refresh = _refresh_do_pedido(request, web, pedido)
+    if refresh is not None:
+        await service.terminar_sessao(session, redis, refresh, papeis_permitidos=web)
+    resposta = Response(status_code=status.HTTP_204_NO_CONTENT)
+    if web is not None:
+        sessao_web.apagar_cookie(resposta)
+    return resposta
 
 
 @router.post("/auth/recuperar", status_code=status.HTTP_202_ACCEPTED)

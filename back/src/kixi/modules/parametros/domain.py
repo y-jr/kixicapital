@@ -308,6 +308,27 @@ class ParametrosRelatorios:
 PARAMETROS_RELATORIOS_PADRAO = ParametrosRelatorios()
 
 
+@dataclass(frozen=True, slots=True)
+class ParametrosAuditoria:
+    """Partição e selagem da auditoria (RNF-12; pendentes da revisão de segurança do S0)."""
+
+    versao: int = 1
+    # RNF-12: 10 anos. Desanexar as partições mais antigas é decisão operacional (nunca
+    # DELETE); o job só as lista.
+    retencao_anos: int = 10
+    # Partições mensais garantidas à frente do mês atual (a DEFAULT só apanha o imprevisto).
+    meses_particoes_futuras: int = 3
+    # Selagem por hash encadeado (HMAC): só se selam linhas com mais desta idade e anteriores
+    # à transação mais antiga ainda aberta (que pode ainda inserir ids mais baixos). Cobre as
+    # sessões de outros papéis, que o kixi_app não vê no pg_stat_activity. A confirmar.
+    margem_selagem_segundos: int = 120
+    linhas_por_bloco: int = 10_000
+    blocos_por_execucao: int = 50  # 500.000 linhas por execução, no máximo
+
+
+PARAMETROS_AUDITORIA_PADRAO = ParametrosAuditoria()
+
+
 def verificar_taxa_e_mandato(
     financeiros: ParametrosFinanceiros,
     ordem: ParametrosOrdem,

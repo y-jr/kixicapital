@@ -81,6 +81,13 @@ def test_rejeita_numero_de_participantes_invalido(n: int) -> None:
         calcular_liquidacao(kz(1000), ["A"] * n, banco_criador="A")
 
 
+@pytest.mark.parametrize("contribuicao", [0, -kz(1000)])
+def test_rejeita_contribuicao_nula_ou_negativa(contribuicao: int) -> None:
+    """Uma cabeça de zero ou negativa inverteria o sentido dos lançamentos (débito > 0)."""
+    with pytest.raises(ValueError, match="positiva"):
+        calcular_liquidacao(contribuicao, ["A", "B"], banco_criador="A")
+
+
 def test_ciclo_completo_fecha_contas_a_zero() -> None:
     """Secção 10.3, com o IVA: no fim, só ficam a receita, o IVA a pagar e a conta
     operacional; o FLG e as contas transitórias ficam a zero."""

@@ -19,6 +19,7 @@ dependencies = [
     "pyotp>=2.9",
     "httpx>=0.27",
     "structlog>=24.4",
+    "prometheus-client>=0.26.0",  # métricas de negócio do worker em /metrics (RNF-14)
     # Dependências indiretas com versões mínimas por segurança (pip-audit, revisão S3).
     "dnspython>=2.9.2",  # CVE-2026-128089 (via email-validator)
     "opentelemetry-api>=1.45.2",  # CVE-2026-126360 (via fastapi)
@@ -112,6 +113,7 @@ source_modules = [
     "kixi.modules.faturacao.domain",
     "kixi.modules.notificacoes.domain",
     "kixi.modules.relatorios.domain",
+    "kixi.modules.auditoria.domain",
 ]
 forbidden_modules = ["fastapi", "sqlalchemy", "celery", "redis"]
 

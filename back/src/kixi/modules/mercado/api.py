@@ -10,10 +10,11 @@ from fastapi import APIRouter, Depends, Query, status
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from kixi.core import cursor
 from kixi.core.db import get_session
 from kixi.core.security import Papel, exige_papel
 from kixi.modules.candidaturas import service as candidaturas
-from kixi.modules.elegibilidade.service import verificar_candidatura
+from kixi.modules.elegibilidade.service import tetos_compativeis, verificar_candidatura
 from kixi.modules.faturacao import service as faturacao
 from kixi.modules.identidade.service import nomes_dos_participantes
 from kixi.modules.liquidacao.service import (
@@ -105,6 +106,29 @@ async def _resumos(
     return resumos
 
 
+class PaginaKixikilas(BaseModel):
+    """RNF-16: o mercado vem por páginas. `proximo_cursor` é o cursor opaco da página seguinte
+    (a passar em `cursor`), ou null na última."""
+
+    itens: list[KixikilaResumo]
+    proximo_cursor: str | None
+
+
+# Tamanho da página do ecrã 07 (técnico, não é uma regra de negócio): 30 cartões ficam bem
+# abaixo dos 300 KB do RNF-16 (TC-24).
+_POR_PAGINA = 30
+_MAXIMO_POR_PAGINA = 100
+_CONTEXTO_CURSOR = "mercado"
+
+
+def _ler_cursor(texto: str) -> tuple[date, UUID]:
+    data, ident = cursor.ler(_CONTEXTO_CURSOR, texto, 2)
+    try:
+        return date.fromisoformat(data), UUID(ident)
+    except ValueError:
+        raise service.ErroNegocio("cursor_invalido", "Cursor inválido.", status=400) from None
+
+
 @router.get("/kixikilas")
 async def listar(
     user: Participante,
@@ -112,16 +136,45 @@ async def listar(
     nivel: NivelMercado | None = None,
     banco: UUID | None = None,
     compativeis: bool = Query(False),
-) -> list[KixikilaResumo]:
-    """RF-MKT-03/04/05 (ecrãs 07 e 19): publicadas com vagas, com o motivo quando não é
-    compatível. Sem validação, tudo aparece bloqueado (`sem_salario_validado`, a confirmar)."""
-    kixikilas = await service.listar_no_mercado(session, nivel, banco)
-    resumos = await _resumos(session, uuid.UUID(user["sub"]), kixikilas)
-    return [
-        r
-        for r in resumos
-        if (r.vagas > 0 or r.minha_candidatura) and (r.compativel or not compativeis)
-    ]
+    limite: Annotated[int, Query(ge=1, le=_MAXIMO_POR_PAGINA)] = _POR_PAGINA,
+    cursor_pagina: Annotated[str | None, Query(alias="cursor", max_length=200)] = None,
+) -> PaginaKixikilas:
+    """RF-MKT-03/04/05 (ecrãs 07 e 19): publicadas com vagas (ou onde já tens candidatura),
+    com o motivo quando não é compatível, por páginas (RNF-16). Os filtros aplicam-se antes
+    de paginar. Sem validação, tudo aparece bloqueado (`sem_salario_validado`, a
+    confirmar)."""
+    utilizador_id = uuid.UUID(user["sub"])
+    tetos = None
+    if compativeis:
+        compromisso = await candidaturas.compromisso_global(session, utilizador_id)
+        tetos = tetos_compativeis(
+            salario_validado=await salario_validado_vigente(session, utilizador_id),
+            compromisso_atual=compromisso.total,
+            niveis_atuais=compromisso.niveis,
+            incumprimento_reportado=bool(
+                await utilizadores_com_incumprimento(session, {utilizador_id})
+            ),
+            taxa_anual_em_atraso=await faturacao.taxa_anual_em_atraso(session, utilizador_id),
+        )
+    pagina = await service.pagina_do_mercado(
+        session,
+        service.FiltroMercado(
+            nivel=nivel,
+            banco_id=banco,
+            tetos=tetos,
+            visivel=candidaturas.condicao_com_vaga_ou_minha(utilizador_id),
+        ),
+        limite=limite,
+        depois_de=_ler_cursor(cursor_pagina) if cursor_pagina else None,
+    )
+    return PaginaKixikilas(
+        itens=await _resumos(session, utilizador_id, pagina.kixikilas),
+        proximo_cursor=None
+        if pagina.seguinte is None
+        else cursor.codificar(
+            _CONTEXTO_CURSOR, [pagina.seguinte[0].isoformat(), str(pagina.seguinte[1])]
+        ),
+    )
 
 
 @router.get("/kixikilas/{kixikila_id}")
