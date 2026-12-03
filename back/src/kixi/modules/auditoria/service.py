@@ -174,9 +174,16 @@ async def garantir_particoes(
 # mesmo número; a segunda desiste em vez de esperar.
 _TRINCO_SELO = int.from_bytes(b"kixiselo", "big")
 
-_SQL_LINHAS = (
+# SQL literal (sem montagem em tempo de execução): os valores vão sempre como parâmetros.
+_SQL_A_SELAR = text(
     "SELECT id, ator, acao, entidade, entidade_id, antes::text AS antes,"
     " depois::text AS depois, ip::text AS ip, id_correlacao, em FROM auditoria"
+    " WHERE id > :depois AND id < :limite ORDER BY id LIMIT :n"
+)
+_SQL_DO_SELO = text(
+    "SELECT id, ator, acao, entidade, entidade_id, antes::text AS antes,"
+    " depois::text AS depois, ip::text AS ip, id_correlacao, em FROM auditoria"
+    " WHERE id > :depois AND id <= :fim ORDER BY id"
 )
 
 
@@ -303,7 +310,7 @@ async def selar(
         linhas = [
             _linha(r)
             for r in await session.execute(
-                text(f"{_SQL_LINHAS} WHERE id > :depois AND id < :limite ORDER BY id LIMIT :n"),
+                _SQL_A_SELAR,
                 {"depois": depois, "limite": limite, "n": parametros.linhas_por_bloco},
             )
         ]
@@ -407,7 +414,7 @@ async def verificar(
         linhas = [
             _linha(r)
             for r in await session.execute(
-                text(f"{_SQL_LINHAS} WHERE id > :depois AND id <= :fim ORDER BY id"),
+                _SQL_DO_SELO,
                 {"depois": depois, "fim": selo.id_fim},
             )
         ]

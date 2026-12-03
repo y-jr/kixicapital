@@ -144,3 +144,8 @@ name = "O gateway bancário não importa o backend (fala por fila)"
 type = "forbidden"
 source_modules = ["kixi_bank_gateway"]
 forbidden_modules = ["kixi"]
+
+[tool.coverage.run]
+# O SQLAlchemy assíncrono corre o código das sessões dentro de greenlets: sem isto, no
+# Python 3.12 (CI e imagens) o coverage não segue esse código e a cobertura cai ~10 pontos.
+concurrency = ["greenlet", "thread"]
