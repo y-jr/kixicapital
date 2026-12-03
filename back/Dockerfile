@@ -76,5 +76,7 @@ EXPOSE 8000
 # - KIXI_WEB_KEEPALIVE (75 s) tem de ser MAIOR do que o keepalive do Caddy para o upstream
 #   (30 s, infra/caddy/Caddyfile): senão o Uvicorn fecha ligações que o Caddy ainda reutiliza
 #   e saem 502 esporádicos.
+# --no-access-log: o log de acesso é o do Caddy (JSON, sem query string nem credenciais);
+# o do Uvicorn repetia cada pedido com a query string (revisão de segurança pós-S6, M2.3).
 ENV FORWARDED_ALLOW_IPS=127.0.0.1 KIXI_WEB_WORKERS=4 KIXI_WEB_KEEPALIVE=75
-CMD ["sh", "-c", "exec uvicorn kixi.main:app --host 0.0.0.0 --port 8000 --proxy-headers --workers \"$KIXI_WEB_WORKERS\" --timeout-keep-alive \"$KIXI_WEB_KEEPALIVE\""]
+CMD ["sh", "-c", "exec uvicorn kixi.main:app --host 0.0.0.0 --port 8000 --proxy-headers --workers \"$KIXI_WEB_WORKERS\" --timeout-keep-alive \"$KIXI_WEB_KEEPALIVE\" --no-access-log"]

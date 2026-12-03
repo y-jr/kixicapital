@@ -27,7 +27,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from kixi.config import get_settings
-from kixi.core.cifra import cifrar, comparar, decifrar, hash_pesquisa
+from kixi.core.cifra import CampoCifrado, cifrar, comparar, decifrar, hash_pesquisa
 from kixi.core.contexto import definir_ator
 from kixi.core.db import sincronizar_contexto, uuid7
 from kixi.core.errors import ErroNegocio
@@ -60,6 +60,7 @@ from kixi.modules.onboarding.service import (
 from kixi.modules.parametros.service import ParametrosAutenticacao, parametros_autenticacao
 
 __all__ = [
+    "CAMPOS_CIFRADOS",
     "Contactos",
     "DadosParticipante",
     "ResumoParticipante",
@@ -104,6 +105,21 @@ OTP_LOGIN = "login_2fa"
 OTP_RECUPERAR = "recuperar_palavra_passe"
 OTP_CONFIRMAR = "confirmar_operacao"  # step-up: assinar o mandato (revisão S3)
 _FINALIDADES_SMS = frozenset({OTP_TELEFONE, OTP_LOGIN, OTP_RECUPERAR, OTP_CONFIRMAR})
+
+# Nomes dos campos no dado associado da cifra (core/cifra.py, RNF-07).
+CAMPO_BI = "utilizador.bi"
+CAMPO_NIF = "utilizador.nif"
+CAMPO_TOTP_UTILIZADOR = "utilizador.totp"  # coluna ainda sem uso (sempre NULL)
+CAMPO_CONTA = "conta_bancaria.numero"
+CAMPO_TOTP_OPERADOR = "operador.totp"
+# As colunas cifradas do módulo, para `python -m kixi.cli recifrar-campos`.
+CAMPOS_CIFRADOS = (
+    CampoCifrado("utilizador", "bi_cifrado", CAMPO_BI),
+    CampoCifrado("utilizador", "nif_cifrado", CAMPO_NIF),
+    CampoCifrado("utilizador", "totp_segredo_cifrado", CAMPO_TOTP_UTILIZADOR),
+    CampoCifrado("conta_bancaria", "numero_cifrado", CAMPO_CONTA),
+    CampoCifrado("operador", "totp_segredo_cifrado", CAMPO_TOTP_OPERADOR),
+)
 
 
 def _agora() -> datetime:
@@ -214,12 +230,15 @@ async def registar(
             reenviar_em_segundos=p.otp_reenvio_segundos,
         )
 
+    # O id nasce aqui e não no flush: entra no dado associado da cifra (RNF-07).
+    utilizador_id = uuid7()
     utilizador = Utilizador(
+        id=utilizador_id,
         nome_completo=pedido.nome_completo.strip(),
         data_nascimento=pedido.data_nascimento,
-        bi_cifrado=cifrar(bi, "utilizador.bi"),
+        bi_cifrado=cifrar(bi, CAMPO_BI, id_linha=utilizador_id),
         bi_hash=bi_hash,
-        nif_cifrado=cifrar(nif, "utilizador.nif"),
+        nif_cifrado=cifrar(nif, CAMPO_NIF, id_linha=utilizador_id),
         telefone=telefone,
         email=email,
         hash_palavra_passe=hash_pp,
@@ -233,10 +252,12 @@ async def registar(
     async with com_acao(session, "registar_participante"):
         session.add(utilizador)
         await session.flush()
+        conta_id = uuid7()
         conta_bancaria = ContaBancaria(
+            id=conta_id,
             utilizador_id=utilizador.id,
             banco_id=pedido.banco_id,
-            numero_cifrado=cifrar(conta, "conta_bancaria.numero"),
+            numero_cifrado=cifrar(conta, CAMPO_CONTA, id_linha=conta_id),
             numero_hash=hash_pesquisa(conta, "conta"),
             principal=True,
         )
@@ -874,7 +895,7 @@ async def login_operador(
         raise await _falha_desconhecido(session, redis, "o", email, p)
     await _verificar_bloqueio(redis, operador)
 
-    segredo = decifrar(operador.totp_segredo_cifrado, "operador.totp")
+    segredo = decifrar(operador.totp_segredo_cifrado, CAMPO_TOTP_OPERADOR, id_linha=operador.id)
     palavra_passe_certa = await verificar_palavra_passe_async(
         operador.hash_palavra_passe, palavra_passe
     )
@@ -941,7 +962,8 @@ async def confirmar_totp_operador(
     if operador is None or not operador.ativo:
         raise ErroNegocio("sem_permissao", "Operador inativo.", status=403)
     await _verificar_bloqueio(redis, operador)
-    passo = _passo_totp(decifrar(operador.totp_segredo_cifrado, "operador.totp"), codigo_totp)
+    segredo = decifrar(operador.totp_segredo_cifrado, CAMPO_TOTP_OPERADOR, id_linha=operador.id)
+    passo = _passo_totp(segredo, codigo_totp)
     if passo is None or not await _passo_totp_novo(redis, operador.id, passo):
         if bloqueio := await _registar_falha(session, redis, operador, p):
             raise bloqueio
@@ -974,13 +996,15 @@ async def criar_operador(
     domain.validar_palavra_passe(palavra_passe, p.palavra_passe_min, p.palavra_passe_max, email)
 
     segredo = pyotp.random_base32()
+    operador_id = uuid7()  # antes do flush: entra no dado associado da cifra
     operador = Operador(
+        id=operador_id,
         nome=nome.strip(),
         email=email,
         papel=papel.value,
         banco_id=banco_id,
         hash_palavra_passe=await hash_palavra_passe_async(palavra_passe),
-        totp_segredo_cifrado=cifrar(segredo, "operador.totp"),
+        totp_segredo_cifrado=cifrar(segredo, CAMPO_TOTP_OPERADOR, id_linha=operador_id),
         ativo=True,
         tentativas_falhadas=0,
     )
@@ -1133,10 +1157,14 @@ async def resumos_participantes(
             continue
         resumos[utilizador_id] = ResumoParticipante(
             nome_completo=u.nome_completo,
-            bi_mascarado=mascarar_bi(decifrar(u.bi_cifrado, "utilizador.bi")),
-            conta_mascarada=mascarar_conta(decifrar(c.numero_cifrado, "conta_bancaria.numero")),
+            bi_mascarado=mascarar_bi(decifrar(u.bi_cifrado, CAMPO_BI, id_linha=u.id)),
+            conta_mascarada=mascarar_conta(_numero(c)),
         )
     return resumos
+
+
+def _numero(conta: ContaBancaria) -> str:
+    return decifrar(conta.numero_cifrado, CAMPO_CONTA, id_linha=conta.id)
 
 
 async def dados_completos(
@@ -1153,9 +1181,9 @@ async def dados_completos(
     return DadosParticipante(
         nome_completo=u.nome_completo,
         data_nascimento=u.data_nascimento,
-        bilhete_identidade=decifrar(u.bi_cifrado, "utilizador.bi"),
-        nif=decifrar(u.nif_cifrado, "utilizador.nif"),
-        numero_conta=decifrar(c.numero_cifrado, "conta_bancaria.numero"),
+        bilhete_identidade=decifrar(u.bi_cifrado, CAMPO_BI, id_linha=u.id),
+        nif=decifrar(u.nif_cifrado, CAMPO_NIF, id_linha=u.id),
+        numero_conta=_numero(c),
     )
 
 
@@ -1185,9 +1213,7 @@ async def conta_principal_mascarada(session: AsyncSession, utilizador_id: uuid.U
             ContaBancaria.utilizador_id == utilizador_id, ContaBancaria.principal.is_(True)
         )
     )
-    return (
-        mascarar_conta(decifrar(conta.numero_cifrado, "conta_bancaria.numero")) if conta else None
-    )
+    return mascarar_conta(_numero(conta)) if conta else None
 
 
 # --- Contas para as instruções da CLKC (RF-LIQ-01, 03) ----------------------------------------
@@ -1223,7 +1249,7 @@ async def numeros_de_conta(
     if not conta_ids:
         return {}
     contas = await session.scalars(select(ContaBancaria).where(ContaBancaria.id.in_(conta_ids)))
-    return {c.id: decifrar(c.numero_cifrado, "conta_bancaria.numero") for c in contas}
+    return {c.id: _numero(c) for c in contas}
 
 
 async def contas_mascaradas(

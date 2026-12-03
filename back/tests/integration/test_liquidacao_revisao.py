@@ -279,10 +279,10 @@ async def test_m2_a_cobranca_usa_a_conta_do_mandato(
                 " numero_hash, principal) VALUES (:id, :u, :b, :n, :h, true)"
             ),
             {
-                "id": uuid7(),
+                "id": (conta_id := uuid7()),
                 "u": p["id"],
                 "b": cenario["a"]["id"],
-                "n": cifrar("99990000111122223", "conta_bancaria.numero"),
+                "n": cifrar("99990000111122223", "conta_bancaria.numero", id_linha=conta_id),
                 "h": hash_pesquisa("99990000111122223", "conta_bancaria.numero"),
             },
         )

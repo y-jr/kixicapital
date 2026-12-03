@@ -21,7 +21,7 @@ from sqlalchemy import ColumnElement, and_, false, or_, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from kixi.config import get_settings
-from kixi.core.cifra import cifrar, decifrar
+from kixi.core.cifra import CampoCifrado, cifrar, decifrar
 from kixi.core.db import em_blocos
 from kixi.core.excecoes import ErroNegocio
 from kixi.core.money import formatar_kz
@@ -38,6 +38,7 @@ from kixi.modules.parametros.service import (
 )
 
 __all__ = [
+    "CAMPOS_CIFRADOS",
     "ESTADOS_COM_ORDEM",
     "DadosKixikila",
     "ErroNegocio",
@@ -70,6 +71,17 @@ __all__ = [
 # Com a ordem definida, só depois de passar o prazo dos mandatos (revisão de segurança S3).
 ESTADOS_CANCELAVEIS = ("rascunho", "publicada", "completa")
 _CAMPO_SEGREDO = "kixikila.segredo_sorteio"
+# Para `python -m kixi.cli recifrar-campos`: o trigger `trg_kixikila_sorteio` (0006/0007)
+# recusa mudar o segredo depois da publicação; o comando desliga-o só na sua transação
+# (o compromisso, SHA-256 do segredo, continua imutável e é verificado no sorteio).
+CAMPOS_CIFRADOS = (
+    CampoCifrado(
+        "kixikila",
+        "segredo_sorteio_cifrado",
+        _CAMPO_SEGREDO,
+        gatilhos_a_suspender=("trg_kixikila_sorteio",),
+    ),
+)
 # Com a ordem sorteada (RF-ORD-01): posições e calendário fixos.
 ESTADOS_COM_ORDEM = ("ordem_definida", "ativa", "suspensa", "concluida")
 
@@ -109,7 +121,7 @@ def segredo_do_sorteio(kixikila: Kixikila) -> str:
     """O segredo do compromisso (regra 6.4): para o sorteio e, depois dele, para o O04."""
     if kixikila.segredo_sorteio_cifrado is None:
         raise ErroNegocio("sem_compromisso", "A kixikila não tem compromisso de sorteio.", 409)
-    return decifrar(kixikila.segredo_sorteio_cifrado, _CAMPO_SEGREDO)
+    return decifrar(kixikila.segredo_sorteio_cifrado, _CAMPO_SEGREDO, id_linha=kixikila.id)
 
 
 def _validar_datas(candidaturas_ate: date, data_inicio: date, dia_salario: int) -> None:
@@ -220,7 +232,7 @@ async def publicar(
         kixikila.estado = "publicada"
         kixikila.publicada_por = operador_id
         kixikila.compromisso_sorteio = hashlib.sha256(bytes.fromhex(segredo)).hexdigest()
-        kixikila.segredo_sorteio_cifrado = cifrar(segredo, _CAMPO_SEGREDO)
+        kixikila.segredo_sorteio_cifrado = cifrar(segredo, _CAMPO_SEGREDO, id_linha=kixikila.id)
     # Ecrã 16, "Alertas de novas kixikilas": só a quem o ligou (opt-in), na mesma transação.
     await notificacoes.notificar_interessados(
         session,

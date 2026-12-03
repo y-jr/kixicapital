@@ -139,8 +139,6 @@ async def _semear(engine: AsyncEngine) -> dict[str, Any]:
     ciclos: list[dict[str, Any]] = []
     por_banco: Counter[uuid.UUID] = Counter()
     total_por_banco: Counter[uuid.UUID] = Counter()
-    bi_cifrado = cifrar("000000000LA000", "utilizador.bi")  # nunca se decifra neste fluxo
-    nif_cifrado = cifrar("5400000000", "utilizador.nif")
     n = 0
     for tamanho in tamanhos:
         nivel, contribuicao = _contribuicao(sorte)
@@ -156,9 +154,9 @@ async def _semear(engine: AsyncEngine) -> dict[str, Any]:
                     "id": utilizador_id,
                     "nome_completo": f"Participante {n}",
                     "data_nascimento": date(1990, 1, 1),
-                    "bi_cifrado": bi_cifrado,
+                    "bi_cifrado": cifrar("000000000LA000", "utilizador.bi", id_linha=utilizador_id),
                     "bi_hash": hash_pesquisa(f"{n:09d}LA042", "bi"),
-                    "nif_cifrado": nif_cifrado,
+                    "nif_cifrado": cifrar("5400000000", "utilizador.nif", id_linha=utilizador_id),
                     "telefone": f"+2449{n:08d}",
                     "email": f"p{n}@desempenho.ao",
                     "hash_palavra_passe": "x",
@@ -175,7 +173,7 @@ async def _semear(engine: AsyncEngine) -> dict[str, Any]:
                     "id": conta_id,
                     "utilizador_id": utilizador_id,
                     "banco_id": banco["id"],
-                    "numero_cifrado": cifrar(numero, "conta_bancaria.numero"),
+                    "numero_cifrado": cifrar(numero, "conta_bancaria.numero", id_linha=conta_id),
                     "numero_hash": hash_pesquisa(numero, "conta"),
                 }
             )

@@ -35,7 +35,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from kixi.core.cifra import cifrar, hash_pesquisa
+from kixi.core.cifra import CampoCifrado, cifrar, hash_pesquisa
 from kixi.core.excecoes import ErroNegocio
 from kixi.core.ids import uuid7
 from kixi.modules.auditoria.service import com_acao
@@ -75,7 +75,11 @@ from kixi.modules.parametros.service import parametros_notificacoes
 if TYPE_CHECKING:
     from kixi.modules.notificacoes.envio import ResultadoEnvio
 
+# A coluna cifrada do módulo, para `python -m kixi.cli recifrar-campos`.
+CAMPOS_CIFRADOS = (CampoCifrado("dispositivo", "token_cifrado", CAMPO_CIFRA),)
+
 __all__ = [
+    "CAMPOS_CIFRADOS",
     "MODELOS",
     "Canal",
     "CanalIndisponivel",
@@ -527,11 +531,13 @@ async def registar_dispositivo(
                 existente.sessao_familia_id = sessao_familia_id
             await session.commit()
         return DispositivoRegistado(existente.id, existente.plataforma, existente.criado_em)
+    dispositivo_id = uuid7()  # antes do flush: entra no dado associado da cifra
     async with com_acao(session, "registar_dispositivo"):
         dispositivo = Dispositivo(
+            id=dispositivo_id,
             utilizador_id=utilizador_id,
             plataforma=plataforma,
-            token_cifrado=cifrar(token, CAMPO_CIFRA),
+            token_cifrado=cifrar(token, CAMPO_CIFRA, id_linha=dispositivo_id),
             token_hash=chave,
             sessao_familia_id=sessao_familia_id,
         )

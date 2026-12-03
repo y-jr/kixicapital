@@ -53,10 +53,10 @@ async def test_registo_cifra_os_dados_e_envia_codigo_e_ligacao(
     assert u["email"] == pedido["email"].lower()
     assert u["data_nascimento"] == date(1990, 5, 17)
     # RNF-07: BI e NIF cifrados, pesquisáveis só por HMAC.
-    assert decifrar(u["bi_cifrado"], "utilizador.bi") == bi
+    assert decifrar(u["bi_cifrado"], "utilizador.bi", id_linha=u["id"]) == bi
     assert bi.encode() not in u["bi_cifrado"]
     assert u["bi_hash"] == hash_pesquisa(bi, "bi")
-    assert decifrar(u["nif_cifrado"], "utilizador.nif") == pedido["nif"]
+    assert decifrar(u["nif_cifrado"], "utilizador.nif", id_linha=u["id"]) == pedido["nif"]
     assert u["hash_palavra_passe"].startswith("$argon2id$")
     # RF-AUT-06: versão e data de cada consentimento.
     assert u["termos_versao"] == "1.0"
@@ -71,7 +71,7 @@ async def test_registo_cifra_os_dados_e_envia_codigo_e_ligacao(
             )
         ).one()
     numero = re.sub(r"\D", "", pedido["numero_conta"])[2:]  # sem o "06" do AO06
-    assert decifrar(conta.numero_cifrado, "conta_bancaria.numero") == numero
+    assert decifrar(conta.numero_cifrado, "conta_bancaria.numero", id_linha=conta.id) == numero
 
     canais = sorted(m.canal for m in mensageiro.enviadas)
     assert canais == ["email", "sms"]

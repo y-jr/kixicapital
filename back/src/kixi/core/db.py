@@ -4,7 +4,12 @@ from datetime import datetime
 from typing import Any, ClassVar
 
 from sqlalchemy import BigInteger, Connection, DateTime, MetaData, event, func, text
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, SessionTransaction, mapped_column
 
 from kixi.config import get_settings
@@ -17,6 +22,7 @@ __all__ = [
     "ComId",
     "SessaoKixi",
     "SessionLocal",
+    "criar_motor",
     "get_session",
     "sincronizar_contexto",
     "uuid7",
@@ -85,8 +91,15 @@ def _ao_comecar(session: Session, transaction: SessionTransaction, connection: C
     passar_contexto_a_bd(connection)
 
 
+def criar_motor(url: str, **opcoes: Any) -> AsyncEngine:
+    """Todos os motores do backend passam por aqui. `hide_parameters`: as exceções do
+    SQLAlchemy (e os logs que as mostram) não levam `[parameters: ...]`, que teriam nomes,
+    telefones, e-mails ou cifrados (revisão de segurança pós-S6, M2.2; RNF-13)."""
+    return create_async_engine(url, hide_parameters=True, **opcoes)
+
+
 _cfg = get_settings()
-engine = create_async_engine(
+engine = criar_motor(
     _cfg.database_url,
     pool_pre_ping=True,
     pool_size=_cfg.db_pool_size,

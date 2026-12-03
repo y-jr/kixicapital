@@ -422,7 +422,8 @@ async def test_segredo_totp_cifrado(engine: AsyncEngine, operador: dict[str, Any
         cifrado = await conn.scalar(
             text("SELECT totp_segredo_cifrado FROM operador WHERE id = :id"), {"id": operador["id"]}
         )
-    assert decifrar(cifrado, "operador.totp") == operador["totp"].secret
+    segredo = decifrar(cifrado, "operador.totp", id_linha=uuid.UUID(operador["id"]))
+    assert segredo == operador["totp"].secret
     assert operador["totp"].secret.encode() not in cifrado
 
 
