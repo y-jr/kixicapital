@@ -1,10 +1,14 @@
 """TC-03 e regra 6.3: G + c ≤ min(L) × S."""
 
+from hypothesis import given
+from hypothesis import strategies as st
+
 from kixi.core.money import kz
 from kixi.modules.elegibilidade.domain import (
     MotivoRecusa,
     contribuicao_na_faixa,
     limite_aplicavel,
+    tetos_de_contribuicao,
     verificar,
 )
 from kixi.modules.parametros.domain import NivelMercado
@@ -93,3 +97,53 @@ def test_incumprimento_reportado_bloqueia() -> None:
         incumprimento_reportado=True,
     )
     assert r.motivo is MotivoRecusa.INCUMPRIMENTO_REPORTADO
+
+
+# --- RNF-16: o filtro "compatíveis" do mercado vai para a consulta -----------------------------
+
+
+@given(
+    salario=st.one_of(st.none(), st.integers(min_value=-1, max_value=kz(5_000_000))),
+    compromisso=st.integers(min_value=0, max_value=kz(3_000_000)),
+    contribuicao=st.integers(min_value=1, max_value=kz(3_000_000)),
+    nivel=st.sampled_from(list(NivelMercado)),
+    niveis_atuais=st.frozensets(st.sampled_from(list(NivelMercado))),
+    taxa=st.booleans(),
+    incumprimento=st.booleans(),
+)
+def test_tetos_equivalem_a_verificar(
+    salario: int | None,
+    compromisso: int,
+    contribuicao: int,
+    nivel: NivelMercado,
+    niveis_atuais: frozenset[NivelMercado],
+    taxa: bool,
+    incumprimento: bool,
+) -> None:
+    """`c ≤ tetos[nível]` na consulta dá exatamente o `compativel` do cartão (regra 6.3)."""
+    tetos = tetos_de_contribuicao(
+        salario_validado=salario,
+        compromisso_atual=compromisso,
+        niveis_atuais=niveis_atuais,
+        taxa_anual_em_atraso=taxa,
+        incumprimento_reportado=incumprimento,
+    )
+    r = verificar(
+        salario_validado=salario,
+        compromisso_atual=compromisso,
+        contribuicao=contribuicao,
+        nivel=nivel,
+        niveis_atuais=niveis_atuais,
+        taxa_anual_em_atraso=taxa,
+        incumprimento_reportado=incumprimento,
+    )
+    assert r.elegivel == (nivel in tetos and contribuicao <= tetos[nivel])
+
+
+def test_tetos_do_tc03() -> None:
+    """S = 850.000 e G = 200.000 numa secundária: min(L) = 30% na terciária, 40% acima."""
+    tetos = tetos_de_contribuicao(
+        salario_validado=SALARIO, compromisso_atual=kz(200_000), niveis_atuais={S}
+    )
+    assert tetos[T] == kz(55_000)
+    assert tetos[S] == kz(140_000)

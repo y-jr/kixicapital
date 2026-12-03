@@ -353,6 +353,17 @@ class Verificacao:
     total: int  # soma de todos os lançamentos: tem de ser zero
     transacoes_desequilibradas: list[str] = field(default_factory=list)
     contas_com_natureza_errada: list[str] = field(default_factory=list)
+    # Soma dos |saldos| das transações desequilibradas listadas (até 50): apanha também o
+    # caso em que duas transações se anulam e o total dá zero (métrica de alerta, RNF-14).
+    soma_desequilibradas: int = 0
+
+    @property
+    def desequilibrio(self) -> int:
+        """Em cêntimos, 0 só quando equilibrado: |total|, ou a soma das transações
+        desequilibradas quando o total dá zero (1 se nem isso: transação sem linhas)."""
+        if self.equilibrado:
+            return 0
+        return abs(self.total) or self.soma_desequilibradas or 1
 
     @property
     def equilibrado(self) -> bool:
@@ -370,8 +381,8 @@ async def verificar_equilibrio(session: AsyncSession, em: date | None = None) ->
         .join(TransacaoRazao, TransacaoRazao.id == Lancamento.transacao_id)
         .where(*filtro)
     )
-    desequilibradas = await session.scalars(
-        select(TransacaoRazao.id)
+    desequilibradas = await session.execute(
+        select(TransacaoRazao.id, func.coalesce(func.sum(Lancamento.valor), 0))
         .outerjoin(Lancamento, Lancamento.transacao_id == TransacaoRazao.id)
         .where(*filtro)
         .group_by(TransacaoRazao.id)
@@ -381,9 +392,11 @@ async def verificar_equilibrio(session: AsyncSession, em: date | None = None) ->
         )
         .limit(50)
     )
+    linhas = desequilibradas.all()
     contas = await balancete(session, em)
     return Verificacao(
         total=int(total or 0),
-        transacoes_desequilibradas=[str(t) for t in desequilibradas],
+        transacoes_desequilibradas=[str(t) for t, _ in linhas],
+        soma_desequilibradas=sum(abs(int(soma)) for _, soma in linhas),
         contas_com_natureza_errada=[c.codigo for c in contas.contas if not c.natureza_certa],
     )

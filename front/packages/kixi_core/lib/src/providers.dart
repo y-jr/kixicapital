@@ -16,7 +16,8 @@ import 'relatorios/relatorios.dart';
 final configProvider = Provider<KixiConfig>((ref) => KixiConfig.doAmbiente());
 
 final sessaoProvider = Provider<ArmazenamentoSessao>(
-  (ref) => ArmazenamentoSessaoSeguro(),
+  (ref) =>
+      ArmazenamentoSessaoSeguro(web: ref.watch(configProvider).refreshEmCookie),
 );
 
 final clienteApiProvider = Provider<ClienteApi>((ref) {
@@ -95,6 +96,12 @@ class UtilizadorAtual extends AsyncNotifier<Utilizador?> {
   @override
   Future<Utilizador?> build() async {
     final sessao = ref.watch(sessaoProvider);
+    final api = ref.watch(clienteApiProvider);
+    // Web: o refresh está no cookie HttpOnly. Ao abrir ou recarregar a página pede-se um
+    // token de acesso com ele; sem cookie (ou depois de sair) fica sem sessão.
+    if (api.refreshEmCookie) {
+      return Utilizador.doToken(await api.recuperarSessao());
+    }
     // Com o refresh guardado, a sessão continua: o cliente renova o acesso quando expira.
     if (await sessao.tokenRefresh() == null) return null;
     return Utilizador.doToken(await sessao.tokenAcesso());

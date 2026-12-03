@@ -97,3 +97,34 @@ def verificar(
         motivo = MotivoRecusa.EXCEDE_LIMITE
 
     return ResultadoElegibilidade(motivo is None, total, disponivel, motivo, limite)
+
+
+def tetos_de_contribuicao(
+    *,
+    salario_validado: int | None,
+    compromisso_atual: int,
+    niveis_atuais: Collection[NivelMercado] = (),
+    taxa_anual_em_atraso: bool = False,
+    incumprimento_reportado: bool = False,
+    parametros: ParametrosFinanceiros = PARAMETROS_PADRAO,
+) -> dict[NivelMercado, Centimos]:
+    """A maior contribuição compatível em cada nível: `verificar(..., contribuicao=c,
+    nivel=n).elegivel` ⇔ `n in tetos and 0 < c ≤ tetos[n]` (mesma regra 6.3). Serve para o
+    filtro "compatíveis" do mercado ir para a consulta, antes de paginar (RNF-16). Um nível
+    ausente não tem nenhuma kixikila compatível."""
+    if (
+        salario_validado is None
+        or salario_validado <= 0
+        or taxa_anual_em_atraso
+        or incumprimento_reportado
+    ):
+        return {}
+    tetos: dict[NivelMercado, Centimos] = {}
+    for nivel in parametros.limite_por_nivel:
+        minimo = parametros.salario_minimo_por_nivel.get(nivel)
+        if minimo is not None and salario_validado < minimo:
+            continue
+        total = percentagem(salario_validado, limite_aplicavel(nivel, niveis_atuais, parametros))
+        if total - compromisso_atual > 0:
+            tetos[nivel] = Centimos(total - compromisso_atual)
+    return tetos

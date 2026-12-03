@@ -8,6 +8,14 @@ A palavra-passe é pedida no terminal, ou lida da entrada padrão com `--palavra
 /proc e no `docker inspect`). O comando mostra o URI otpauth uma só vez, para configurar a
 app de autenticação (TOTP, RF-BKO-07); não o guarde nem o redirecione para ficheiros.
 A ação fica auditada com o ator `cli:criar-operador`.
+
+    python -m kixi.cli verificar-auditoria [--desde N] [--ancora NUMERO:HASH]
+
+Recalcula a cadeia de selos da auditoria (RNF-12, migração 0012) com a chave
+`KIXI_CHAVE_SELO_AUDITORIA` e diz o primeiro bloco adulterado. Sai com 0 se estiver íntegra,
+1 se não. Só lê. `--desde N` começa no selo N, com o N−1 como base (depois de desanexar
+partições). `--ancora` é uma âncora publicada fora da VPS (`KIXI_ANCORA_AUDITORIA_URL`): a
+cadeia tem de ter esse selo com esse hash, senão foram apagados selos ou a cadeia foi refeita.
 """
 
 import argparse
@@ -20,6 +28,7 @@ from kixi.core.contexto import em_contexto
 from kixi.core.db import SessionLocal
 from kixi.core.excecoes import ErroNegocio
 from kixi.core.security import Papel
+from kixi.modules.auditoria.service import ChaveSeloEmFalta, chave_do_selo, verificar
 from kixi.modules.identidade.service import criar_operador
 
 
@@ -48,6 +57,45 @@ async def _criar_operador(args: argparse.Namespace) -> int:
     return 0
 
 
+def _ancora(texto: str) -> tuple[int, str]:
+    numero, _, hash_hex = texto.partition(":")
+    if not numero.isdigit() or len(hash_hex) != 64:
+        raise argparse.ArgumentTypeError("use NUMERO:HASH (hash SHA-256 em hexadecimal)")
+    try:
+        bytes.fromhex(hash_hex)
+    except ValueError as erro:
+        raise argparse.ArgumentTypeError("hash em hexadecimal") from erro
+    return int(numero), hash_hex.lower()
+
+
+async def _verificar_auditoria(args: argparse.Namespace) -> int:
+    try:
+        chave = chave_do_selo()
+    except ChaveSeloEmFalta as erro:
+        print(f"Erro: {erro}", file=sys.stderr)
+        return 2
+    async with SessionLocal() as session:
+        resultado = await verificar(session, chave, desde=args.desde, ancora=args.ancora)
+    print(
+        f"Selos verificados: {resultado.selos_verificados} ({resultado.linhas_verificadas} linhas)"
+    )
+    if not resultado.ok:
+        if resultado.intervalo_adulterado:
+            de, ate = resultado.intervalo_adulterado
+            onde = f" (ids de {de}, exclusive, a {ate})"
+        else:
+            onde = ""
+        print(f"ADULTERADO: selo {resultado.primeiro_adulterado}{onde}: {resultado.motivo}")
+        return 1
+    print(f"Íntegra. Último selo: {resultado.ultimo_selo}, hash {resultado.ultimo_hash}")
+    if args.ancora:
+        print(f"Âncora {args.ancora[0]} confere.")
+    else:
+        print("Compare com a última âncora publicada (--ancora NUMERO:HASH).")
+    print(f"Linhas ainda por selar: {resultado.linhas_por_selar}")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(prog="kixi.cli")
     comandos = parser.add_subparsers(dest="comando", required=True)
@@ -59,9 +107,18 @@ def main() -> int:
     )
     criar.add_argument("--banco-id", help="obrigatório para banco_analista e banco_supervisor")
     criar.add_argument("--palavra-passe-stdin", action="store_true", help="lê da entrada padrão")
+    verificar_aud = comandos.add_parser(
+        "verificar-auditoria", help="verifica a cadeia de selos da auditoria (RNF-12)"
+    )
+    verificar_aud.add_argument("--desde", type=int, default=1, help="primeiro selo a verificar")
+    verificar_aud.add_argument(
+        "--ancora", type=_ancora, help="NUMERO:HASH publicado fora da VPS (64 hex)"
+    )
     args = parser.parse_args()
     if args.comando == "criar-operador":
         return asyncio.run(_criar_operador(args))
+    if args.comando == "verificar-auditoria":
+        return asyncio.run(_verificar_auditoria(args))
     return 2
 
 

@@ -5,18 +5,21 @@ RF-MKT-01 a 06 e RF-CAN-01 não têm TC na secção 14; os testes têm o nome do
 
 import asyncio
 import uuid
+from datetime import date
 from typing import Any
 
 import httpx
 import pytest
-from apoio import cab, operador, participante_com_sessao, validar
+from apoio import cab, hoje_luanda, operador, participante_com_sessao, validar
 from apoio import candidatar as _candidatar
 from apoio import kixikila_nova as _nova
 from apoio import kixikila_publicada as _publicada
+from apoio import mercado as _mercado
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from kixi.core.cursor import codificar
 from kixi.core.db import uuid7
 from kixi.core.security import Papel
 from kixi.modules.notificacoes.service import MensageiroMemoria
@@ -130,7 +133,7 @@ async def test_mercado_mostra_vagas_valor_a_receber_e_compatibilidade(
     banco_id: uuid.UUID,
 ) -> None:
     k = await _publicada(api, criador, publicador, banco_id)
-    lista = (await api.get("/api/v1/kixikilas", headers=cab(validado))).json()
+    lista = await _mercado(api, validado)
     [item] = [i for i in lista if i["id"] == k["id"]]
     assert item["vagas"] == 4
     assert item["duracao_meses"] == 4
@@ -149,9 +152,7 @@ async def test_sem_validacao_tudo_aparece_bloqueado(
 ) -> None:
     k = await _publicada(api, criador, publicador, banco_id)
     p = await participante_com_sessao(api, mensageiro, banco_id)  # sem validação
-    [item] = [
-        i for i in (await api.get("/api/v1/kixikilas", headers=cab(p))).json() if i["id"] == k["id"]
-    ]
+    [item] = [i for i in await _mercado(api, p) if i["id"] == k["id"]]
     assert (item["compativel"], item["motivo_bloqueio"]) == (False, "sem_salario_validado")
     r = await _candidatar(api, p, k["id"])
     assert (r.status_code, r.json()["code"]) == (403, "sem_salario_validado")
@@ -168,12 +169,10 @@ async def test_filtro_de_compativeis_esconde_as_que_excedem(
     grande = await _publicada(
         api, criador, publicador, banco_id, nivel="secundario", contribuicao_mensal=400_000 * KZ
     )
-    todas = (await api.get("/api/v1/kixikilas", headers=cab(validado))).json()
+    todas = await _mercado(api, validado)
     [item] = [i for i in todas if i["id"] == grande["id"]]
     assert (item["compativel"], item["motivo_bloqueio"]) == (False, "excede_limite")
-    compativeis = (
-        await api.get("/api/v1/kixikilas", headers=cab(validado), params={"compativeis": True})
-    ).json()
+    compativeis = await _mercado(api, validado, compativeis=True)
     assert grande["id"] not in {i["id"] for i in compativeis}
 
 
@@ -196,11 +195,7 @@ async def test_candidatura_reserva_vaga_e_capacidade(
     capacidade = await _capacidade(api, validado)
     assert capacidade["compromisso_global"] == 100_000 * KZ
     assert capacidade["disponivel_por_nivel"]["terciario"] == 155_000 * KZ
-    [item] = [
-        i
-        for i in (await api.get("/api/v1/kixikilas", headers=cab(validado))).json()
-        if i["id"] == k["id"]
-    ]
+    [item] = [i for i in await _mercado(api, validado) if i["id"] == k["id"]]
     assert item["vagas"] == 3 and item["minha_candidatura"] == c["id"]
 
     # Uma só candidatura viva por kixikila.
@@ -348,9 +343,7 @@ async def test_prazo_das_candidaturas_passado(
         )
     r = await _candidatar(api, validado, k["id"])
     assert (r.status_code, r.json()["code"]) == (409, "candidaturas_fechadas")
-    assert k["id"] not in {
-        i["id"] for i in (await api.get("/api/v1/kixikilas", headers=cab(validado))).json()
-    }
+    assert k["id"] not in {i["id"] for i in await _mercado(api, validado)}
 
 
 # --- RF-CAN-06: desistência; RF-MKT-06: cancelamento ------------------------------------------
@@ -604,3 +597,124 @@ async def test_criacao_valida_a_faixa_e_copia_o_dia_de_salarios(
     )
     assert r.status_code == 201, r.text
     assert r.json()["dia_salario"] == 25  # o do banco criador (fixture `banco_id`)
+
+
+# --- RNF-16: mercado por páginas (pós-S6) -------------------------------------------------------
+
+
+async def _pagina(api: httpx.AsyncClient, quem: dict[str, Any], **params: Any) -> httpx.Response:
+    return await api.get("/api/v1/kixikilas", headers=cab(quem), params=params)
+
+
+async def test_rnf16_mercado_por_paginas_com_cursor(
+    api: httpx.AsyncClient,
+    criador: dict[str, str],
+    publicador: dict[str, str],
+    validado: dict[str, Any],
+    banco_id: uuid.UUID,
+) -> None:
+    """Páginas de `limite`, sem repetir nem saltar, pela ordem (data de início, id)."""
+    inicios = [_inicio(hoje_luanda(), meses) for meses in (4, 3, 3, 5, 3)]
+    criadas = [
+        await _publicada(api, criador, publicador, banco_id, data_inicio=d.isoformat())
+        for d in inicios
+    ]
+    vistas: list[dict[str, Any]] = []
+    cursor = None
+    paginas = 0
+    while True:
+        r = await _pagina(
+            api, validado, banco=str(banco_id), limite=2, **({"cursor": cursor} if cursor else {})
+        )
+        assert r.status_code == 200, r.text
+        corpo = r.json()
+        assert set(corpo) == {"itens", "proximo_cursor"}
+        vistas += corpo["itens"]
+        paginas += 1
+        cursor = corpo["proximo_cursor"]
+        if cursor is None:
+            break
+        assert len(corpo["itens"]) == 2  # páginas cheias até à última
+    assert paginas == 3
+    assert sorted(i["id"] for i in vistas) == sorted(k["id"] for k in criadas)
+    chaves = [(i["data_inicio"], i["id"]) for i in vistas]
+    assert chaves == sorted(chaves)
+
+
+async def test_rnf16_filtro_de_compativeis_antes_de_paginar(
+    api: httpx.AsyncClient,
+    criador: dict[str, str],
+    publicador: dict[str, str],
+    validado: dict[str, Any],
+    banco_id: uuid.UUID,
+) -> None:
+    """As incompatíveis vêm primeiro na ordem: com o filtro em Python depois da consulta, a
+    1.ª página vinha vazia. Agora vem cheia com as compatíveis."""
+    for _ in range(3):  # 400.000 > 40% × 850.000: incompatíveis
+        await _publicada(
+            api, criador, publicador, banco_id, nivel="secundario", contribuicao_mensal=400_000 * KZ
+        )
+    boas = [await _publicada(api, criador, publicador, banco_id) for _ in range(2)]
+    r = await _pagina(api, validado, banco=str(banco_id), compativeis=True, limite=2)
+    assert r.status_code == 200, r.text
+    assert {i["id"] for i in r.json()["itens"]} == {k["id"] for k in boas}
+    assert all(i["compativel"] for i in r.json()["itens"])
+    assert r.json()["proximo_cursor"] is None
+    # Filtro por nível também na consulta.
+    r = await _pagina(api, validado, banco=str(banco_id), nivel="secundario")
+    assert len(r.json()["itens"]) == 3
+
+
+async def test_rnf16_cheia_so_aparece_a_quem_la_esta(
+    api: httpx.AsyncClient,
+    mensageiro: MensageiroMemoria,
+    criador: dict[str, str],
+    publicador: dict[str, str],
+    analista: dict[str, str],
+    validado: dict[str, Any],
+    banco_id: uuid.UUID,
+) -> None:
+    k = await _publicada(
+        api, criador, publicador, banco_id, participantes=2, contribuicao_mensal=10_000 * KZ
+    )
+    outro = await participante_com_sessao(api, mensageiro, banco_id)
+    await validar(api, analista, outro)
+    assert (await _candidatar(api, validado, k["id"], preferencias=[1])).status_code == 201
+    assert (await _candidatar(api, outro, k["id"], preferencias=[2])).status_code == 201
+    terceiro = await participante_com_sessao(api, mensageiro, banco_id)
+    await validar(api, analista, terceiro)
+    assert k["id"] not in {i["id"] for i in await _mercado(api, terceiro, banco=str(banco_id))}
+    [minha] = [i for i in await _mercado(api, validado, banco=str(banco_id)) if i["id"] == k["id"]]
+    assert minha["vagas"] == 0 and minha["minha_candidatura"]
+
+
+@pytest.mark.parametrize(
+    "cursor",
+    [
+        "lixo",
+        "a.b",
+        codificar("mercado", ["2027-01-01", str(uuid.UUID(int=1))]) + "x",
+        codificar("movimentos", ["2027-01-01", str(uuid.UUID(int=1))]),
+        codificar("mercado", ["2027-01-01"]),
+        codificar("mercado", ["2027-01-01' OR 1=1 --", str(uuid.UUID(int=1))]),
+    ],
+    ids=["lixo", "sem-base64", "assinatura", "outro-contexto", "valores-a-menos", "injecao"],
+)
+async def test_rnf16_cursor_alterado_e_recusado(
+    api: httpx.AsyncClient, validado: dict[str, Any], cursor: str
+) -> None:
+    r = await _pagina(api, validado, cursor=cursor)
+    assert (r.status_code, r.json()["code"]) == (400, "cursor_invalido")
+
+
+@pytest.mark.parametrize("limite", [0, 101])
+async def test_rnf16_limite_entre_1_e_100(
+    api: httpx.AsyncClient, validado: dict[str, Any], limite: int
+) -> None:
+    assert (await _pagina(api, validado, limite=limite)).status_code == 422
+
+
+def _inicio(hoje: date, meses: int) -> date:
+    """Dia 1 daqui a `meses` meses (com folga para o primeiro D−5, como no O03)."""
+    mes = hoje.month - 1 + meses
+    return date(hoje.year + mes // 12, mes % 12 + 1, 1)

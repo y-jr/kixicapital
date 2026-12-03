@@ -14,6 +14,7 @@ import hashlib
 import logging
 import secrets
 import uuid
+from collections.abc import Collection
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
@@ -740,15 +741,25 @@ async def _abrir_sessao(
     acesso = emitir_token_acesso(
         sujeito, papel, str(banco_id) if banco_id else None, sessao_id=str(familia)
     )
-    return Tokens(
+    return Tokens.emitir(
         access_token=acesso,
         refresh_token=refresh,
         expira_em_segundos=settings.jwt_minutos_acesso * 60,
+        sessao_expira_em=expira_em,
     )
 
 
 def _sessao_invalida() -> ErroNegocio:
     return ErroNegocio("sessao_invalida", "Sessão inválida ou expirada.", status=401)
+
+
+def _exigir_papel_da_app(papel: Papel, papeis_permitidos: Collection[Papel] | None) -> None:
+    """Revisão de segurança pós-S6 (A1): cada app web só abre, renova ou termina sessões dos
+    seus papéis (None = app móvel, sem restrição). Não mexe na sessão."""
+    if papeis_permitidos is not None and papel not in papeis_permitidos:
+        raise ErroNegocio(
+            "origem_invalida", "Esta sessão não pertence a esta aplicação.", status=403
+        )
 
 
 async def _revogar_familia(session: AsyncSession, redis: Redis, familia_id: uuid.UUID) -> None:
@@ -762,9 +773,15 @@ async def _revogar_familia(session: AsyncSession, redis: Redis, familia_id: uuid
     await notificacoes.remover_dispositivos_da_sessao(session, familia_id)
 
 
-async def renovar_sessao(session: AsyncSession, redis: Redis, refresh_token: str) -> Tokens:
+async def renovar_sessao(
+    session: AsyncSession,
+    redis: Redis,
+    refresh_token: str,
+    papeis_permitidos: Collection[Papel] | None = None,
+) -> Tokens:
     """Troca o refresh token por um novo (rotação). Reutilizar um token já trocado é sinal
-    de roubo: revoga a família inteira e obriga a novo login."""
+    de roubo: revoga a família inteira e obriga a novo login. Com `papeis_permitidos` (app
+    web), uma sessão de outro papel é recusada (403) sem rodar nem revogar."""
     atual = await session.scalar(
         select(Sessao).where(Sessao.refresh_hash == _hash_refresh(refresh_token)).with_for_update()
     )
@@ -790,6 +807,7 @@ async def renovar_sessao(session: AsyncSession, redis: Redis, refresh_token: str
             raise _sessao_invalida()
         papel, banco_id = Papel(operador.papel), operador.banco_id
         definir_ator(f"{papel.value}:{operador.id}")
+    _exigir_papel_da_app(papel, papeis_permitidos)
     await sincronizar_contexto(session)
 
     async with com_acao(session, "renovar_sessao"):
@@ -807,11 +825,25 @@ async def renovar_sessao(session: AsyncSession, redis: Redis, refresh_token: str
     return tokens
 
 
-async def terminar_sessao(session: AsyncSession, redis: Redis, refresh_token: str) -> None:
-    """Logout (mockup 16, "Terminar sessão"). Idempotente: um token desconhecido não dá erro."""
+async def terminar_sessao(
+    session: AsyncSession,
+    redis: Redis,
+    refresh_token: str,
+    papeis_permitidos: Collection[Papel] | None = None,
+) -> None:
+    """Logout (mockup 16, "Terminar sessão"). Idempotente: um token desconhecido não dá erro.
+    Com `papeis_permitidos` (app web), uma sessão de outro papel é recusada (403)."""
     atual = await session.scalar(
         select(Sessao).where(Sessao.refresh_hash == _hash_refresh(refresh_token))
     )
+    if atual is not None and papeis_permitidos is not None:
+        if atual.utilizador_id is not None:
+            papel = Papel.PARTICIPANTE
+        else:
+            operador = await session.get(Operador, atual.operador_id)
+            papel = Papel(operador.papel) if operador is not None else None
+        if papel is not None:
+            _exigir_papel_da_app(papel, papeis_permitidos)
     if atual is not None:
         async with com_acao(session, "terminar_sessao"):
             await _revogar_familia(session, redis, atual.familia_id)
@@ -822,10 +854,16 @@ async def terminar_sessao(session: AsyncSession, redis: Redis, refresh_token: st
 
 
 async def login_operador(
-    session: AsyncSession, redis: Redis, email: str, palavra_passe: str, codigo_totp: str
+    session: AsyncSession,
+    redis: Redis,
+    email: str,
+    palavra_passe: str,
+    codigo_totp: str,
+    papeis_permitidos: Collection[Papel] | None = None,
 ) -> Tokens:
     """Mockup B01: palavra-passe e código TOTP no mesmo passo. Sem código certo não entra
-    (TC-19). Cada código só serve uma vez (proteção contra repetição)."""
+    (TC-19). Cada código só serve uma vez (proteção contra repetição). Com
+    `papeis_permitidos` (app web), um operador de outra app é recusado (403) sem sessão."""
     p = parametros_autenticacao()
     operador = await session.scalar(
         select(Operador).where(Operador.email == domain.normalizar_email(email)).with_for_update()
@@ -851,6 +889,7 @@ async def login_operador(
         raise _credenciais_invalidas()
 
     papel = Papel(operador.papel)
+    _exigir_papel_da_app(papel, papeis_permitidos)
     definir_ator(f"{papel.value}:{operador.id}")
     await sincronizar_contexto(session)
     await _limpar_falhas(redis, operador)

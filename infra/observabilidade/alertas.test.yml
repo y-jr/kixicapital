@@ -1,0 +1,248 @@
+# Testes das regras de alertas.yml (CI: `promtool test rules alertas.test.yml`).
+# Cada alerta tem pelo menos um caso em que dispara e um em que fica calado.
+rule_files:
+  - alertas.yml
+
+evaluation_interval: 15s
+
+tests:
+  # --- Arquivo de WAL ---------------------------------------------------------------------
+  - interval: 1m
+    input_series:
+      # 0-14 min: tudo bem; a partir do 15: falhas a subir e nada arquivado.
+      - series: pg_stat_archiver_failed_count{job="postgres",instance="postgres-exporter:9187"}
+        values: 0x15 1+1x20
+      - series: pg_stat_archiver_last_archive_age{job="postgres",instance="postgres-exporter:9187"}
+        values: 30x15 60+60x20
+      - series: pg_stat_database_xact_commit{job="postgres",instance="postgres-exporter:9187",datname="kixi"}
+        values: 0+10x35
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ArquivoWalFalhou
+        exp_alerts: []
+      - eval_time: 30m
+        alertname: ArquivoWalFalhou
+        exp_alerts:
+          - exp_labels: {severidade: critica, job: postgres, instance: "postgres-exporter:9187"}
+            exp_annotations:
+              resumo: "Arquivo de WAL a falhar: o RPO de 5 min deixa de estar garantido"
+              guiao: docs/operacao/restauro.md
+      - eval_time: 24m
+        alertname: ArquivoWalAtrasado
+        exp_alerts: []
+      - eval_time: 35m
+        alertname: ArquivoWalAtrasado
+        exp_alerts:
+          - exp_labels: {severidade: critica, job: postgres, instance: "postgres-exporter:9187"}
+            exp_annotations:
+              resumo: "Nenhum segmento de WAL arquivado há mais de 10 minutos"
+              guiao: docs/operacao/restauro.md
+
+  # Sem escrita na base, o arquivo parado não é alerta (archive_timeout só força com WAL novo).
+  - interval: 1m
+    input_series:
+      - series: pg_stat_archiver_last_archive_age{job="postgres",instance="e"}
+        values: 600+60x30
+      - series: pg_stat_database_xact_commit{job="postgres",instance="e",datname="kixi"}
+        values: 100x30
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: ArquivoWalAtrasado
+        exp_alerts: []
+
+  # --- Disponibilidade --------------------------------------------------------------------
+  - interval: 1m
+    input_series:
+      - series: up{job="worker",instance="172.30.30.5:9101"}
+        values: 1x5 0x10
+      - series: pg_up{job="postgres",instance="postgres-exporter:9187"}
+        values: 1x5 0x10
+      - series: probe_success{job="blackbox",instance="blackbox:9115",alvo="https://api.exemplo.ao/health"}
+        values: 1x5 0x10
+      - series: probe_ssl_earliest_cert_expiry{job="blackbox",instance="blackbox:9115",alvo="https://api.exemplo.ao/health"}
+        values: 1209000x120  # ~13,99 dias depois da época (time() começa em 0)
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: AlvoEmBaixo
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: AlvoEmBaixo
+        exp_alerts:
+          - exp_labels: {severidade: alta, job: worker, instance: "172.30.30.5:9101"}
+            exp_annotations:
+              resumo: "O Prometheus não consegue ler as métricas de worker (172.30.30.5:9101)"
+      - eval_time: 9m
+        alertname: PostgresEmBaixo
+        exp_alerts:
+          - exp_labels: {severidade: critica, job: postgres, instance: "postgres-exporter:9187"}
+            exp_annotations:
+              resumo: "O postgres_exporter não consegue ligar ao PostgreSQL"
+      - eval_time: 10m
+        alertname: SondaFalhou
+        exp_alerts:
+          - exp_labels: {severidade: critica, job: blackbox, instance: "blackbox:9115", alvo: "https://api.exemplo.ao/health"}
+            exp_annotations:
+              resumo: "https://api.exemplo.ao/health não responde com 2xx por HTTPS"
+      - eval_time: 61m
+        alertname: CertificadoAExpirar
+        exp_alerts:
+          - exp_labels: {severidade: alta, job: blackbox, instance: "blackbox:9115", alvo: "https://api.exemplo.ao/health"}
+            exp_annotations:
+              resumo: "O certificado de https://api.exemplo.ao/health expira em menos de 14 dias (renovação ACME falhou?)"
+
+  # --- 5xx --------------------------------------------------------------------------------
+  - interval: 1m
+    input_series:
+      # 100 pedidos/min no sítio da API; 0,5% de 5xx até aos 10 min, 3% depois.
+      - series: caddy_http_request_duration_seconds_count{job="caddy",host="api.exemplo.ao",code="200"}
+        values: 0+99x10 995+97x15
+      - series: caddy_http_request_duration_seconds_count{job="caddy",host="api.exemplo.ao",code="502"}
+        values: 0+0.5x10 5+3x15
+      # As leituras do próprio Prometheus no sítio interno (_other) não diluem a razão.
+      - series: caddy_http_request_duration_seconds_count{job="caddy",host="_other",code="200"}
+        values: 0+100000x25
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: Erros5xxAcimaDe1Porcento
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: Erros5xxAcimaDe1Porcento
+        exp_alerts:
+          - exp_labels: {severidade: alta}
+            exp_annotations:
+              resumo: "Mais de 1% de respostas 5xx (RNF-14)"
+
+  # --- Negócio ----------------------------------------------------------------------------
+  - interval: 1m
+    input_series:
+      # Uma falha num job que já tinha a série.
+      - series: kixi_job_falhas_total{job="worker",instance="w:9101",tarefa="kixi.razao.balancete_diario"}
+        values: 0x5 1x30
+      # A primeira falha depois de um arranque: a série nasce já com 1 (sem increase()).
+      - series: kixi_ficheiro_rejeitado_total{job="worker",instance="w:9101",banco="BAI",motivo="hash_divergente"}
+        values: _x10 1x30
+      - series: kixi_razao_desequilibrio_centimos{job="worker",instance="w:9101"}
+        values: 0x5 150x5 0x5
+      - series: kixi_razao_transacoes_desequilibradas{job="worker",instance="w:9101"}
+        values: 0x5 1x5 0x5
+      - series: kixi_flg_diferenca_centimos{job="worker",instance="w:9101",banco="BAI"}
+        values: 0x5 -2500x5
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: JobFalhou
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: JobFalhou
+        exp_alerts:
+          - exp_labels: {severidade: alta, job: worker, instance: "w:9101", tarefa: kixi.razao.balancete_diario}
+            exp_annotations:
+              resumo: "A tarefa kixi.razao.balancete_diario falhou depois das novas tentativas"
+      - eval_time: 30m
+        alertname: JobFalhou
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: FicheiroBancarioRejeitado
+        exp_alerts:
+          - exp_labels: {severidade: alta, job: worker, instance: "w:9101", banco: BAI, motivo: hash_divergente}
+            exp_annotations:
+              resumo: "Ficheiro do banco BAI rejeitado (hash_divergente)"
+      - eval_time: 3m
+        alertname: RazaoDesequilibrado
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: RazaoDesequilibrado
+        exp_alerts:
+          - exp_labels: {severidade: critica, job: worker, instance: "w:9101"}
+            exp_annotations:
+              resumo: "Razão desequilibrado (RF-RAZ-05): parar as liquidações e investigar"
+      - eval_time: 7m
+        alertname: FlgDivergente
+        exp_alerts:
+          - exp_labels: {severidade: critica, job: worker, instance: "w:9101", banco: BAI}
+            exp_annotations:
+              resumo: "O saldo do extrato do FLG (BAI) não confere com o razão"
+
+  # Verificação do razão: parada há > 15 min dispara; série ausente também.
+  - interval: 1m
+    input_series:
+      - series: kixi_razao_ultima_verificacao_timestamp_segundos{job="worker",instance="w:9101"}
+        values: 0+300x5 1500x60  # 0, 300, ..., 1500 s (aos 25 min); depois deixa de avançar
+    alert_rule_test:
+      # Parada desde os 25 min: > 900 s a partir dos 40 min, mais os 10 min do `for`.
+      - eval_time: 45m
+        alertname: VerificacaoRazaoParada
+        exp_alerts: []
+      - eval_time: 55m
+        alertname: VerificacaoRazaoParada
+        exp_alerts:
+          - exp_labels: {severidade: alta}
+            exp_annotations:
+              resumo: "A verificação do equilíbrio do razão não corre há mais de 15 minutos"
+  - interval: 1m
+    input_series:
+      - series: up{job="worker",instance="w:9101"}
+        values: 1x20
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: VerificacaoRazaoParada
+        exp_alerts:
+          - exp_labels: {severidade: alta}
+            exp_annotations:
+              resumo: "A verificação do equilíbrio do razão não corre há mais de 15 minutos"
+
+  # --- Selagem da auditoria ---------------------------------------------------------------
+  # A funcionar: o selo avança de 5 em 5 min e as linhas por selar voltam a 0. Calado.
+  - interval: 5m
+    input_series:
+      - series: kixi_auditoria_ultimo_selo_timestamp_segundos{job="worker",instance="w:9101"}
+        values: 0+300x24
+      - series: kixi_auditoria_linhas_por_selar{job="worker",instance="w:9101"}
+        values: 0 40 0 25 0 60 0 10 0 30 0 5 0 0 0 0 0 0 0 0 0 0 0 0 0
+    alert_rule_test:
+      - eval_time: 2h
+        alertname: SelagemAuditoriaParada
+        exp_alerts: []
+  # Noite sem escrita: o selo não avança, mas não há nada por selar. Calado.
+  - interval: 5m
+    input_series:
+      - series: kixi_auditoria_ultimo_selo_timestamp_segundos{job="worker",instance="w:9101"}
+        values: 0x24
+      - series: kixi_auditoria_linhas_por_selar{job="worker",instance="w:9101"}
+        values: 0x24
+    alert_rule_test:
+      - eval_time: 2h
+        alertname: SelagemAuditoriaParada
+        exp_alerts: []
+  # Parada: o selo fica no instante 600 s e as linhas por selar só crescem.
+  - interval: 5m
+    input_series:
+      - series: kixi_auditoria_ultimo_selo_timestamp_segundos{job="worker",instance="w:9101"}
+        values: 0 300 600x24
+      - series: kixi_auditoria_linhas_por_selar{job="worker",instance="w:9101"}
+        values: 0 0 0 10+10x24
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: SelagemAuditoriaParada
+        exp_alerts: []
+      - eval_time: 50m
+        alertname: SelagemAuditoriaParada
+        exp_alerts:
+          - exp_labels: {severidade: alta}
+            exp_annotations:
+              resumo: "A selagem da auditoria (RNF-12) está parada: linhas por selar há mais de 30 minutos"
+              guiao: "python -m kixi.cli verificar-auditoria (no worker); papel kixi_selador e KIXI_CHAVE_SELO_AUDITORIA no worker.env"
+  # Só a segunda condição: o selo avança (sela um pouco) mas não acompanha.
+  - interval: 5m
+    input_series:
+      - series: kixi_auditoria_ultimo_selo_timestamp_segundos{job="worker",instance="w:9101"}
+        values: 0+300x24
+      - series: kixi_auditoria_linhas_por_selar{job="worker",instance="w:9101"}
+        values: 5+20x24
+    alert_rule_test:
+      - eval_time: 45m
+        alertname: SelagemAuditoriaParada
+        exp_alerts:
+          - exp_labels: {severidade: alta}
+            exp_annotations:
+              resumo: "A selagem da auditoria (RNF-12) está parada: linhas por selar há mais de 30 minutos"
+              guiao: "python -m kixi.cli verificar-auditoria (no worker); papel kixi_selador e KIXI_CHAVE_SELO_AUDITORIA no worker.env"

@@ -49,6 +49,51 @@ void main() {
     });
   });
 
+  group('web: sessão no cookie HttpOnly', () {
+    testWidgets('recarregar recupera a sessão; sair chama /auth/sair', (
+      tester,
+    ) async {
+      final (servidor, sessao) = await abrirApp(
+        tester,
+        papelComSessao: 'participante',
+        web: true,
+        preparar: (s) {
+          s.respostas['/auth/refresh'] = (_) =>
+              json(200, {'access_token': tokenDe('participante')});
+          s.respostas['/auth/sair'] = (_) => json(204, null);
+        },
+      );
+      // Sem nada guardado: a sessão veio do cookie e abre o mercado.
+      expect(servidor.pedidos.first.$1, '/auth/refresh');
+      expect(find.text('Kixi Capital'), findsOneWidget);
+      expect(await sessao.tokenRefresh(), isNull);
+
+      await tester.tap(find.text('Perfil').last);
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('Terminar sessão'),
+        300,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tocarVisivel(tester, find.text('Terminar sessão'));
+      final sair = servidor.pedidos.lastWhere((p) => p.$1 == '/auth/sair');
+      expect(sair.$2, isEmpty);
+      expect(await sessao.tokenAcesso(), isNull);
+      expect(find.text('Já tenho conta'), findsOneWidget);
+    });
+
+    testWidgets('sem cookie abre as boas-vindas', (tester) async {
+      await abrirApp(
+        tester,
+        web: true,
+        preparar: (s) =>
+            s.respostas['/auth/refresh'] = (_) =>
+                json(401, {'code': 'sessao_invalida', 'status': 401}),
+      );
+      expect(find.text('Já tenho conta'), findsOneWidget);
+    });
+  });
+
   group('redirecionar', () {
     const participante = AsyncData<Utilizador?>(
       Utilizador(id: 'u', papel: Papel.participante),

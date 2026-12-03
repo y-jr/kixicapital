@@ -1,0 +1,36 @@
+# Alertmanager (perfil `observabilidade` do infra/docker-compose.yml). Validado na CI com
+# `amtool check-config`.
+#
+# Receptor único por webhook (JSON do Alertmanager, versão 4). O URL NÃO está aqui: um URL de
+# webhook (Slack, Teams, Google Chat, um relé da equipa) leva quase sempre o token no caminho,
+# por isso é um segredo e vem do Vault, como os outros, num ficheiro lido com `url_file`
+# (o Alertmanager não expande variáveis de ambiente na configuração). Ficheiro:
+# ${KIXI_DIR_SEGREDOS}/alertmanager_webhook_url, dono 65532 (utilizador da imagem), 0400.
+route:
+  receiver: equipa
+  group_by: [alertname, severidade]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  routes:
+    # Críticos (razão desequilibrado, FLG divergente, arquivo de WAL): saem logo e repetem
+    # de hora a hora. TC-14 pede o alerta do razão em menos de 5 minutos.
+    - matchers: ['severidade="critica"']
+      receiver: equipa
+      group_wait: 10s
+      repeat_interval: 1h
+
+inhibit_rules:
+  # Com o alvo em baixo, não repetir os alertas que dependem das métricas dele.
+  - source_matchers: ['alertname="AlvoEmBaixo"', 'job="worker"']
+    target_matchers: ['alertname="VerificacaoRazaoParada"']
+  - source_matchers: ['alertname="AlvoEmBaixo"', 'job="postgres"']
+    target_matchers: ['alertname=~"ArquivoWal.*"']
+
+receivers:
+  - name: equipa
+    webhook_configs:
+      - url_file: /run/secrets/alertmanager_webhook_url
+        send_resolved: true
+        max_alerts: 20
+        timeout: 10s

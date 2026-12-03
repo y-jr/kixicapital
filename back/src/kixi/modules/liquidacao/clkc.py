@@ -38,12 +38,13 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import func, select, text, update
+from sqlalchemy import String, cast, func, literal, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from kixi.config import CONTA_KIXI, get_settings, ler_contas_destino
 from kixi.core import envelope as env
+from kixi.core import metricas
 from kixi.core.contexto import contexto_atual
 from kixi.core.excecoes import ErroNegocio
 from kixi.core.fila import FILA_GATEWAY, Fila
@@ -57,6 +58,7 @@ from kixi.modules.liquidacao import service as liquidacao
 from kixi.modules.liquidacao.domain import calcular_liquidacao
 from kixi.modules.liquidacao.models import (
     TIPOS_COM_APROVACAO,
+    TIPOS_EXCECAO,
     Ciclo,
     Contribuicao,
     Excecao,
@@ -570,6 +572,37 @@ async def _recobrar(session: AsyncSession, ciclo: Ciclo) -> list[tuple[uuid.UUID
     return por_instruir
 
 
+async def _ciclos_por_recobrar(session: AsyncSession, ciclo_ids: set[uuid.UUID]) -> set[uuid.UUID]:
+    """Dos ciclos em cobrança ou suspensos, os que têm alguma contribuição por creditar sem
+    instrução ativa (onde `_recobrar` teria trabalho), numa consulta por bloco. Leitura sem
+    bloqueios, só para saltar cedo as kixikilas já tratadas na reexecução do job: as que
+    ficam seguem o caminho com bloqueios, que volta a verificar tudo. Uma instrução revogada
+    entre esta leitura e o fim do job é apanhada no job seguinte, como se tivesse sido
+    revogada depois dele."""
+    ativa = (
+        select(Instrucao.id)
+        .where(
+            Instrucao.chave == literal("contrib:") + cast(Contribuicao.id, String),
+            Instrucao.estado != "revogada",
+        )
+        .exists()
+    )
+    por_recobrar: set[uuid.UUID] = set()
+    for bloco in _em_blocos(ciclo_ids):
+        por_recobrar.update(
+            await session.scalars(
+                select(Contribuicao.ciclo_id)
+                .where(
+                    Contribuicao.ciclo_id.in_(bloco),
+                    Contribuicao.estado != "creditada",
+                    ~ativa,
+                )
+                .distinct()
+            )
+        )
+    return por_recobrar
+
+
 async def gerar_lotes_cobranca(
     session: AsyncSession, fila: Fila, hoje: date | None = None
 ) -> ResultadoCobranca:
@@ -579,19 +612,28 @@ async def gerar_lotes_cobranca(
     `em_cobranca`. Um lote dentro do padrão sai sem aprovação (secção 12, a confirmar)
     logo depois do commit; um fora do padrão, ou uma recobrança (contribuições de um lote
     rejeitado ou revogado), fica por aprovar com `cobranca_fora_do_padrao` (M2).
-    Idempotente: reexecutar não cria nada (contribuição única por ciclo e participação)."""
+    Idempotente: reexecutar não cria nada (contribuição única por ciclo e participação).
+    Na reexecução, as kixikilas sem ciclo agendado e sem nada por recobrar saltam-se antes
+    de qualquer bloqueio (`_ciclos_por_recobrar`)."""
     hoje = hoje or mercado.hoje()
     devidos = (
         await session.execute(
-            select(Ciclo.id, Ciclo.kixikila_id).where(
+            select(Ciclo.id, Ciclo.kixikila_id, Ciclo.estado).where(
                 (Ciclo.estado == "agendado") & (Ciclo.data_instrucao <= hoje)
                 | (Ciclo.estado.in_(("em_cobranca", "suspenso")))
             )
         )
     ).all()
+    por_recobrar = await _ciclos_por_recobrar(
+        session, {ciclo_id for ciclo_id, _, estado in devidos if estado != "agendado"}
+    )
     por_kixikila: dict[uuid.UUID, list[uuid.UUID]] = defaultdict(list)
-    for ciclo_id, kixikila_id in devidos:
+    com_trabalho: set[uuid.UUID] = set()
+    for ciclo_id, kixikila_id, estado in devidos:
         por_kixikila[kixikila_id].append(ciclo_id)
+        if estado == "agendado" or ciclo_id in por_recobrar:
+            com_trabalho.add(kixikila_id)
+    por_kixikila = {k: ids for k, ids in por_kixikila.items() if k in com_trabalho}
     kixikilas = await mercado.por_ids(session, set(por_kixikila))
     por_banco: dict[uuid.UUID, list[_PorInstruir]] = defaultdict(list)
     contribuicoes = ciclos = 0
@@ -1188,6 +1230,7 @@ async def importar_retorno(session: AsyncSession, envelope: object) -> Resultado
         await _avisar_ficheiro_invalido(session, ficheiro_id, erro, excecao)
         await session.commit()
         _log.error("retorno_rejeitado", extra={"ficheiro_id": str(ficheiro_id), "erro": erro})
+        metricas.contar_ficheiro_rejeitado(banco.codigo if banco else None, erro)
         return ResultadoRetorno(valido=False, excecoes=1, ficheiro_id=ficheiro_id)
     tipo = dados.get("tipo")
     divergente = None
@@ -1208,6 +1251,7 @@ async def importar_retorno(session: AsyncSession, envelope: object) -> Resultado
             detalhe=divergente,
         )
         await session.commit()
+        metricas.contar_ficheiro_rejeitado(banco.codigo, divergente)
         return ResultadoRetorno(valido=False, excecoes=1, ficheiro_id=ficheiro_id)
     resultado = await _reconciliar(session, banco.id, ficheiro_id, registos, lote_id)
     await session.commit()
@@ -2248,10 +2292,11 @@ async def reportar_incumprimento(
 
 
 async def verificar_balancete(session: AsyncSession) -> razao.Verificacao:
-    """Job de 5 em 5 minutos e diário (RF-RAZ-05): se o razão não fechar, abre
-    `balancete_desequilibrado` e regista um erro no log (TC-14). Confere também o FLG com
-    o último extrato do banco de custódia (A2). Guarda o resultado em `verificacao_razao`,
-    que o painel O01 lê sem recalcular (L6). **Sem commit** (o job confirma)."""
+    """Job de 2 em 2 minutos (`KIXI_BALANCETE_INTERVALO_MINUTOS`) e diário (RF-RAZ-05): se
+    o razão não fechar, abre `balancete_desequilibrado` e regista um erro no log (TC-14).
+    Confere também o FLG com o último extrato do banco de custódia (A2). Guarda o resultado
+    em `verificacao_razao`, que o painel O01 lê sem recalcular (L6). Atualiza as métricas
+    do RNF-14 (`_atualizar_metricas`). **Sem commit** (o job confirma)."""
     verificacao = await razao.verificar_equilibrio(session)
     if not verificacao.equilibrado:
         _log.error(
@@ -2275,6 +2320,7 @@ async def verificar_balancete(session: AsyncSession) -> razao.Verificacao:
     conferencia = await conferir_flg(session)
     if conferencia is not None and not conferencia.confere:
         _log.error("flg_nao_confere", extra={"data": str(conferencia.extrato.data)})
+    await _atualizar_metricas(session, verificacao, conferencia)
     session.add(
         VerificacaoRazao(
             equilibrado=verificacao.equilibrado,
@@ -2286,6 +2332,33 @@ async def verificar_balancete(session: AsyncSession) -> razao.Verificacao:
     )
     await session.flush()
     return verificacao
+
+
+async def _atualizar_metricas(
+    session: AsyncSession, verificacao: razao.Verificacao, conferencia: "ConferenciaFlg | None"
+) -> None:
+    """RNF-14: os gauges do balancete, do FLG e das exceções abertas (só contagens e
+    cêntimos; nenhum id)."""
+    metricas.RAZAO_DESEQUILIBRIO.set(verificacao.desequilibrio)
+    metricas.RAZAO_TRANSACOES_DESEQUILIBRADAS.set(len(verificacao.transacoes_desequilibradas))
+    metricas.RAZAO_ULTIMA_VERIFICACAO.set(_agora().timestamp())
+    if conferencia is not None and conferencia.extrato.banco_id is not None:
+        bancos = await onboarding.bancos_por_ids(session, {conferencia.extrato.banco_id})
+        banco = bancos.get(conferencia.extrato.banco_id)
+        metricas.FLG_DIFERENCA.labels(metricas.etiqueta_banco(banco.codigo if banco else None)).set(
+            (conferencia.extrato.saldo_final or 0) - conferencia.saldo_razao
+        )
+    abertas = dict(
+        (
+            await session.execute(
+                select(Excecao.tipo, func.count())
+                .where(Excecao.estado != "resolvida")
+                .group_by(Excecao.tipo)
+            )
+        ).all()
+    )
+    for tipo in TIPOS_EXCECAO:
+        metricas.EXCECOES_ABERTAS.labels(tipo).set(int(abertas.get(tipo, 0)))
 
 
 async def registar_mensagem_recusada(
@@ -2307,6 +2380,9 @@ async def registar_mensagem_recusada(
     )
     await session.commit()
     _log.error("mensagem_recusada", extra={"tarefa": tarefa, "id": ident, "motivo": motivo})
+    if tarefa in (AAD_IMPORTAR_RETORNO, AAD_IMPORTAR_EXTRATO):
+        # Um retorno ou extrato que nem se abre também é um ficheiro que não entrou.
+        metricas.contar_ficheiro_rejeitado(None, "mensagem_recusada")
     return excecao
 
 
@@ -2595,9 +2671,14 @@ async def importar_extrato(session: AsyncSession, envelope: object) -> Resultado
         )
         await _avisar_ficheiro_invalido(session, extrato_id, f"extrato_{erro}", excecao)
         await session.commit()
+        metricas.contar_ficheiro_rejeitado(banco.codigo if banco else None, f"extrato_{erro}")
         return ResultadoExtrato(valido=False)
     await session.commit()
     confere = saldo_razao == saldo_final
+    if banco is not None and saldo_razao is not None and type(saldo_final) is int:
+        metricas.FLG_DIFERENCA.labels(metricas.etiqueta_banco(banco.codigo)).set(
+            saldo_final - saldo_razao
+        )
     if not confere:
         _log.error("flg_nao_confere", extra={"extrato_id": str(extrato_id), "data": str(dia)})
     return ResultadoExtrato(confere=confere, saldo_razao=saldo_razao)

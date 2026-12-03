@@ -40,8 +40,8 @@ Future<bool> limparSessaoDeOutraInstalacao({
   return true;
 }
 
-/// Para chamar no `main` antes do `runApp`, só no Android e no iOS (na web os tokens
-/// ficam no sessionStorage do separador). No Android também protege de um restauro de
+/// Para chamar no `main` antes do `runApp`, só no Android e no iOS (na web o acesso fica
+/// em memória e o refresh num cookie HttpOnly). No Android também protege de um restauro de
 /// backup, embora a app tenha `allowBackup="false"`.
 Future<void> prepararSessaoNoArranque() async {
   if (kIsWeb) return;

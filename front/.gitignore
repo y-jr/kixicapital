@@ -1,0 +1,4 @@
+# Assinatura Android do release (ver README.md): nunca no git.
+key.properties
+*.jks
+*.keystore

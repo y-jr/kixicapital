@@ -38,3 +38,6 @@ Thumbs.db
 
 # Ferramentas
 .import_linter_cache/
+
+# Alvos das sondas por ambiente (copiados de blackbox.yml.exemplo na VPS)
+infra/observabilidade/alvos/*.yml

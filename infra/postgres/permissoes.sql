@@ -20,6 +20,7 @@ CREATE TEMP TABLE _politica (tabela text PRIMARY KEY, app text NOT NULL, leitura
 --      'apagavel'   = SELECT, INSERT, UPDATE, DELETE (só onde o código apaga, com motivo)
 --      'auditoria'  = SELECT (os triggers SECURITY DEFINER escrevem como kixi_owner; os
 --                     eventos sem escrita passam por kixi_registar_evento)
+--      'leitura'    = SELECT (outro papel escreve; ex.: auditoria_selo, só o kixi_selador)
 --      'nenhum'     = sem acesso
 -- leitura (kixi_leitura, relatórios/BI; revisão de segurança S6, M2). SEMPRE por coluna:
 --      'filtrado'   = todas as colunas EXCETO as que batem em _sensivel (abaixo)
@@ -37,7 +38,13 @@ INSERT INTO _politica VALUES
     ('extrato_flg',              'acrescento', 'filtrado'),
     ('verificacao_razao',        'acrescento', 'filtrado'),
     -- A auditoria guarda antes/depois, IP e ator: só a Compliance, pela app (GET /admin/auditoria).
+    -- Desde a 0012 é particionada por mês: as partições (auditoria_pAAAA_MM, auditoria_padrao)
+    -- não têm política própria nem privilégios; a app lê-as só pelo pai (ver abaixo).
     ('auditoria',                'auditoria',  'nenhum'),
+    -- Selos da auditoria (0012/0014): só o kixi_selador insere (bloco no fim); a app só lê
+    -- (a CLI verifica). Revisão pós-S6, M2: uma RCE na API não consegue forjar nem parar a
+    -- cadeia.
+    ('auditoria_selo',           'leitura',    'nenhum'),
     -- Estado que o domínio altera (os triggers limitam o quê e para onde)
     ('banco',                    'mutavel',    'filtrado'),
     -- Credenciais (hash, TOTP), nome e e-mail fora.
@@ -87,7 +94,11 @@ BEGIN
     SELECT string_agg(c.relname, ', ' ORDER BY c.relname) INTO em_falta
     FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p')
-      AND c.relname NOT IN (SELECT tabela FROM _politica);
+      AND c.relname NOT IN (SELECT tabela FROM _politica)
+      -- Uma partição segue a política do pai (acesso só por ele), se o pai a tiver.
+      AND NOT (c.relispartition
+               AND (SELECT r.relname FROM pg_class r WHERE r.oid = pg_partition_root(c.oid))
+                   IN (SELECT tabela FROM _politica));
     IF em_falta IS NOT NULL THEN
         RAISE EXCEPTION 'tabelas sem política de permissões em infra/postgres/permissoes.sql: %',
             em_falta;
@@ -113,7 +124,7 @@ BEGIN
             WHEN 'apagavel' THEN
                 EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON public.%I TO kixi_app',
                                p.tabela);
-            WHEN 'auditoria' THEN
+            WHEN 'auditoria', 'leitura' THEN
                 EXECUTE format('GRANT SELECT ON public.%I TO kixi_app', p.tabela);
             ELSE
                 NULL;
@@ -142,6 +153,45 @@ GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO kixi_app;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA public FROM PUBLIC, kixi_app, kixi_leitura;
 GRANT EXECUTE ON FUNCTION
     public.kixi_registar_evento(text, text, text, text, jsonb, inet, text) TO kixi_app;
+-- Job `kixi.auditoria.manter` (0012): cria as partições mensais à frente (SECURITY DEFINER,
+-- como kixi_owner: a app continua sem CREATE) e conta as linhas da DEFAULT (alerta).
+-- kixi_auditoria_particao(date) fica só para o dono.
+GRANT EXECUTE ON FUNCTION
+    public.kixi_auditoria_garantir_particoes(integer),
+    public.kixi_auditoria_linhas_na_padrao()
+    TO kixi_app;
+
+-- Tabelas criadas no futuro pelo dono (ex.: as partições da auditoria, criadas pelo job
+-- através da função acima) nascem sem privilégios para a app, a leitura e PUBLIC. O REVOKE
+-- ALL do início já apanha as que existem; isto fixa-o para as próximas, mesmo que alguém
+-- mude os privilégios por omissão. As partições não precisam de privilégios: o acesso é
+-- verificado só no pai.
+ALTER DEFAULT PRIVILEGES FOR ROLE kixi_owner IN SCHEMA public
+    REVOKE ALL ON TABLES FROM PUBLIC, kixi_app, kixi_leitura;
+
+-- Papel da selagem da auditoria (revisão pós-S6, M2): `kixi_selador`, LOGIN, criado pelo
+-- superutilizador (10-papeis.sh; ver back/migrations/versions/README.md). Só lê a auditoria,
+-- só insere selos e só vê o instante da transação aberta mais antiga (função do dono, que
+-- precisa de pg_read_all_stats; I1). Nada mais: sem dados de negócio, sem eventos, sem DDL.
+-- Sem o papel, a selagem não corre fora de dev (o job falha e alerta).
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'kixi_selador') THEN
+        RAISE WARNING 'papel kixi_selador em falta: a selagem da auditoria não corre fora de dev';
+        RETURN;
+    END IF;
+    EXECUTE format('GRANT CONNECT ON DATABASE %I TO kixi_selador', current_database());
+    GRANT USAGE ON SCHEMA public TO kixi_selador;
+    REVOKE CREATE ON SCHEMA public FROM kixi_selador;
+    REVOKE ALL ON ALL TABLES IN SCHEMA public FROM kixi_selador;
+    REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM kixi_selador;
+    REVOKE ALL ON ALL FUNCTIONS IN SCHEMA public FROM kixi_selador;
+    GRANT SELECT ON public.auditoria TO kixi_selador;
+    GRANT SELECT, INSERT ON public.auditoria_selo TO kixi_selador;
+    GRANT EXECUTE ON FUNCTION public.kixi_auditoria_transacoes_abertas() TO kixi_selador;
+    ALTER DEFAULT PRIVILEGES FOR ROLE kixi_owner IN SCHEMA public
+        REVOKE ALL ON TABLES FROM kixi_selador;
+END $$;
 
 -- Ninguém além do dono cria objetos; TEMP já foi retirado a PUBLIC na base (10-papeis.sh).
 REVOKE CREATE ON SCHEMA public FROM PUBLIC, kixi_app, kixi_leitura;

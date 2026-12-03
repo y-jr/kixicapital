@@ -108,4 +108,34 @@ void main() {
     expect(redirecionar(analista, Uri.parse('/entrar')), '/painel');
     expect(redirecionar(analista, Uri.parse('/ciclos')), isNull);
   });
+
+  testWidgets('web: a sessão volta pelo cookie e sair chama /auth/sair', (
+    tester,
+  ) async {
+    final (servidor, sessao) = await abrir(
+      tester,
+      papel: 'banco_supervisor',
+      web: true,
+      respostas: {
+        '/auth/refresh': () =>
+            json(200, {'access_token': tokenDe('banco_supervisor')}),
+        '/auth/sair': () => json(204, null),
+      },
+    );
+    // Sem nada guardado no browser: a sessão veio do cookie HttpOnly.
+    final refresh = servidor.pedidos.first;
+    expect(refresh.$1, '/auth/refresh');
+    expect(refresh.$2, isNull);
+    expect(refresh.$4[ContratoSessaoWeb.cabecalhoCliente], 'web');
+    expect(await sessao.tokenRefresh(), isNull);
+    expect(find.text('E-mail institucional'), findsNothing);
+
+    await tester.tap(find.byTooltip('Terminar sessão'));
+    await tester.pumpAndSettle();
+    final sair = servidor.pedidos.last;
+    expect(sair.$1, '/auth/sair');
+    expect(sair.$2, isNull);
+    expect(sair.$4[ContratoSessaoWeb.cabecalhoCliente], 'web');
+    expect(find.text('E-mail institucional'), findsOneWidget);
+  });
 }

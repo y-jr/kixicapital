@@ -95,6 +95,21 @@ def cab(quem: dict[str, Any]) -> dict[str, str]:
     return {"Authorization": quem["Authorization"]}
 
 
+async def mercado(api: Any, quem: dict[str, Any], **params: Any) -> list[dict[str, Any]]:
+    """`GET /kixikilas` (RNF-16, paginado) com todas as páginas, a seguir o cursor. A BD dos
+    testes de integração é partilhada: a kixikila de um teste pode não estar na 1.ª página."""
+    itens: list[dict[str, Any]] = []
+    cursor = None
+    while True:
+        consulta = {"limite": 100, **params, **({"cursor": cursor} if cursor else {})}
+        r = await api.get("/api/v1/kixikilas", headers=cab(quem), params=consulta)
+        assert r.status_code == 200, r.text
+        itens += r.json()["itens"]
+        cursor = r.json()["proximo_cursor"]
+        if cursor is None:
+            return itens
+
+
 async def participante_com_sessao(
     api: Any, mensageiro: MensageiroMemoria, banco_id: uuid.UUID
 ) -> dict[str, Any]:

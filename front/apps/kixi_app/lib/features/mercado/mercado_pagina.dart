@@ -16,151 +16,321 @@ final capacidadeProvider = FutureProvider.autoDispose<Capacidade>((ref) {
   return ref.watch(mercadoProvider).capacidade();
 });
 
-/// Nível escolhido no filtro (null = todos).
-final nivelFiltroProvider = NotifierProvider<_Nivel, NivelMercado?>(_Nivel.new);
+/// Filtros escolhidos (nível, banco, só compatíveis), aplicados no servidor. Voltam ao
+/// valor inicial quando a sessão muda.
+final filtroMercadoProvider =
+    NotifierProvider<FiltroMercadoAtual, FiltroMercado>(FiltroMercadoAtual.new);
 
-class _Nivel extends Notifier<NivelMercado?> {
+class FiltroMercadoAtual extends Notifier<FiltroMercado> {
   @override
-  NivelMercado? build() {
+  FiltroMercado build() {
     ref.reiniciarComASessao();
-    return null;
+    return const FiltroMercado();
   }
 
-  void escolher(NivelMercado? nivel) => state = nivel;
+  void nivel(NivelMercado? nivel) => state = state.copiar(nivel: () => nivel);
+
+  void banco(String? bancoId) => state = state.copiar(bancoId: () => bancoId);
+
+  void soCompativeis(bool valor) => state = state.copiar(soCompativeis: valor);
+
+  /// "Ver todos": sem nível, sem banco e também as não compatíveis.
+  void limpar() => state = const FiltroMercado(soCompativeis: false);
 }
 
-/// Mostrar só as compatíveis (RF-MKT-04)? Por omissão sim, como no mockup 07.
-final soCompativeisProvider = NotifierProvider<_Compativeis, bool>(
-  _Compativeis.new,
-);
+/// O que já se carregou de uma combinação de filtros: as páginas juntas e o cursor da
+/// seguinte.
+class ListaMercado {
+  const ListaMercado({
+    required this.itens,
+    this.seguinte,
+    this.aCarregarMais = false,
+    this.erroMais,
+  });
 
-class _Compativeis extends Notifier<bool> {
+  final List<KixikilaMercado> itens;
+
+  /// null = já não há mais páginas.
+  final String? seguinte;
+  final bool aCarregarMais;
+
+  /// Erro da última página pedida (as anteriores continuam visíveis).
+  final Object? erroMais;
+}
+
+/// O mercado paginado, uma lista por combinação de filtros (RNF-16, TC-24): cada uma
+/// fica [cacheMercado] em memória, por isso voltar a um filtro ou ao separador não repete
+/// o pedido. `ref.invalidate(mercadoListaProvider)` recomeça todas do início.
+final mercadoListaProvider = AsyncNotifierProvider.autoDispose
+    .family<MercadoLista, ListaMercado, FiltroMercado>(MercadoLista.new);
+
+class MercadoLista extends AsyncNotifier<ListaMercado> {
+  MercadoLista(this.filtro);
+
+  final FiltroMercado filtro;
+
   @override
-  bool build() {
-    ref.reiniciarComASessao();
-    return true;
+  Future<ListaMercado> build() async {
+    ref
+      ..exigirSessao()
+      ..manterEmCache(cacheMercado);
+    final pagina = await ref.watch(mercadoProvider).mercado(filtro: filtro);
+    return ListaMercado(itens: pagina.itens, seguinte: pagina.proximoCursor);
   }
 
-  void escolher(bool valor) => state = valor;
+  /// A página seguinte (scroll infinito). Não faz nada se já está a pedir ou se não há mais.
+  Future<void> carregarMais() async {
+    final atual = state.value;
+    if (state.isLoading ||
+        atual == null ||
+        atual.seguinte == null ||
+        atual.aCarregarMais) {
+      return;
+    }
+    state = AsyncData(
+      ListaMercado(
+        itens: atual.itens,
+        seguinte: atual.seguinte,
+        aCarregarMais: true,
+      ),
+    );
+    ListaMercado seguinte;
+    try {
+      final pagina = await ref
+          .read(mercadoProvider)
+          .mercado(filtro: filtro, cursor: atual.seguinte);
+      seguinte = ListaMercado(
+        itens: [...atual.itens, ...pagina.itens],
+        seguinte: pagina.proximoCursor,
+      );
+    } on Object catch (e) {
+      seguinte = ListaMercado(
+        itens: atual.itens,
+        seguinte: atual.seguinte,
+        erroMais: e,
+      );
+    }
+    // Entretanto puxou-se para atualizar (ou mudou a sessão): esta página já não conta.
+    if (!ref.mounted || !identical(state.value?.itens, atual.itens)) return;
+    state = AsyncData(seguinte);
+  }
 }
-
-/// Todas as kixikilas do mercado num só pedido; o filtro de nível é aplicado no
-/// dispositivo, para mudar de nível não voltar a pedir a lista (RNF-16, TC-24).
-final mercadoListaProvider = FutureProvider.autoDispose<List<KixikilaMercado>>((
-  ref,
-) {
-  ref
-    ..exigirSessao()
-    ..manterEmCache(cacheMercado);
-  return ref.watch(mercadoProvider).mercado();
-});
 
 /// Mockups 07 (telemóvel) e 19 (web) · Mercado (RF-MKT-03 a 05); 18 sem resultados.
+/// Lista paginada no servidor, com scroll infinito.
 class MercadoPagina extends ConsumerWidget {
   const MercadoPagina({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final nivel = ref.watch(nivelFiltroProvider);
-    final lista = ref
-        .watch(mercadoListaProvider)
-        .whenData(
-          (todas) => [
-            for (final k in todas)
-              if (nivel == null || k.nivel == nivel) k,
-          ],
-        );
-    final soCompativeis = ref.watch(soCompativeisProvider);
+    final filtro = ref.watch(filtroMercadoProvider);
+    final lista = ref.watch(mercadoListaProvider(filtro));
     final largo = MediaQuery.sizeOf(context).width >= 900;
     return RefreshIndicator(
       onRefresh: () async {
         ref
           ..invalidate(mercadoListaProvider)
           ..invalidate(capacidadeProvider);
-        await ref.read(mercadoListaProvider.future);
+        await ref.read(mercadoListaProvider(filtro).future);
       },
       child: ListView(
+        // Puxar para atualizar também com poucas kixikilas.
+        physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.all(20),
         children: [
           const _CartaoCapacidade(),
           const SizedBox(height: 16),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              ChoiceChip(
-                label: Text(
-                  'Compatíveis${_contagem(lista, (k) => k.compativel)}',
-                ),
-                selected: soCompativeis,
-                onSelected: (_) =>
-                    ref.read(soCompativeisProvider.notifier).escolher(true),
-              ),
-              ChoiceChip(
-                label: Text('Todas${_contagem(lista, (_) => true)}'),
-                selected: !soCompativeis,
-                onSelected: (_) =>
-                    ref.read(soCompativeisProvider.notifier).escolher(false),
-              ),
-              PopupMenuButton<NivelMercado?>(
-                tooltip: 'Filtrar por nível',
-                onSelected: (n) =>
-                    ref.read(nivelFiltroProvider.notifier).escolher(n),
-                itemBuilder: (_) => [
-                  const PopupMenuItem(child: Text('Todos os níveis')),
-                  for (final n in NivelMercado.values)
-                    PopupMenuItem(value: n, child: Text(n.rotulo)),
-                ],
-                child: Chip(
-                  avatar: const Icon(Icons.filter_list, size: 16),
-                  label: Text(nivel?.rotulo ?? 'Nível'),
-                ),
+          _Filtros(filtro: filtro, largo: largo),
+          const SizedBox(height: 16),
+          ...lista.when(
+            loading: () => const [
+              Padding(
+                padding: EdgeInsets.all(40),
+                child: Center(child: CircularProgressIndicator()),
               ),
             ],
-          ),
-          const SizedBox(height: 16),
-          lista.when(
-            loading: () => const Padding(
-              padding: EdgeInsets.all(40),
-              child: Center(child: CircularProgressIndicator()),
-            ),
-            error: (e, _) => _SemLigacao(erro: e),
-            data: (todas) {
-              final visiveis = [
-                for (final k in todas)
-                  if (k.compativel || !soCompativeis) k,
-              ];
-              if (visiveis.isEmpty) return _SemResultados(nivel: nivel);
-              final cartoes = [for (final k in visiveis) _CartaoKixikila(k)];
-              if (!largo) {
-                return Column(
-                  children: [
-                    for (final c in cartoes)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 12),
-                        child: c,
-                      ),
+            error: (e, _) => [_SemLigacao(erro: e)],
+            data: (l) => l.itens.isEmpty
+                ? [_SemResultados(filtro: filtro)]
+                : [
+                    if (largo)
+                      Wrap(
+                        spacing: 16,
+                        runSpacing: 16,
+                        children: [
+                          for (final k in l.itens)
+                            SizedBox(width: 340, child: _CartaoKixikila(k)),
+                        ],
+                      )
+                    else
+                      for (final k in l.itens)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 12),
+                          child: _CartaoKixikila(k),
+                        ),
+                    _FimDaLista(filtro: filtro, lista: l),
                   ],
-                );
-              }
-              return Wrap(
-                spacing: 16,
-                runSpacing: 16,
-                children: [
-                  for (final c in cartoes) SizedBox(width: 340, child: c),
-                ],
-              );
-            },
           ),
         ],
       ),
     );
   }
+}
 
-  static String _contagem(
-    AsyncValue<List<KixikilaMercado>> lista,
-    bool Function(KixikilaMercado) teste,
-  ) => lista.hasValue ? ' · ${lista.value!.where(teste).length}' : '';
+/// Compatíveis/Todas, nível e, na web larga (mockup 19), banco.
+class _Filtros extends ConsumerWidget {
+  const _Filtros({required this.filtro, required this.largo});
+
+  final FiltroMercado filtro;
+  final bool largo;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final escolher = ref.read(filtroMercadoProvider.notifier);
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        ChoiceChip(
+          label: const Text('Compatíveis'),
+          selected: filtro.soCompativeis,
+          onSelected: (_) => escolher.soCompativeis(true),
+        ),
+        ChoiceChip(
+          label: const Text('Todas'),
+          selected: !filtro.soCompativeis,
+          onSelected: (_) => escolher.soCompativeis(false),
+        ),
+        if (largo)
+          for (final n in const [
+            NivelMercado.terciario,
+            NivelMercado.secundario,
+            NivelMercado.primario,
+          ])
+            FilterChip(
+              label: Text(n.rotulo),
+              selected: filtro.nivel == n,
+              onSelected: (sim) => escolher.nivel(sim ? n : null),
+            )
+        else
+          // Valores em registo: um item com valor null não chama o onSelected.
+          PopupMenuButton<(NivelMercado?,)>(
+            tooltip: 'Filtrar por nível',
+            onSelected: (v) => escolher.nivel(v.$1),
+            itemBuilder: (_) => [
+              const PopupMenuItem(
+                value: (null,),
+                child: Text('Todos os níveis'),
+              ),
+              for (final n in NivelMercado.values)
+                PopupMenuItem(value: (n,), child: Text(n.rotulo)),
+            ],
+            child: Chip(
+              avatar: const Icon(Icons.filter_list, size: 16),
+              label: Text(filtro.nivel?.rotulo ?? 'Nível'),
+            ),
+          ),
+        if (largo) _FiltroBanco(bancoId: filtro.bancoId),
+      ],
+    );
+  }
+}
+
+/// Mockup 19 · filtro por banco criador (GET /bancos, só na web larga).
+class _FiltroBanco extends ConsumerWidget {
+  const _FiltroBanco({required this.bancoId});
+
+  final String? bancoId;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final bancos = ref.watch(listaBancosProvider).value ?? const <Banco>[];
+    String? nome;
+    for (final b in bancos) {
+      if (b.id == bancoId) nome = b.codigo;
+    }
+    return PopupMenuButton<(String?,)>(
+      tooltip: 'Filtrar por banco',
+      enabled: bancos.isNotEmpty,
+      onSelected: (v) => ref.read(filtroMercadoProvider.notifier).banco(v.$1),
+      itemBuilder: (_) => [
+        const PopupMenuItem(value: (null,), child: Text('Todos os bancos')),
+        for (final b in bancos)
+          PopupMenuItem(value: (b.id,), child: Text(b.nome)),
+      ],
+      child: Chip(
+        avatar: const Icon(Icons.filter_list, size: 16),
+        label: Text(nome ?? 'Banco'),
+      ),
+    );
+  }
+}
+
+/// Fim da lista: pede a página seguinte quando aparece no ecrã, mostra que está a
+/// carregar e, se falhar, o erro com "Tentar de novo".
+class _FimDaLista extends ConsumerWidget {
+  const _FimDaLista({required this.filtro, required this.lista});
+
+  final FiltroMercado filtro;
+  final ListaMercado lista;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final notifier = ref.read(mercadoListaProvider(filtro).notifier);
+    if (lista.erroMais case final erro?) {
+      return Padding(
+        padding: const EdgeInsets.only(top: 4),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            KixiCaixa(tipo: KixiCaixaTipo.aviso, texto: textoErro(erro)),
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              onPressed: notifier.carregarMais,
+              icon: const Icon(Icons.refresh),
+              label: const Text('Tentar de novo'),
+            ),
+          ],
+        ),
+      );
+    }
+    if (lista.seguinte == null) return const SizedBox.shrink();
+    // Uma chave por página: cada nova página volta a montar o gatilho. A lista só o
+    // constrói quando está perto do ecrã.
+    return _Gatilho(
+      key: ValueKey(lista.itens.length),
+      aoAparecer: notifier.carregarMais,
+    );
+  }
+}
+
+class _Gatilho extends StatefulWidget {
+  const _Gatilho({super.key, required this.aoAparecer});
+
+  final VoidCallback aoAparecer;
+
+  @override
+  State<_Gatilho> createState() => _GatilhoState();
+}
+
+class _GatilhoState extends State<_Gatilho> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) widget.aoAparecer();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => const Padding(
+    padding: EdgeInsets.all(16),
+    child: Center(
+      child: CircularProgressIndicator(
+        semanticsLabel: 'A carregar mais kixikilas',
+      ),
+    ),
+  );
 }
 
 /// Cartão marinho "Capacidade mensal disponível" (07, 19).
@@ -423,13 +593,16 @@ class _CartaoKixikila extends StatelessWidget {
 
 /// Mockup 18 · sem resultados. "Ativar alertas de mercado" é do RF-NOT (S5).
 class _SemResultados extends ConsumerWidget {
-  const _SemResultados({required this.nivel});
+  const _SemResultados({required this.filtro});
 
-  final NivelMercado? nivel;
+  final FiltroMercado filtro;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final tema = Theme.of(context);
+    final nivel = filtro.nivel;
+    final comFiltros =
+        filtro.soCompativeis || nivel != null || filtro.bancoId != null;
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 40, 12, 0),
       child: Column(
@@ -445,27 +618,30 @@ class _SemResultados extends ConsumerWidget {
           ),
           const SizedBox(height: 16),
           Text(
-            'Ainda não há kixikilas compatíveis',
+            filtro.soCompativeis
+                ? 'Ainda não há kixikilas compatíveis'
+                : 'Não há kixikilas abertas',
             textAlign: TextAlign.center,
             style: tema.textTheme.titleLarge?.copyWith(fontSize: 20),
           ),
           const SizedBox(height: 8),
           Text(
-            nivel == null
+            !filtro.soCompativeis
+                ? 'Não há grupos abertos no mercado com estes filtros.'
+                : nivel == null
                 ? 'Com a tua capacidade atual não há grupos abertos no mercado.'
                 : 'Com a tua capacidade atual não há grupos abertos no '
-                      '${nivel!.mercado.toLowerCase()}.',
+                      '${nivel.mercado.toLowerCase()}.',
             textAlign: TextAlign.center,
             style: TextStyle(color: tema.colorScheme.onSurfaceVariant),
           ),
-          const SizedBox(height: 12),
-          TextButton(
-            onPressed: () {
-              ref.read(nivelFiltroProvider.notifier).escolher(null);
-              ref.read(soCompativeisProvider.notifier).escolher(false);
-            },
-            child: const Text('Ver todos os níveis'),
-          ),
+          if (comFiltros) ...[
+            const SizedBox(height: 12),
+            TextButton(
+              onPressed: ref.read(filtroMercadoProvider.notifier).limpar,
+              child: const Text('Ver todos os níveis'),
+            ),
+          ],
         ],
       ),
     );
@@ -485,7 +661,9 @@ class _SemLigacao extends ConsumerWidget {
       KixiCaixa(tipo: KixiCaixaTipo.aviso, texto: textoErro(erro)),
       const SizedBox(height: 12),
       OutlinedButton.icon(
-        onPressed: () => ref.invalidate(mercadoListaProvider),
+        onPressed: () => ref.invalidate(
+          mercadoListaProvider(ref.read(filtroMercadoProvider)),
+        ),
         icon: const Icon(Icons.refresh),
         label: const Text('Tentar de novo'),
       ),

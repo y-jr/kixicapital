@@ -1,0 +1,8 @@
+# Copiar para blackbox.yml (na VPS) e pôr os domínios do ambiente. O Prometheus relê este
+# ficheiro sozinho (file_sd), sem reiniciar. Sem domínios aqui no git: diferem entre staging
+# e produção, e o mesmo prometheus.yml serve os dois (RNF-19).
+- targets:
+    - https://api.exemplo.ao/health
+    - https://app.exemplo.ao/
+    - https://banco.exemplo.ao/
+    - https://backoffice.exemplo.ao/

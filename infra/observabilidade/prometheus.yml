@@ -1,0 +1,70 @@
+# Prometheus da VPS (perfil `observabilidade` do infra/docker-compose.yml; RNF-14, secção 9.1).
+# Validado na CI com `promtool check config` (job `observabilidade` da ci.yml), que também
+# verifica as regras de alertas.yml; os alertas têm testes em alertas.test.yml.
+#
+# Tudo pela rede `observabilidade` (internal: true, sem portas publicadas). Sem segredos:
+# nenhum alvo pede autenticação (as portas de métricas só existem na rede interna).
+global:
+  scrape_interval: 15s
+  scrape_timeout: 10s
+  evaluation_interval: 15s
+  external_labels:
+    sistema: kixi
+    # O Prometheus 3 expande variáveis nas etiquetas externas: KIXI_AMBIENTE do compose.
+    ambiente: ${KIXI_AMBIENTE}
+
+rule_files:
+  - /etc/prometheus/alertas.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  - job_name: alertmanager
+    static_configs:
+      - targets: ["alertmanager:9093"]
+
+  # Worker Celery: métricas de negócio (kixi_job_*, kixi_razao_*, kixi_flg_*, kixi_ficheiro_*,
+  # kixi_excecoes_*, kixi_auditoria_*; back/src/kixi/core/metricas.py) em 9101, só no IP fixo
+  # do worker na rede `observabilidade` (KIXI_METRICAS_ENDERECO; o worker não escala).
+  - job_name: worker
+    static_configs:
+      - targets: ["172.30.30.20:9101"]
+    # As kixi_job_* já trazem o nome da tarefa Celery na etiqueta `tarefa` (core/metricas.py).
+
+  # Caddy: caddy_http_request_* (alerta de 5xx > 1%), no sítio interno :9180 do Caddyfile.
+  - job_name: caddy
+    static_configs:
+      - targets: ["caddy:9180"]
+
+  # postgres_exporter com o papel kixi_monitor (pg_monitor): arquivo de WAL, ligações, commits.
+  - job_name: postgres
+    static_configs:
+      - targets: ["postgres-exporter:9187"]
+
+  # Sondas HTTPS de fora para dentro (DNS público → Caddy → API): /health e validade dos
+  # certificados. Os alvos dependem do ambiente (domínios), por isso vêm de um ficheiro na
+  # VPS: infra/observabilidade/alvos/blackbox.yml (copiar de blackbox.yml.exemplo).
+  - job_name: blackbox
+    metrics_path: /probe
+    params:
+      module: [https_2xx]
+    file_sd_configs:
+      - files: ["/etc/prometheus/alvos/blackbox*.yml"]
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: alvo
+      - target_label: __address__
+        replacement: blackbox:9115
+
+  - job_name: blackbox-exporter
+    static_configs:
+      - targets: ["blackbox:9115"]

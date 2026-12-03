@@ -7,7 +7,10 @@
 #   o --replace quando a versão do Caddy já trouxer a correção;
 # - no futuro, acrescentar aqui o WAF (coraza-caddy + OWASP CRS, secção 9.1).
 FROM caddy:2.11.9-builder-alpine@sha256:86e132d1d6db8850352b2dbc15f82a4cb25363ac305ee41e11405873e5931f37 AS build
-RUN xcaddy build v2.11.9 \
+# XCADDY_SETCAP=0: o builder oficial põe cap_net_bind_service=ep no binário, e um binário com
+# capabilities de ficheiro não arranca com `cap_drop: [ALL]` + no-new-privileges ("exec
+# /usr/bin/caddy: operation not permitted"). As portas baixas vêm do sysctl (ver acima).
+RUN XCADDY_SETCAP=0 xcaddy build v2.11.9 \
     --replace golang.org/x/net=golang.org/x/net@v0.62.0 \
     --output /usr/bin/caddy
 

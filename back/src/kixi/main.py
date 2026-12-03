@@ -13,6 +13,7 @@ from kixi.modules.carteira import api as carteira
 from kixi.modules.elegibilidade import api as elegibilidade
 from kixi.modules.faturacao import api as faturacao
 from kixi.modules.identidade import api as identidade
+from kixi.modules.identidade.sessao_web import CABECALHO_CLIENTE
 from kixi.modules.liquidacao import api as liquidacao
 from kixi.modules.mercado import api as mercado
 from kixi.modules.notificacoes import api as notificacoes
@@ -52,11 +53,25 @@ def create_app() -> FastAPI:
         description="Poupança coletiva rotativa (kixikila) integrada com os bancos.",
         lifespan=_arranque,
     )
+    # Só origens explícitas (`config.py` recusa "*") e só os cabeçalhos que as apps usam.
+    # Credenciais (o cookie do refresh token) só em dev, entre as portas de localhost: fora
+    # de dev as apps chamam a API na própria origem e nenhum pedido entre origens leva o
+    # cookie nem lê a resposta com ele (revisão de segurança pós-S6, A1). `X-Kixi-Cliente`
+    # não é "simples": entre origens, obriga a um preflight.
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origens,
-        allow_methods=["*"],
-        allow_headers=["*"],
+        allow_credentials=settings.ambiente == "dev",
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+        allow_headers=[
+            "Authorization",
+            "Content-Type",
+            "Accept",
+            "Accept-Language",
+            "Idempotency-Key",
+            CABECALHO_CORRELACAO,
+            CABECALHO_CLIENTE,
+        ],
         expose_headers=[CABECALHO_CORRELACAO],
     )
     # Adicionado depois do CORS, fica por fora: o contexto existe em todo o pedido.

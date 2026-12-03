@@ -12,6 +12,7 @@ from collections.abc import AsyncIterator
 import httpx
 import pytest
 from apoio import cab, correr, operador
+from prometheus_client import REGISTRY
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
@@ -32,6 +33,10 @@ async def engine(engine_isolado: AsyncEngine) -> AsyncIterator[AsyncEngine]:
     yield engine_isolado
 
 
+def _metrica(nome: str, **etiquetas: str) -> float | None:
+    return REGISTRY.get_sample_value(nome, etiquetas)
+
+
 async def _registar(session: AsyncSession, valor: int) -> bool:
     chave = f"teste:{uuid7()}"
     feito = await razao.registar(
@@ -47,6 +52,7 @@ async def test_tc14_desequilibrio_injetado_dispara_o_alerta(
 ) -> None:
     assert await correr(engine, _registar, 1_000)
     assert (await correr(engine, liquidacao.verificar_balancete)).equilibrado
+    assert _metrica("kixi_razao_desequilibrio_centimos") == 0  # RNF-14: equilibrado
 
     caplog.set_level(logging.ERROR, logger="kixi.clkc")
     async with engine.connect() as conn:
@@ -77,11 +83,18 @@ async def test_tc14_desequilibrio_injetado_dispara_o_alerta(
         ).all()
         assert [(t, c) for t, c in excecoes] == [("balancete_desequilibrado", "balancete")]
         assert any(r.message == "balancete_desequilibrado" for r in caplog.records)
+        # RNF-14: o alerta RazaoDesequilibrado (gauge ≠ 0) e a exceção aberta por tipo.
+        assert _metrica("kixi_razao_desequilibrio_centimos") == 1
+        assert _metrica("kixi_razao_transacoes_desequilibradas") == 1
+        assert _metrica("kixi_excecoes_abertas", tipo="balancete_desequilibrado") == 1
+        assert _metrica("kixi_excecoes_abertas", tipo="contribuicao_em_falta") == 0
         await session.close()
         await transacao.rollback()
 
     # Desfeito: o razão volta a fechar e os triggers voltam a estar ligados.
     assert (await correr(engine, liquidacao.verificar_balancete)).equilibrado
+    assert _metrica("kixi_razao_desequilibrio_centimos") == 0
+    assert _metrica("kixi_excecoes_abertas", tipo="balancete_desequilibrado") == 0
     financeiro = await operador(engine, Papel.KIXI_FINANCEIRO)
     compliance = await operador(engine, Papel.KIXI_COMPLIANCE)
     for quem in (financeiro, compliance):
@@ -90,6 +103,24 @@ async def test_tc14_desequilibrio_injetado_dispara_o_alerta(
     operador_kixi = await operador(engine, Papel.KIXI_OPERADOR)
     r = await api.get("/api/v1/admin/razao/balancete", headers=cab(operador_kixi))
     assert r.status_code == 403
+
+
+async def test_linhas_de_uma_chave_que_nao_existe(engine: AsyncEngine) -> None:
+    """`linhas_da_transacao` distingue "não lançado" (None) de "lançado" (as linhas): é por
+    aqui que o D0 sabe quanto voltar a pagar (`_valor_a_pagar`)."""
+    assert await correr(engine, razao.linhas_da_transacao, f"teste:{uuid7()}") is None
+    chave = f"teste:{uuid7()}"
+    t = Transacao("teste", "linhas", chave, (debito(OPERACIONAL, 9), credito(IVA, 9)))
+
+    async def registar(session: AsyncSession) -> None:
+        await razao.registar(session, t)
+        await session.commit()
+
+    await correr(engine, registar)
+    assert await correr(engine, razao.linhas_da_transacao, chave) == {
+        str(OPERACIONAL): 9,
+        str(IVA): -9,
+    }
 
 
 async def test_tc13_conta_do_iva_e_imutavel(engine: AsyncEngine) -> None:

@@ -214,4 +214,50 @@ void main() {
       expect(novaTentativa(2, ProblemaApi.semLigacao), isNull);
     });
   });
+
+  group('web: sessão pelo cookie HttpOnly', () {
+    ProviderContainer montarWeb(ServidorFalso servidor) {
+      final sessao = ArmazenamentoSessaoEmMemoria();
+      const config = KixiConfig(
+        apiUrl: 'http://api.test',
+        refreshEmCookie: true,
+      );
+      final dio = Dio(BaseOptions(baseUrl: 'http://api.test/api/v1'))
+        ..httpClientAdapter = servidor;
+      return ProviderContainer.test(
+        overrides: [
+          configProvider.overrideWithValue(config),
+          sessaoProvider.overrideWithValue(sessao),
+          clienteApiProvider.overrideWithValue(
+            ClienteApi(config: config, sessao: sessao, dio: dio),
+          ),
+        ],
+      );
+    }
+
+    test('ao recarregar a página, a sessão volta pelo cookie', () async {
+      final servidor = ServidorFalso({
+        '/auth/refresh': (_) =>
+            json(200, {'access_token': token('participante')}),
+        '/auth/sair': (_) => json(204, {}),
+      });
+      final container = montarWeb(servidor);
+      final u = await container.read(utilizadorAtualProvider.future);
+      expect(u?.papel, Papel.participante);
+      expect(servidor.pedidos.single.path, '/auth/refresh');
+
+      // Depois de sair, não há sessão para recuperar (o servidor apagou o cookie).
+      await container.read(utilizadorAtualProvider.notifier).sair();
+      expect(servidor.pedidos.last.path, '/auth/sair');
+      expect(container.read(utilizadorAtualProvider).value, isNull);
+    });
+
+    test('sem cookie, abre sem sessão', () async {
+      final servidor = ServidorFalso({
+        '/auth/refresh': (_) => json(401, {'code': 'sessao_invalida'}),
+      });
+      final container = montarWeb(servidor);
+      expect(await container.read(utilizadorAtualProvider.future), isNull);
+    });
+  });
 }

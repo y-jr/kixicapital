@@ -17,41 +17,57 @@ int contar(ServidorFalso servidor, String caminho) =>
 
 void main() {
   testWidgets(
-    'TC-24 (RNF-16): o mercado pede a lista e a capacidade uma só vez',
+    'TC-24 (RNF-16): cada filtro pede a lista uma vez; separadores usam a cache',
     (tester) async {
       final (servidor, _) = await abrirApp(
         tester,
         papelComSessao: 'participante',
-        preparar: (s) => s.respostas['/kixikilas'] = (_) => json(200, [
-          kixikilaJson(),
-          {...kixikilaJson(id: 'k-2'), 'nivel': 'primario'},
-        ]),
+        // Os filtros vão para o servidor: o falso responde conforme o nível pedido.
+        preparar: (s) => s.respostas['/kixikilas'] = (_) => json(
+          200,
+          mercadoJson([
+            if (s.consultas.last.$3['nivel'] == null) kixikilaJson(),
+            {...kixikilaJson(id: 'k-2'), 'nivel': 'primario'},
+          ]),
+        ),
       );
       expect(contar(servidor, '/kixikilas'), 1);
       expect(contar(servidor, '/me/capacidade'), 1);
-      expect(find.text('Compatíveis · 2'), findsOneWidget);
+      expect(servidor.consultas.where((c) => c.$2 == '/kixikilas').single.$3, {
+        'compativeis': true,
+        'limite': 30,
+      });
+      expect(find.text('Mercado terciário'), findsOneWidget);
 
-      // O filtro de nível é aplicado no dispositivo: não volta a pedir a lista.
+      // Mudar de nível pede ao servidor só esse nível.
       await tester.tap(find.text('Nível'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Primário').last);
       await tester.pumpAndSettle();
-      expect(find.text('Compatíveis · 1'), findsOneWidget);
+      expect(contar(servidor, '/kixikilas'), 2);
+      expect(servidor.consultas.last.$3, {
+        'nivel': 'primario',
+        'compativeis': true,
+        'limite': 30,
+      });
       expect(find.text('Mercado primário'), findsOneWidget);
       expect(find.text('Mercado terciário'), findsNothing);
+
+      // Voltar a um filtro já visto (1 min de cache por combinação) não volta a pedir.
+      await tester.tap(find.byTooltip('Filtrar por nível'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Todos os níveis').last);
+      await tester.pumpAndSettle();
+      expect(find.text('Mercado terciário'), findsOneWidget);
+      expect(contar(servidor, '/kixikilas'), 2);
 
       // Trocar de separador e voltar usa o que já está em memória.
       await tester.tap(find.text('Carteira').last);
       await tester.pumpAndSettle();
       await tester.tap(find.text('Mercado').last);
       await tester.pumpAndSettle();
-      expect(contar(servidor, '/kixikilas'), 1);
+      expect(contar(servidor, '/kixikilas'), 2);
       expect(contar(servidor, '/me/capacidade'), 1);
-      expect(
-        servidor.consultas.where((c) => c.$2 == '/kixikilas').single.$3,
-        isEmpty,
-        reason: 'sem ?nivel=: um só pedido serve todos os níveis',
-      );
     },
   );
 
@@ -78,7 +94,8 @@ void main() {
         tester,
         papelComSessao: 'participante',
         preparar: (s) {
-          s.respostas['/kixikilas'] = (_) => json(200, [kixikilaJson()]);
+          s.respostas['/kixikilas'] = (_) =>
+              json(200, mercadoJson([kixikilaJson()]));
           s.respostas['/auth/sair'] = (_) => json(204, null);
         },
       );
@@ -91,7 +108,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('COMPROMETIDO POR MÊS'), findsOneWidget);
       // O mercado continua em cache enquanto se vê a carteira.
-      expect(container.exists(mercadoListaProvider), isTrue);
+      const primario = FiltroMercado(nivel: NivelMercado.primario);
+      expect(container.exists(mercadoListaProvider(primario)), isTrue);
       expect(container.exists(capacidadeProvider), isTrue);
 
       await tester.tap(find.text('Perfil').last);
@@ -107,7 +125,8 @@ void main() {
 
       // Nada com dados do utilizador fica em memória, nem o que estava em cache.
       for (final provider in <ProviderBase<Object?>>[
-        mercadoListaProvider,
+        mercadoListaProvider(primario),
+        mercadoListaProvider(const FiltroMercado()),
         capacidadeProvider,
         resumoCarteiraProvider,
         perfilProvider,
@@ -115,7 +134,7 @@ void main() {
         expect(container.exists(provider), isFalse, reason: '$provider');
       }
       // O filtro volta ao valor inicial para quem entrar a seguir.
-      expect(container.read(nivelFiltroProvider), isNull);
+      expect(container.read(filtroMercadoProvider), const FiltroMercado());
       // Depois de sair, só o POST /auth/sair: nenhum ecrã voltou a pedir dados.
       expect(servidor.consultas.skip(antes).map((c) => c.$2), ['/auth/sair']);
     },

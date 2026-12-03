@@ -199,11 +199,13 @@ class ServicoAutenticacao {
     },
   );
 
-  /// Termina a sessão no servidor (também revoga o token de acesso) e no dispositivo.
+  /// Termina a sessão no servidor (também revoga o token de acesso) e no dispositivo. Na
+  /// web vai sempre, com o corpo vazio: o servidor revoga a sessão do cookie e apaga-o.
   Future<void> sair() async {
-    final refresh = await _sessao.tokenRefresh();
     try {
-      if (refresh != null) {
+      if (_api.refreshEmCookie) {
+        await _api.enviar<void>('/auth/sair');
+      } else if (await _sessao.tokenRefresh() case final refresh?) {
         await _api.enviar<void>(
           '/auth/sair',
           corpo: {'refresh_token': refresh},
@@ -214,12 +216,14 @@ class ServicoAutenticacao {
     }
   }
 
+  /// Na web a resposta não traz o refresh (vem no cookie HttpOnly) e, mesmo que traga,
+  /// não se guarda.
   Future<Utilizador> _guardarTokens(Object? resposta) async {
     final dados = resposta! as Map<String, dynamic>;
     final acesso = dados['access_token'] as String;
     await _sessao.guardar(
       acesso: acesso,
-      refresh: dados['refresh_token'] as String,
+      refresh: _api.refreshEmCookie ? null : dados['refresh_token'] as String,
     );
     return Utilizador.doToken(acesso)!;
   }

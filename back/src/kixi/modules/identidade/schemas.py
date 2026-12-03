@@ -8,7 +8,7 @@ palavra-passe) é feita no domínio, com mensagens próprias; aqui só os limite
 from datetime import date, datetime
 from uuid import UUID
 
-from pydantic import BaseModel, EmailStr, Field, SecretStr
+from pydantic import BaseModel, EmailStr, Field, PrivateAttr, SecretStr
 
 
 class RegistoPedido(BaseModel):
@@ -76,13 +76,45 @@ class LoginOperadorPedido(BaseModel):
 
 class Tokens(BaseModel):
     access_token: str
-    refresh_token: str
+    # Na app web (`X-Kixi-Cliente: web`) vem a null: o refresh token vai só no cookie
+    # `kixi_refresh` (HttpOnly), fora do alcance do JavaScript (ASVS V3).
+    refresh_token: str | None = None
     token_type: str = "bearer"
     expira_em_segundos: int
+    # Fim absoluto da sessão (não se renova nas rotações): dá o Max-Age do cookie da web.
+    _sessao_expira_em: datetime | None = PrivateAttr(default=None)
+
+    @classmethod
+    def emitir(
+        cls,
+        *,
+        access_token: str,
+        refresh_token: str,
+        expira_em_segundos: int,
+        sessao_expira_em: datetime,
+    ) -> "Tokens":
+        tokens = cls(
+            access_token=access_token,
+            refresh_token=refresh_token,
+            expira_em_segundos=expira_em_segundos,
+        )
+        tokens._sessao_expira_em = sessao_expira_em
+        return tokens
+
+    @property
+    def sessao_expira_em(self) -> datetime | None:
+        return self._sessao_expira_em
 
 
 class RefreshPedido(BaseModel):
     refresh_token: str = Field(min_length=20, max_length=200)
+
+
+class RefreshPedidoOpcional(BaseModel):
+    """`/auth/refresh` e `/auth/sair`: o corpo é obrigatório na app móvel; na web
+    (`X-Kixi-Cliente: web`) o token vem do cookie e o corpo é ignorado."""
+
+    refresh_token: str | None = Field(default=None, min_length=20, max_length=200)
 
 
 class RecuperarPedido(BaseModel):

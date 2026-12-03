@@ -1,12 +1,12 @@
 {
-    "name": "kixi_banco",
-    "short_name": "kixi_banco",
+    "name": "Kixi Capital · Portal do Banco",
+    "short_name": "Kixi Banco",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
-    "orientation": "portrait-primary",
+    "background_color": "#001F5F",
+    "theme_color": "#001F5F",
+    "description": "Portal do banco: validações, candidaturas e ciclos da kixikila.",
+    "orientation": "any",
     "prefer_related_applications": false,
     "icons": [
         {
@@ -31,5 +31,6 @@
             "type": "image/png",
             "purpose": "maskable"
         }
-    ]
+    ],
+    "lang": "pt-AO"
 }

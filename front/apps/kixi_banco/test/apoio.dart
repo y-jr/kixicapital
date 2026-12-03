@@ -71,6 +71,8 @@ String tokenDe(String papel) {
 Future<(ServidorFalso, ArmazenamentoSessaoEmMemoria)> abrir(
   WidgetTester tester, {
   String? papel,
+  // Web: a sessão vem do cookie HttpOnly (POST /auth/refresh), nada fica guardado.
+  bool web = false,
   Size tamanho = const Size(1440, 900),
   Map<String, ResponseBody Function()> respostas = const {},
   // Com sessão, a página onde o teste começa (o portal abre no painel, B02).
@@ -81,7 +83,10 @@ Future<(ServidorFalso, ArmazenamentoSessaoEmMemoria)> abrir(
   addTearDown(tester.view.reset);
   final servidor = ServidorFalso()..respostas.addAll(respostas);
   final sessao = ArmazenamentoSessaoEmMemoria();
-  if (papel != null) await sessao.guardar(acesso: tokenDe(papel), refresh: 'r');
+  if (papel != null && !web) {
+    await sessao.guardar(acesso: tokenDe(papel), refresh: 'r');
+  }
+  final config = KixiConfig(apiUrl: 'http://api.test', refreshEmCookie: web);
   final dio = Dio(BaseOptions(baseUrl: 'http://api.test/api/v1'))
     ..httpClientAdapter = servidor;
   await tester.pumpWidget(
@@ -89,13 +94,10 @@ Future<(ServidorFalso, ArmazenamentoSessaoEmMemoria)> abrir(
       // A mesma política de novas tentativas das apps (sem repetir 4xx).
       retry: novaTentativa,
       overrides: [
+        configProvider.overrideWithValue(config),
         sessaoProvider.overrideWithValue(sessao),
         clienteApiProvider.overrideWithValue(
-          ClienteApi(
-            config: const KixiConfig(apiUrl: 'http://api.test'),
-            sessao: sessao,
-            dio: dio,
-          ),
+          ClienteApi(config: config, sessao: sessao, dio: dio),
         ),
       ],
       child: const KixiBancoApp(),

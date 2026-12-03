@@ -1,17 +1,25 @@
-# Regras de alerta do Prometheus (RNF-14, RNF-05), para quando a stack de observabilidade
-# existir na VPS (Prometheus + postgres_exporter + blackbox; secção 9.1). Até lá, o arquivo de
-# WAL e os backups já alertam por webhook a partir do serviço `backup`
-# (infra/postgres/kixi-arquivo-wal.sh, kixi-backup.sh).
+# Regras de alerta do Prometheus (RNF-14, RNF-05; secção 9.1). Carregadas pelo Prometheus do
+# perfil `observabilidade` (infra/observabilidade/prometheus.yml). Validadas na CI com
+# `promtool check config` e testadas com `promtool test rules alertas.test.yml`: cada regra
+# nova ou alterada leva o seu caso de teste.
 #
-# Os alertas de job falhado, razão desequilibrado e ficheiro bancário rejeitado dependem de
-# métricas da app que ainda não existem (kixi_job_*, kixi_razao_*, kixi_ficheiro_*): os nomes
-# abaixo são a proposta a implementar no backend (a confirmar).
+# Origem das métricas:
+#   pg_*                       postgres_exporter (papel kixi_monitor), coletor stat_archiver ligado
+#   caddy_http_*               Caddy, sítio interno :9180 (infra/caddy/Caddyfile)
+#   kixi_*                     worker Celery, 172.30.30.20:9101 (back/src/kixi/core/metricas.py); a
+#                              as kixi_job_* trazem a etiqueta `tarefa` (core/metricas.py)
+#   probe_*                    blackbox_exporter (alvos em alvos/blackbox.yml)
+#   kixi_backup_*              ainda não existe (textfile do node_exporter, por fazer); até lá o
+#                              serviço `backup` alerta por webhook (kixi-backup.sh)
+#
+# Contadores que aparecem pela primeira vez (uma etiqueta nova depois de um arranque) não
+# têm `increase()`: por isso os alertas de contadores juntam o caso `x > 0 unless x offset`.
 groups:
   - name: kixi-backup
     rules:
       - alert: ArquivoWalFalhou
-        # A última tentativa do archive_command falhou (pg_stat_archiver).
-        expr: pg_stat_archiver_last_failed_time_seconds > pg_stat_archiver_last_archive_time_seconds
+        # Tentativas do archive_command a falhar e nada arquivado há mais de 5 min.
+        expr: increase(pg_stat_archiver_failed_count[5m]) > 0 and pg_stat_archiver_last_archive_age > 300
         for: 5m
         labels: {severidade: critica}
         annotations:
@@ -19,11 +27,14 @@ groups:
           guiao: docs/operacao/restauro.md
       - alert: ArquivoWalAtrasado
         # Sem arquivo há mais de 10 min com escrita na base (archive_timeout=60 s).
-        expr: (time() - pg_stat_archiver_last_archive_time_seconds) > 600 and rate(pg_stat_database_xact_commit{datname="kixi"}[10m]) > 0
+        expr: |
+          pg_stat_archiver_last_archive_age > 600
+            and on() sum(rate(pg_stat_database_xact_commit{datname="kixi"}[10m])) > 0
         for: 5m
         labels: {severidade: critica}
         annotations:
           resumo: "Nenhum segmento de WAL arquivado há mais de 10 minutos"
+          guiao: docs/operacao/restauro.md
       - alert: BackupCompletoEmFalta
         # Métrica textfile escrita pelo serviço backup (a acrescentar com o node_exporter).
         expr: (time() - kixi_backup_ultimo_completo_timestamp_seconds) > 26 * 3600
@@ -31,25 +42,120 @@ groups:
         annotations:
           resumo: "Sem backup completo nas últimas 26 h"
 
+  - name: kixi-disponibilidade
+    rules:
+      - alert: AlvoEmBaixo
+        # Worker, Caddy, postgres_exporter, Alertmanager... sem responder ao Prometheus.
+        expr: up == 0
+        for: 5m
+        labels: {severidade: alta}
+        annotations:
+          resumo: "O Prometheus não consegue ler as métricas de {{ $labels.job }} ({{ $labels.instance }})"
+      - alert: PostgresEmBaixo
+        expr: pg_up == 0
+        for: 2m
+        labels: {severidade: critica}
+        annotations:
+          resumo: "O postgres_exporter não consegue ligar ao PostgreSQL"
+      - alert: SondaFalhou
+        # Pedido HTTPS de fora (DNS público → Caddy) a falhar: o serviço está indisponível
+        # para os utilizadores (meta de 99,5%).
+        expr: probe_success == 0
+        for: 3m
+        labels: {severidade: critica}
+        annotations:
+          resumo: "{{ $labels.alvo }} não responde com 2xx por HTTPS"
+      - alert: CertificadoAExpirar
+        expr: (probe_ssl_earliest_cert_expiry - time()) < 14 * 86400
+        for: 1h
+        labels: {severidade: alta}
+        annotations:
+          resumo: "O certificado de {{ $labels.alvo }} expira em menos de 14 dias (renovação ACME falhou?)"
+
   - name: kixi-api
     rules:
       - alert: Erros5xxAcimaDe1Porcento
+        # Só os sítios públicos (host="_other" é o sítio interno das métricas).
         expr: |
-          sum(rate(caddy_http_request_duration_seconds_count{code=~"5.."}[5m]))
-            / sum(rate(caddy_http_request_duration_seconds_count[5m])) > 0.01
+          sum(rate(caddy_http_request_duration_seconds_count{host!="_other",code=~"5.."}[5m]))
+            / sum(rate(caddy_http_request_duration_seconds_count{host!="_other"}[5m])) > 0.01
         for: 5m
         labels: {severidade: alta}
         annotations:
           resumo: "Mais de 1% de respostas 5xx (RNF-14)"
 
-  - name: kixi-negocio  # métricas propostas, a implementar no backend
+  - name: kixi-auditoria
+    rules:
+      - alert: SelagemAuditoriaParada
+        # RNF-12: o worker sela a auditoria (hash encadeado) de 5 em 5 min (`manter-auditoria`).
+        # Dispara se o último selo tem mais de 30 min e há linhas por selar, ou se as linhas
+        # por selar só crescem há 30 min (a selagem, a funcionar, trá-las de volta a ~0).
+        # Sem linhas novas (de noite) o selo não avança e não é alerta.
+        expr: |
+          (
+            (time() - max(kixi_auditoria_ultimo_selo_timestamp_segundos)) > 1800
+              and on() max(kixi_auditoria_linhas_por_selar) > 0
+          )
+          or on()
+          (
+            min(min_over_time(kixi_auditoria_linhas_por_selar[30m])) > 0
+              and on() sum(delta(kixi_auditoria_linhas_por_selar[30m])) > 0
+          )
+        for: 5m
+        labels: {severidade: alta}
+        annotations:
+          resumo: "A selagem da auditoria (RNF-12) está parada: linhas por selar há mais de 30 minutos"
+          guiao: "python -m kixi.cli verificar-auditoria (no worker); papel kixi_selador e KIXI_CHAVE_SELO_AUDITORIA no worker.env"
+      - alert: AuditoriaNaParticaoPadrao
+        # A partição DEFAULT só recebe linhas se faltar a partição do mês (job manter-auditoria).
+        expr: max(kixi_auditoria_linhas_na_padrao) > 0
+        for: 5m
+        labels: {severidade: alta}
+        annotations:
+          resumo: "Há linhas de auditoria na partição DEFAULT: falta a partição do mês"
+      - alert: AncoraAuditoriaFalhou
+        # A âncora externa (último selo) não foi publicada: sem ela, apagar os últimos selos na
+        # VPS não é detetável (revisão pós-S6, M3).
+        expr: |
+          increase(kixi_auditoria_ancora_falhas_total[2h]) > 0
+            or (kixi_auditoria_ancora_falhas_total > 0 unless kixi_auditoria_ancora_falhas_total offset 2h)
+        labels: {severidade: alta}
+        annotations:
+          resumo: "A âncora da cadeia de selos da auditoria não foi publicada fora da VPS"
+
+  - name: kixi-negocio
     rules:
       - alert: JobFalhou
-        expr: increase(kixi_job_falhas_total[15m]) > 0
+        expr: |
+          increase(kixi_job_falhas_total[15m]) > 0
+            or (kixi_job_falhas_total > 0 unless kixi_job_falhas_total offset 15m)
         labels: {severidade: alta}
+        annotations:
+          resumo: "A tarefa {{ $labels.tarefa }} falhou depois das novas tentativas"
       - alert: RazaoDesequilibrado
-        expr: kixi_razao_desequilibrio_centimos != 0
+        # TC-14: alerta em menos de 5 min (verificação de 2 em 2 min + envio imediato).
+        expr: kixi_razao_desequilibrio_centimos != 0 or kixi_razao_transacoes_desequilibradas > 0
         labels: {severidade: critica}
-      - alert: FicheiroBancarioRejeitado
-        expr: increase(kixi_ficheiro_rejeitado_total[1h]) > 0
+        annotations:
+          resumo: "Razão desequilibrado (RF-RAZ-05): parar as liquidações e investigar"
+      - alert: VerificacaoRazaoParada
+        # verificar-equilibrio corre de 5 em 5 min; sem ela o alerta acima fica cego.
+        expr: |
+          (time() - max(kixi_razao_ultima_verificacao_timestamp_segundos)) > 900
+            or absent(kixi_razao_ultima_verificacao_timestamp_segundos)
+        for: 10m
         labels: {severidade: alta}
+        annotations:
+          resumo: "A verificação do equilíbrio do razão não corre há mais de 15 minutos"
+      - alert: FlgDivergente
+        expr: kixi_flg_diferenca_centimos != 0
+        labels: {severidade: critica}
+        annotations:
+          resumo: "O saldo do extrato do FLG ({{ $labels.banco }}) não confere com o razão"
+      - alert: FicheiroBancarioRejeitado
+        expr: |
+          increase(kixi_ficheiro_rejeitado_total[1h]) > 0
+            or (kixi_ficheiro_rejeitado_total > 0 unless kixi_ficheiro_rejeitado_total offset 1h)
+        labels: {severidade: alta}
+        annotations:
+          resumo: "Ficheiro do banco {{ $labels.banco }} rejeitado ({{ $labels.motivo }})"

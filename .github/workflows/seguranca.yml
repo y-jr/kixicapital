@@ -10,6 +10,8 @@
 #                        semana) e a CSP verificada num Chromium.
 # Supressões com motivo por linha: .semgrepignore, .trivyignore, .gitleaks.toml,
 # infra/seguranca/zap-*.conf.
+# A análise da app móvel (MobSF, MASVS-L1) está à parte em mobsf.yml: só corre à semana e em PR
+# que mexa no Android/iOS ou nas dependências do Flutter (o build do APK demora).
 #
 # Ações fixadas por SHA (comentário com a versão); ferramentas em imagens fixadas por digest.
 # Fixo em ubuntu-24.04 como o job backend da ci.yml (gpg do 26.04, secção 6 do contexto).
@@ -115,13 +117,16 @@ jobs:
         with:
           channel: stable
           flutter-version: 3.47.5  # igual à ci.yml
-      - name: Build web do kixi_app (CanvasKit e fontes da própria origem)
+      # Como na VPS: SEM --dart-define=KIXI_API_URL. A app chama a API na própria origem
+      # (https://app.kixi.test/api/*, encaminhado pelo Caddy), para o cookie do refresh ficar
+      # isolado por app (revisão pós-S6, A1). A ci.yml falha se algum build web de release
+      # passar KIXI_API_URL (infra/ci/verificar-builds-web.sh).
+      - name: Build web do kixi_app (CanvasKit, fontes e API da própria origem)
         working-directory: front
         run: |
           flutter pub get
           cd apps/kixi_app
-          flutter build web --release --no-web-resources-cdn \
-            --dart-define=KIXI_API_URL=https://api.kixi.test -o "$RUNNER_TEMP/web-app"
+          flutter build web --release --no-web-resources-cdn -o "$RUNNER_TEMP/web-app"
       - name: Construir as imagens
         run: |
           docker build --target app -t kixi-app:local back
@@ -138,6 +143,8 @@ jobs:
             logs permissoes | tail -20
       - name: IP real do cliente chega ao Uvicorn (X-Forwarded-For só do Caddy)
         run: bash infra/ci/verificar-ip-cliente.sh
+      - name: API na mesma origem de cada app (Host e X-Forwarded-Proto certos na API)
+        run: bash infra/ci/verificar-mesma-origem.sh
       - name: ZAP na API (baseline no PR; scan ativo à semana)
         env:
           EVENTO: ${{ github.event_name }}
