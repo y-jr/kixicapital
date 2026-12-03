@@ -389,7 +389,7 @@ O plano tem 7 sprints de 2 semanas (secção 15). O **S0** (infraestrutura, CI/C
    - **Riscos conhecidos:** os dois do S6 (reexecução do job do lote em ~100 s e `GET /kixikilas` sem paginação) foram resolvidos no pós-S6 (item 10).
    - **Antes de produção:** TC-23 e TC-25 em staging, pentest e os pendentes que restam na secção 6. O MobSF, o limiar de cobertura na CI e a liquidação nos 95% ficaram feitos no pós-S6.
 
-10. ~~**Pós-S6: endurecimento local**~~, **feito a 03/12/2026** (ramo `pos-s6/endurecimento`, sem commit), enquanto a VPS não existe:
+10. ~~**Pós-S6: endurecimento local**~~, **feito a 03/12/2026** (ramo `pos-s6/endurecimento`, PR #9), enquanto a VPS não existe:
    - **Refresh da web em cookie `HttpOnly` (RNF-08, ASVS V3)**, em `identidade/sessao_web.py`:
      - com `X-Kixi-Cliente: web`, o refresh vai no cookie `kixi_refresh` (`HttpOnly`, `Secure`, `SameSite=Strict`, `Path=/api/v1/auth`, `Max-Age` até ao fim absoluto da sessão); refresh e sair pelo cookie;
      - `Origin` verificada (403 `origem_invalida`); CORS com credenciais e sem `*`; `KIXI_COOKIE_REFRESH_SEGURO=false` só em dev;
@@ -431,6 +431,21 @@ O plano tem 7 sprints de 2 semanas (secção 15). O **S0** (infraestrutura, CI/C
      - auditoria: guardar a chave do selo só no worker e ancorar o último hash fora da BD (S3 Object Lock ou Loki); parâmetros `ParametrosAuditoria`; rotação da chave; janela da migração 0012 (bloqueia a auditoria enquanto copia);
      - intervalo do balancete (2 min).
    - **Segue-se** o code freeze e a homologação (UAT) com o banco, que precisa da VPS de staging.
+
+11. ~~**Pós-S6: pendentes locais**~~, **feito a 03/12/2026** (ramo `pos-s6/pendentes`, sobre o PR #9):
+   - **Cifragem por campo com o id da linha (RNF-07)**: `core/cifra.py` formato 2 (`0x02 | versão da chave | nonce | cifrado`; AAD = cabeçalho + campo + `0x00` + id da linha), o cifrado de uma linha não decifra noutra; o formato antigo só é lido em dev; `python -m kixi.cli recifrar-campos` (papel `kixi_migracao`, por lotes, idempotente, auditado; desliga o trigger do sorteio só dentro da transação do lote); os ids passam a ser gerados antes de cifrar.
+   - **Id de correlação no servidor**: o `X-Request-ID` da resposta e o id da auditoria são sempre gerados no servidor; o do cliente só vai para os logs (`core/registos.py`, JSON na API e no worker).
+   - **Observabilidade (RNF-14, RNF-05)**: node_exporter, métricas do backup (`kixi_backup_*`), Loki (31 dias) com Alloy a ler o journal (driver `journald`, nunca `/var/lib/docker/containers`, que tem o ambiente dos contentores), Grafana com 5 dashboards, `Watchdog` para um heartbeat fora da VPS, alertas de host, backup e logs (25 regras testadas); CI valida Loki, Alloy e dashboards; Trivy às imagens de observabilidade.
+   - **Requisitos**: secção 11.1 e 11.2 com os 33 caminhos que faltavam (65 operações, igual ao contrato OpenAPI).
+   - **Revisão de segurança aplicada** (3 médios, 9 baixos; nenhum crítico ou alto):
+     - rede de observabilidade separada em `observabilidade_nucleo` (172.30.31.0/24: Prometheus .10, Alertmanager .11, Grafana .12, Loki, Alloy) e `metricas_alvos` (172.30.30.0/24: Caddy, worker .20, exporters); o Caddy e o worker já não alcançam o Loki nem o Alertmanager; Loki sem API de eliminação e com tetos de ingestão;
+     - dados pessoais fora dos logs: `log_error_verbosity=terse` no Postgres, `hide_parameters=True` em todos os motores (`core/db.criar_motor`), Uvicorn com `--no-access-log`, `FormatadorJson` com chaves proibidas, tipos simples e linhas até 12 KB;
+     - IP dos clientes mascarado nos logs do Caddy (/24, /48) e no Alloy (IPv4) até ao parecer do jurista/DPO;
+     - recifragem: recusa se o trigger do sorteio já estiver desligado, `lock_timeout` com tentativas, evento de auditoria por lote;
+     - migração 0015: dono imutável em `conta_bancaria` (`utilizador_id`, `banco_id`, `numero_hash`) e `dispositivo` (`utilizador_id`, `token_hash`);
+     - Alloy só com entradas do `docker.service`; alerta `JournaldDescartouLogs`; Grafana sem Basic, sessão de 12 h (1 h inativa), `zanzana` desligado;
+     - Trivy com exceções por imagem (`infra/seguranca/trivy/`), sem entradas; Prometheus na linha LTS 3.13.6.
+   - **A confirmar:** as exceções do Trivy (CVE-2026-137181 no Grafana, CVE-2026-78661 no Grafana, Alertmanager e blackbox, GHSA-vf52-ppm4-c35w no Alloy; até lá o job `seguranca-imagens` falha); o destino do heartbeat e das sondas externas; a máscara de IP nos logs e o IP completo na auditoria (10 anos) com o jurista/DPO; o GID do `systemd-journal` na VPS; remover a leitura do formato 1 da cifra antes de produção.
 
 **Em cada RF:**
 1. Usa o agente `produto-requisitos` para confirmar o âmbito.
@@ -475,14 +490,14 @@ Por isso o job do backend na CI está fixo em `ubuntu-24.04`. Enquanto não se c
 - ~~Na VPS, o Uvicorn tem de correr com `--forwarded-allow-ips=<ip do proxy>`, nunca `*`~~: resolvido no S6 (`FORWARDED_ALLOW_IPS` fixo).
 - ~~Encadear os registos por hash ou HMAC~~: resolvido no pós-S6 (selagem com HMAC, `auditoria_selo`, `verificar-auditoria`); falta ancorar o último hash fora da BD (a confirmar).
 - ~~Particionar `auditoria` por mês e definir a retenção (10 anos, RNF-12)~~: resolvido no pós-S6 (migração 0012, `kixi.auditoria.manter`).
-- O `X-Request-ID` do cliente é aceite se for válido. Ponderar gerar sempre o id no servidor e guardar o do cliente à parte.
+- ~~O `X-Request-ID` do cliente é aceite se for válido~~: resolvido (item 11): o id é sempre gerado no servidor; o do cliente só vai para os logs.
 
 **Pendentes da revisão de segurança da autenticação (S0, passo 3).**
 - ~~**VPS:** `FORWARDED_ALLOW_IPS` com o IP do proxy~~: resolvido no S6.
 - ~~**Bloqueio de contas alheias**~~: resolvido no S6 (falhas contadas por (conta, IP), teto por conta e atraso progressivo; ver o item 9).
 - **ASVS V3.3.2:** pede reautenticação a cada 12 h, mas os participantes têm 7 dias (RNF-08). A confirmar.
 - ~~**Registos pendentes**~~: resolvido no S6 (limpeza horária, `workers/identidade.py`).
-- **AES-GCM:** o dado associado leva só o nome do campo. Ponderar acrescentar o id da linha, para um cifrado não se poder trocar entre linhas.
+- ~~**AES-GCM:** o dado associado leva só o nome do campo~~: resolvido (item 11): formato 2 com o id da linha no AAD e `recifrar-campos`.
 - **Refresh em paralelo:** dois pedidos ao mesmo tempo revogam a sessão. É seguro, mas obriga a novo login. Ponderar uma janela de tolerância curta. Mitigado no pós-S6 pelo trinco entre separadores (Web Locks).
 
 **Pendentes da revisão de segurança do Flutter (S0, passo 4).**
@@ -492,13 +507,13 @@ Por isso o job do backend na CI está fixo em `ubuntu-24.04`. Enquanto não se c
 - ~~**Capturas de ecrã**~~: resolvido no S6 (`FLAG_SECURE` na app inteira, ecrã de privacidade no iOS).
 - ~~**Ao terminar a sessão,** invalidar os providers~~: resolvido no S6.
 - Falta verificar num dispositivo real os três pontos da app móvel acima (Keychain, capturas de ecrã e providers).
-- **Secção 11 dos requisitos:** registar os caminhos novos `GET /bancos` e os do passo 3.
+- ~~**Secção 11 dos requisitos:** registar os caminhos novos~~: resolvido (11.1 e 11.2 de `requisitos-mvp.md`, 65 operações, igual ao contrato OpenAPI). A confirmar: RF de `POST /auth/sair`, da caixa de notificações e de `GET /health`; o tamanho de página do mercado (30/100) está fixo em `mercado/api.py`, fora de `parametros`.
 
 **~~Ícone da app~~**, resolvido no pós-S6: gerado de `docs/identidade/logos/kixi-icone-app.svg` por `front/packages/kixi_ui/tool/gerar_icones.dart` (Android adaptativo, iOS e web das 3 apps).
 
 **Assinatura do release Android (antes da publicação).** O APK release está assinado com a chave de debug; falta a chave de publicação (no Vault ou Play App Signing).
 
-**Observabilidade por fazer.** Grafana/Loki, node_exporter e um monitor externo (o alerta de 5xx > 1% do RNF-14 já usa as métricas do Caddy).
+**~~Observabilidade por fazer~~**, resolvido no código (item 11): Grafana, Loki com Alloy (journald), node_exporter, métricas do backup e `Watchdog`. Na VPS falta escolher o destino do heartbeat e das sondas externas (healthchecks.io ou Uptime Kuma noutra máquina) e confirmar o GID do `systemd-journal`.
 
 ## 7. Como verificar
 

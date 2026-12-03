@@ -91,4 +91,6 @@ folga para isso.
 | --- | --- | --- |
 | `arquivo_wal_falhou`, `arquivo_wal_atrasado`, `arquivo_wal_check_falhou` | serviço `backup` (webhook + log) | ver `docker compose logs backup postgres`; credenciais, rede para o S3, espaço; o WAL acumula-se em `pg_wal` sem se perder, mas o disco enche |
 | `backup_falhou` | serviço `backup` | repetir à mão; se falhar 2 dias seguidos, incidente |
-| Regras Prometheus | `infra/observabilidade/alertas.yml` | para quando a observabilidade existir |
+| `ArquivoWalFalhou`, `ArquivoWalAtrasado` | Prometheus (`pg_stat_archiver`, postgres_exporter) | como acima |
+| `BackupCompletoEmFalta` (> 26 h), `BackupFalhou`, `VerificacaoArquivoWalFalhou`, `ServicoBackupParado` | Prometheus, métricas `kixi_backup_*` que o serviço `backup` escreve para o textfile do node_exporter (`docs/operacao/vps.md`) | ver os logs do `backup`; forçar a escrita das métricas a partir do repositório: `docker compose exec backup kixi-backup.sh --metricas` |
+| `DiscoQuaseCheio`, `DiscoVaiEncherEm24h` | Prometheus (node_exporter) | com o arquivo a falhar, o WAL acumula-se em `pg_wal`: resolver o arquivo antes de o disco encher |
