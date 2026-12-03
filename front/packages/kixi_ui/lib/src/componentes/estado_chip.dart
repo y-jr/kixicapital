@@ -56,6 +56,10 @@ class KixiEstadoChip extends StatelessWidget {
     'executada': 'Executada',
     'recusada': 'Recusada',
     'revogada': 'Revogada',
+    // taxa anual
+    'paga': 'Paga',
+    'falhou': 'Falhou',
+    'em_atraso': 'Em atraso',
     // exceção
     'aberta': 'Aberta',
     'escalada': 'Escalada',
@@ -75,6 +79,7 @@ class KixiEstadoChip extends StatelessWidget {
     'concluido',
     'executada',
     'resolvida',
+    'paga',
   };
 
   static const _negativos = {
@@ -89,6 +94,8 @@ class KixiEstadoChip extends StatelessWidget {
     'rejeitado',
     'recusada',
     'aberta',
+    'falhou',
+    'em_atraso',
   };
 
   static const _avisos = {

@@ -16,6 +16,7 @@ import 'features/painel/painel_pagina.dart';
 import 'features/parametros/parametros_pagina.dart';
 import 'features/razao/razao_pagina.dart';
 
+/// Todos os destinos do Backoffice; cada papel vê só os seus ([destinosDe]).
 const destinos = [
   KixiDestino(
     caminho: '/painel',
@@ -54,8 +55,32 @@ const destinos = [
   ),
 ];
 
+/// O menu de cada papel (secção 3). A API recusa o resto de qualquer forma (403); aqui só
+/// se esconde o que o papel não usa.
+const _caminhosPorPapel = {
+  Papel.kixiOperador: {'/painel', '/kixikilas', '/parametros'},
+  Papel.kixiFinanceiro: {'/painel', '/lotes', '/excecoes', '/razao'},
+  Papel.kixiCompliance: {'/painel', '/razao', '/auditoria'},
+};
+
+/// O primeiro segmento do caminho: "/lotes/abc" → "/lotes".
+String _raiz(String caminho) {
+  final partes = caminho.split('/').where((p) => p.isNotEmpty);
+  return partes.isEmpty ? '/' : '/${partes.first}';
+}
+
+/// O papel pode abrir este caminho (e as páginas por baixo dele).
+bool podeAbrir(Papel? papel, String caminho) =>
+    _caminhosPorPapel[papel]?.contains(_raiz(caminho)) ?? false;
+
+/// Os destinos do menu do papel, pela ordem de [destinos].
+List<KixiDestino> destinosDe(Papel? papel) => [
+  for (final d in destinos)
+    if (podeAbrir(papel, d.caminho)) d,
+];
+
 /// Sem sessão de um operador da Kixi, só a entrada; com sessão, a entrada leva ao painel
-/// (O01).
+/// (O01). Um caminho fora do papel volta ao painel.
 String? redirecionar(AsyncValue<Utilizador?> sessao, Uri uri) {
   final caminho = uri.path;
   if (sessao.isLoading && !sessao.hasValue) {
@@ -73,6 +98,11 @@ String? redirecionar(AsyncValue<Utilizador?> sessao, Uri uri) {
     return entrou ? '/painel' : '/entrar';
   }
   if (!entrou && caminho != '/entrar') return '/entrar';
+  if (entrou &&
+      caminho != '/entrar' &&
+      !podeAbrir(sessao.value?.papel, caminho)) {
+    return '/painel';
+  }
   if (entrou && caminho == '/entrar') return '/painel';
   return null;
 }
@@ -98,7 +128,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       ShellRoute(
         builder: (context, state, child) => KixiShell(
           titulo: 'Backoffice Kixi',
-          destinos: destinos,
+          destinos: destinosDe(ref.read(utilizadorAtualProvider).value?.papel),
           caminhoAtual: state.uri.path,
           aoNavegar: context.go,
           acoes: [

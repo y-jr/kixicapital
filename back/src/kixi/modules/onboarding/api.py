@@ -6,7 +6,7 @@ from datetime import UTC, date, datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Query, Response, status
+from fastapi import APIRouter, Depends, Query, Response, status
 from pydantic import BaseModel, Field
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -19,7 +19,6 @@ from kixi.core.redis_cliente import get_redis, limitar
 from kixi.core.security import Papel, exige_papel
 from kixi.modules.auditoria.service import registar_evento
 from kixi.modules.identidade import service as identidade
-from kixi.modules.notificacoes.service import Mensageiro, Mensagem, get_mensageiro
 from kixi.modules.onboarding import service
 from kixi.modules.onboarding.models import ValidacaoBancaria
 from kixi.modules.parametros.service import (
@@ -224,39 +223,16 @@ class DecisaoValidacao(BaseModel):
     motivo: str | None = Field(default=None, max_length=500)  # obrigatório se rejeitado
 
 
-async def _avisar(
-    session: AsyncSession,
-    mensageiro: Mensageiro,
-    tarefas: BackgroundTasks,
-    validacao: ValidacaoBancaria,
-) -> None:
-    """Mockup 06: "Avisamos-te por SMS". TODO(RF-NOT, S5): passar para o módulo de
-    notificações (modelos, preferências, novas tentativas). Sem dados pessoais no texto."""
-    telefone = await identidade.telefone_de(session, validacao.utilizador_id)
-    if telefone is None:
-        return
-    banco = await service.nome_do_banco(session, validacao.banco_id)
-    if validacao.estado == "aprovada":
-        texto = (
-            f"Kixi Capital: o {banco} validou a tua conta. Já te podes candidatar às "
-            "kixikilas no mercado."
-        )
-    else:
-        texto = f"Kixi Capital: o {banco} não validou a tua conta. Vê o motivo na app."
-    tarefas.add_task(mensageiro.enviar, Mensagem("sms", telefone, "Validação Kixi", texto))
-
-
 @router.post("/banco/validacoes/{validacao_id}/decisao", status_code=status.HTTP_204_NO_CONTENT)
 async def decidir_validacao(
     validacao_id: UUID,
     decisao: DecisaoValidacao,
     user: Operador,
     session: Sessao,
-    tarefas: BackgroundTasks,
-    mensageiro: Annotated[Mensageiro, Depends(get_mensageiro)],
 ) -> Response:
-    """RF-ONB-02/03: o salário validado é a única fonte de capacidade."""
-    validacao = await service.decidir(
+    """RF-ONB-02/03: o salário validado é a única fonte de capacidade. O participante é
+    avisado pelo módulo de notificações (RF-ONB-05), na mesma transação."""
+    await service.decidir(
         session,
         banco_id=_banco_do(user),
         validacao_id=validacao_id,
@@ -267,7 +243,6 @@ async def decidir_validacao(
         credito_regular=decisao.credito_regular,
         motivo=decisao.motivo,
     )
-    await _avisar(session, mensageiro, tarefas, validacao)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 

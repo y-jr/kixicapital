@@ -609,6 +609,27 @@ class EstadoBalancete(BaseModel):
     flg_confere: bool | None = None  # aditivo (A2): None sem extrato
 
 
+class ReceitasDoMes(BaseModel):
+    """RF-BKO-05 (parcial): o que a Kixi reconheceu no mês, pelo razão. Cêntimos."""
+
+    mes: str  # AAAA-MM
+    comissoes_liquidas: int  # Receita Kixi — comissões, sem o IVA
+    iva_comissoes: int
+    taxas_liquidas: int  # Receita Kixi — taxa anual, sem o IVA
+    iva_taxas: int
+
+
+class Receitas(BaseModel):
+    mes_atual: ReceitasDoMes
+    mes_anterior: ReceitasDoMes
+
+
+class CabecasDoMes(BaseModel):
+    mes: str  # AAAA-MM
+    cabecas_pagas: int
+    valor_pago: int  # cêntimos
+
+
 class PainelAdmin(BaseModel):
     lotes_por_aprovar: int
     valor_por_aprovar: int
@@ -617,14 +638,30 @@ class PainelAdmin(BaseModel):
     balancete: EstadoBalancete
     cabecas_pagas_mes: int
     valor_pago_mes: int
+    # Aditivos (S5, RF-BKO-05): as receitas do mês atual e do anterior, e as cabeças pagas
+    # nos últimos 6 meses (do mais antigo ao atual) para o gráfico.
+    receitas: Receitas | None = None
+    cabecas_por_mes: list[CabecasDoMes] = Field(default_factory=list)
+
+
+def _receitas_do_mes(r: portal.ReceitasMes) -> ReceitasDoMes:
+    return ReceitasDoMes(
+        mes=r.mes,
+        comissoes_liquidas=r.comissoes_liquidas,
+        iva_comissoes=r.iva_comissoes,
+        taxas_liquidas=r.taxas_liquidas,
+        iva_taxas=r.iva_taxas,
+    )
 
 
 @router.get("/admin/painel")
 async def painel(user: Leitura, session: Sessao) -> PainelAdmin:
-    """O01 (parcial, RF-BKO-04): lotes por aprovar, exceções, balancete e cabeças pagas no
-    mês. Caminho novo."""
+    """O01 (parcial, RF-BKO-04, RF-BKO-05): lotes por aprovar, exceções, balancete, cabeças
+    pagas no mês e nos últimos 6 meses, e receitas (comissões e taxas anuais, com o IVA à
+    parte) do mês atual e do anterior. Caminho novo."""
     p = await portal.painel(session, mercado.hoje())
     v = p.verificacao
+    atual, anterior = p.receitas
     return PainelAdmin(
         lotes_por_aprovar=p.lotes_por_aprovar,
         valor_por_aprovar=p.valor_por_aprovar,
@@ -640,4 +677,11 @@ async def painel(user: Leitura, session: Sessao) -> PainelAdmin:
         ),
         cabecas_pagas_mes=p.cabecas_pagas_mes,
         valor_pago_mes=p.valor_pago_mes,
+        receitas=Receitas(
+            mes_atual=_receitas_do_mes(atual), mes_anterior=_receitas_do_mes(anterior)
+        ),
+        cabecas_por_mes=[
+            CabecasDoMes(mes=c.mes, cabecas_pagas=c.cabecas_pagas, valor_pago=c.valor_pago)
+            for c in p.cabecas_por_mes
+        ],
     )

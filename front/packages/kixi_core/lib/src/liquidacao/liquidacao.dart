@@ -729,6 +729,8 @@ class PainelAdmin {
     required this.balancete,
     required this.cabecasPagasMes,
     required this.valorPagoMes,
+    this.receitas,
+    this.cabecasPorMes = const [],
   });
 
   factory PainelAdmin.deJson(Map<String, dynamic> json) => PainelAdmin(
@@ -745,6 +747,13 @@ class PainelAdmin {
     ),
     cabecasPagasMes: json['cabecas_pagas_mes'] as int,
     valorPagoMes: json['valor_pago_mes'] as int,
+    receitas: json['receitas'] == null
+        ? null
+        : Receitas.deJson(json['receitas'] as Map<String, dynamic>),
+    cabecasPorMes: _lista(
+      json['cabecas_por_mes'] ?? const [],
+      CabecasDoMes.deJson,
+    ),
   );
 
   final int lotesPorAprovar;
@@ -754,6 +763,84 @@ class PainelAdmin {
   final EstadoBalancete balancete;
   final int cabecasPagasMes;
   final int valorPagoMes;
+
+  /// RF-BKO-05: o mês atual e o anterior, com o IVA à parte.
+  final Receitas? receitas;
+
+  /// As cabeças pagas nos últimos 6 meses, do mais antigo ao atual.
+  final List<CabecasDoMes> cabecasPorMes;
+}
+
+/// "2026-10" → DateTime(2026, 10).
+DateTime _mes(Object? valor) {
+  final partes = (valor! as String).split('-');
+  return DateTime(int.parse(partes[0]), int.parse(partes[1]));
+}
+
+/// O que a Kixi reconheceu no mês, pelo razão (RF-BKO-05). Cêntimos, sem o IVA.
+class ReceitasDoMes {
+  const ReceitasDoMes({
+    required this.mes,
+    required this.comissoesLiquidas,
+    required this.ivaComissoes,
+    required this.taxasLiquidas,
+    required this.ivaTaxas,
+  });
+
+  factory ReceitasDoMes.deJson(Map<String, dynamic> json) => ReceitasDoMes(
+    mes: _mes(json['mes']),
+    comissoesLiquidas: json['comissoes_liquidas'] as int,
+    ivaComissoes: json['iva_comissoes'] as int,
+    taxasLiquidas: json['taxas_liquidas'] as int,
+    ivaTaxas: json['iva_taxas'] as int,
+  );
+
+  final DateTime mes;
+
+  /// Receita Kixi — comissões, sem o IVA.
+  final int comissoesLiquidas;
+  final int ivaComissoes;
+
+  /// Receita Kixi — taxa anual, sem o IVA.
+  final int taxasLiquidas;
+  final int ivaTaxas;
+
+  int get totalLiquido => comissoesLiquidas + taxasLiquidas;
+  int get totalIva => ivaComissoes + ivaTaxas;
+}
+
+class Receitas {
+  const Receitas({required this.mesAtual, required this.mesAnterior});
+
+  factory Receitas.deJson(Map<String, dynamic> json) => Receitas(
+    mesAtual: ReceitasDoMes.deJson(json['mes_atual'] as Map<String, dynamic>),
+    mesAnterior: ReceitasDoMes.deJson(
+      json['mes_anterior'] as Map<String, dynamic>,
+    ),
+  );
+
+  final ReceitasDoMes mesAtual;
+  final ReceitasDoMes mesAnterior;
+}
+
+class CabecasDoMes {
+  const CabecasDoMes({
+    required this.mes,
+    required this.cabecasPagas,
+    required this.valorPago,
+  });
+
+  factory CabecasDoMes.deJson(Map<String, dynamic> json) => CabecasDoMes(
+    mes: _mes(json['mes']),
+    cabecasPagas: json['cabecas_pagas'] as int,
+    valorPago: json['valor_pago'] as int,
+  );
+
+  final DateTime mes;
+  final int cabecasPagas;
+
+  /// Cêntimos.
+  final int valorPago;
 }
 
 // --- O08: balancete (RF-RAZ-04/05) -------------------------------------------------------

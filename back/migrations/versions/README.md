@@ -10,6 +10,47 @@
 | `0006_ordem_de_recebimento` | S3 | `ciclo` (calendário); compromisso e segredo cifrado do sorteio, ordem, prazo dos mandatos e ativação na `kixikila`; decisão e mandato (versão e SHA-256 do texto) na `participacao`; CHECKs por estado; triggers `kixikila_sorteio_imutavel` (compromisso, semente, calendário e estado sem recuo), `participacao_ordem_imutavel` (dono, preferências, posição, mandato) e `ciclo_imutavel` (datas e beneficiário; não se apaga) |
 | `0007_liquidacao` | S4 | `kixikila.dia_liquidacao` → `dia_salario` (cópia do D-salário do banco criador, regra 6.2); conta fixa `iva_a_pagar`; UNIQUE `participacao (id, banco_id)`; `contribuicao`, `lote`, `instrucao`, `ficheiro_bancario`, `excecao`, `excecao_evento` com CHECKs por estado e os triggers abaixo |
 | `0008_revisao_seguranca_clkc` | S4 | revisão de segurança: lote `envio_incerto` e `recusa_chave`; exceções novas (`envio_incerto`, `envio_inesperado`, `mensagem_recusada`, `cobranca_fora_do_padrao`, `conta_destino_em_falta`, `retorno_divergente`), `aberta_por` e chaves de idempotência; `ck_excecao_quatro_olhos`; `participacao.conta_bancaria_id` (conta do mandato, imutável); `extrato_flg` e `verificacao_razao` (só de acrescento) |
+| `0009_taxa_anual` | S5 | `taxa_anual` (uma por utilizador e ano, CHECKs por estado), trigger `taxa_anual_proteger`, auditoria (RF-FAT-01, RF-FAT-02, regra 6.6) |
+| `0010_notificacoes` | S5 | `notificacao` (outbox transacional e caixa da app, chave única por evento, referência, destinatário e canal), `preferencias_notificacao` (ecrã 16), `dispositivo` (token de push cifrado); auditoria nas três (RF-NOT-01 a 03, Lei 22/11) |
+| `0011_revisao_notificacoes` | S5 | revisão de segurança: a auditoria da `notificacao` omite os `parametros` (M1: a retenção apaga de facto); `dispositivo.sessao_familia_id` (B1: o logout apaga o telemóvel) |
+
+## Regras que a BD garante (0009, taxa anual)
+
+1. **Uma por utilizador e ano** (`uq_taxa_anual_utilizador_id_ano`): o job das 05:30 insere com
+   `ON CONFLICT DO NOTHING`, por isso reexecutá-lo não cria outra (TC-15).
+2. **Dados de origem imutáveis** (`taxa_anual_proteger`): utilizador, ano, valor, IVA, vencimento e
+   versão dos parâmetros nunca mudam; não se apaga nem se trunca.
+3. **Estado sem recuo**: `pendente → paga | falhou`, `falhou → paga | em_atraso`, `em_atraso → paga`
+   (cobrança manual, por fazer). Uma taxa paga não muda. `tentativas` e `falhas` nunca descem.
+4. **CHECKs**: `0 ≤ iva < valor`; `falhas ≤ tentativas`; `pendente` ⇔ sem falhas e sem `paga_em`;
+   `paga` ⇔ `paga_em`; a instrução, a referência e a conta existem juntas e só com uma tentativa.
+5. O débito usa a finalidade `taxa_anual` da `instrucao` (já prevista na 0007) dentro do lote de
+   `contribuicoes` do banco do participante: o tipo de lote `taxas` fica por usar e o contrato da
+   fila não muda. A chave semântica é `taxa:<utilizador>:<ano>:<tentativa>` (`ux_instrucao_chave_ativa`).
+
+## Regras que a BD garante (0010, notificações)
+
+1. **Idempotência** (`uq_notificacao_evento_referencia_destinatario_canal`): o serviço insere com
+   `ON CONFLICT DO NOTHING`; repetir o evento ou o job (ex.: o aviso de débito) não duplica.
+2. **Um destinatário** (`ck_notificacao_um_destinatario`, `ck_notificacao_destinatario_coerente`):
+   participante **ou** operador; `destinatario` é `u:<id>` ou `o:<id>` e entra na chave única.
+3. **Caixa** (`ck_notificacao_caixa_do_participante`, `ck_notificacao_lida_so_na_caixa`): só o
+   canal `inapp` tem `lida_em`, e só para participantes. Nasce `enviada`.
+4. **Estados** `pendente → enviada | falhou`; `enviada` com `enviada_em`; `tentativas` de 0 a 20
+   (o worker para nas 5, por parâmetro).
+5. **Minimização**: `parametros` só com ids e valores não pessoais (validado no domínio, antes
+   do INSERT); o texto compõe-se no envio. `dispositivo.token_cifrado` (AES-256-GCM) e
+   `token_hash` (HMAC, único) ficam omitidos na auditoria pelo filtro de dados pessoais.
+6. **Retenção**: o job `kixi.notificacoes.retencao` apaga as notificações com mais de 12 meses
+   (a confirmar com o DPO). Desde a 0011 (M1), o trigger `trg_notificacao_auditoria` recebe
+   `'parametros'` como campo a omitir: a auditoria guarda só ids, evento, canal e estado, por
+   isso apagar a notificação apaga de facto os valores. As linhas de auditoria anteriores à
+   0011 (só de dev) ficam, porque a `auditoria` é só de acrescento.
+7. `preferencias_notificacao` tem `id` próprio (o trigger de auditoria precisa dele) e
+   `utilizador_id` único.
+8. **Dispositivos** (0011, B1): `sessao_familia_id` liga o token à sessão em que foi
+   registado; revogar a família (logout, reutilização do refresh, recuperação da
+   palavra-passe) apaga-o. Um token de outra conta é recusado com 409.
 
 ## Regras que a BD garante (0007, CLKC)
 

@@ -244,9 +244,11 @@ async def kixikila_ativa(
     bancos: list[uuid.UUID],
     contribuicao: int = 100_000 * KZ,
     nivel: str = "terciario",
+    **alteracoes: Any,
 ) -> dict[str, Any]:
     """Uma kixikila ativa pela API (S2/S3): publicada, um participante validado por banco
-    da lista (pela ordem), todas as candidaturas aprovadas, ordem sorteada e mandatos."""
+    da lista (pela ordem), todas as candidaturas aprovadas, ordem sorteada e mandatos.
+    `alteracoes` vão para a criação (ex.: `data_inicio`, S5)."""
     from kixi.core.security import Papel
 
     criador = await operador(engine, Papel.KIXI_OPERADOR)
@@ -260,6 +262,7 @@ async def kixikila_ativa(
         participantes=len(bancos),
         contribuicao_mensal=contribuicao,
         nivel=nivel,
+        **alteracoes,
     )
     participantes = []
     for posicao, banco in enumerate(bancos, start=1):
@@ -434,3 +437,20 @@ async def extrato_que_confere(engine: Any, banco: str, dia: Any, diferenca: int 
         liquidacao.importar_extrato,
         GatewaySimulado.extrato(banco, dia, saldo + diferenca),
     )
+
+
+def sem_dados_pessoais(avisos: list[Any], pessoas: list[dict[str, Any]]) -> None:
+    """Notificações (S5): só os campos do modelo, e nada de BI, NIF, conta, telefone,
+    e-mail ou nome dos participantes."""
+    import json
+
+    from kixi.modules.notificacoes.domain import MODELOS
+
+    for aviso in avisos:
+        assert set(aviso.parametros) <= MODELOS[aviso.evento].campos
+        texto = json.dumps(aviso.parametros, ensure_ascii=False)
+        for p in pessoas:
+            for campo in ("bilhete_identidade", "nif", "email", "nome_completo"):
+                assert str(p[campo]).lower() not in texto.lower()
+            for campo in ("numero_conta", "telefone"):
+                assert re.sub(r"\D", "", p[campo])[-9:] not in re.sub(r"\D", "", texto)

@@ -14,7 +14,8 @@ async def consultar(user: Annotated[dict[str, Any], Depends(_operador)]) -> dict
 
 
 @router.put("/admin/parametros")
-async def propor_versao(novos: dict[str, Any],
-                        user: Annotated[dict[str, Any], Depends(_operador)]) -> None:
+async def propor_versao(
+    novos: dict[str, Any], user: Annotated[dict[str, Any], Depends(_operador)]
+) -> None:
     """Cria nova versão; entra em vigor só depois de aprovada por outro operador."""
     raise NotImplementedError("RF-BKO-03")

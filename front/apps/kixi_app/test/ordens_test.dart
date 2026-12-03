@@ -115,7 +115,7 @@ void main() {
           .$2,
       {
         'aceito': true,
-        'versao_texto': '1.1',
+        'versao_texto': '1.2',
         'desafio_id': 'd-m',
         'codigo': '482713',
       },

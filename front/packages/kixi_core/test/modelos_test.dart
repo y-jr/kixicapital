@@ -133,4 +133,52 @@ void main() {
     });
     expect(contribuicao.podeReportar, isFalse);
   });
+
+  test('S5: carteira, preferências e receitas do painel', () {
+    final c = Carteira.deJson({
+      'comprometido_mes': 15000000,
+      'reservado_em_analise': 10000000,
+      'salario_validado': 85000000,
+      'capacidade_disponivel': 500000,
+      'disponivel_por_nivel': {'terciario': 500000},
+      'total_contribuido': 95000000,
+      'total_recebido': 49500000,
+      'proximo_debito': null,
+      'proximo_recebimento': null,
+    });
+    expect(c.disponivelPorNivel[NivelMercado.terciario], 500000);
+    final p = PreferenciasNotificacao.deJson({
+      'sms_debitos_recebimentos': true,
+      'novas_kixikilas': false,
+      'obrigatorias': ['debito'],
+      'sms_desligavel': ['debito', 'recebimento'],
+    });
+    expect(p.copiar(novasKixikilas: true).paraJson(), {
+      'sms_debitos_recebimentos': true,
+      'novas_kixikilas': true,
+    });
+    final r = ReceitasDoMes.deJson({
+      'mes': '2026-10',
+      'comissoes_liquidas': 100,
+      'iva_comissoes': 14,
+      'taxas_liquidas': 50,
+      'iva_taxas': 7,
+    });
+    expect(r.mes, DateTime(2026, 10));
+    expect(r.totalLiquido, 150);
+    expect(r.totalIva, 21);
+  });
+
+  test('taxa_anual_em_atraso tem texto próprio', () {
+    expect(
+      textoErro(
+        const ProblemaApi(
+          status: 403,
+          codigo: 'taxa_anual_em_atraso',
+          titulo: 'x',
+        ),
+      ),
+      startsWith('Tens a taxa anual por pagar'),
+    );
+  });
 }

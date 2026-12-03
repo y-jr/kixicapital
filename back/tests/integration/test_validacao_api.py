@@ -55,6 +55,30 @@ async def _operador(engine: AsyncEngine, banco: uuid.UUID, papel: Papel) -> dict
     return {"id": str(operador_id), "Authorization": f"Bearer {token}"}
 
 
+async def _sms_da_validacao(
+    engine: AsyncEngine, mensageiro: MensageiroMemoria, participante: dict[str, Any]
+) -> list[Any]:
+    """Corre o worker das notificações (de dia) e devolve os SMS para este participante."""
+    from zoneinfo import ZoneInfo
+
+    from kixi.modules.notificacoes import service as notificacoes
+    from kixi.modules.notificacoes.service import PushMemoria
+
+    dia = (datetime.now(ZoneInfo("Africa/Luanda")) + timedelta(days=1)).replace(hour=10)
+    sessoes = async_sessionmaker(engine, expire_on_commit=False, sync_session_class=SessaoKixi)
+    with em_contexto("job:teste"):
+        async with sessoes() as session:
+            await notificacoes.enviar_pendentes(
+                session, mensageiro=mensageiro, push=PushMemoria(), agora=dia
+            )
+    telefone = "+244" + re.sub(r"\D", "", participante["telefone"])[-9:]
+    return [
+        m
+        for m in mensageiro.enviadas
+        if m.canal == "sms" and m.destino == telefone and "conta" in m.texto
+    ]
+
+
 @pytest.fixture
 async def analista(engine: AsyncEngine, banco_id: uuid.UUID) -> dict[str, str]:
     return await _operador(engine, banco_id, Papel.BANCO_ANALISTA)
@@ -237,6 +261,7 @@ async def test_detalhe_mostra_dados_completos_e_fica_auditado(
 
 async def test_aprovar_guarda_o_salario_valida_12_meses_e_avisa(
     api: httpx.AsyncClient,
+    engine: AsyncEngine,
     analista: dict[str, str],
     mensageiro: MensageiroMemoria,
     participante: dict[str, Any],
@@ -250,8 +275,9 @@ async def test_aprovar_guarda_o_salario_valida_12_meses_e_avisa(
     assert perfil["salario_validado"] == SALARIO
     expira = datetime.fromisoformat(perfil["expira_em"])
     assert timedelta(days=360) < expira - datetime.now(UTC) < timedelta(days=370)
-    sms = mensageiro.enviadas[-1]
-    assert sms.canal == "sms" and "validou a tua conta" in sms.texto
+    # RF-ONB-05 pelo outbox (S5): gravado na transação da decisão, enviado pelo worker.
+    [sms] = await _sms_da_validacao(engine, mensageiro, participante)
+    assert "validou a tua conta" in sms.texto
 
     # Uma só decisão por pedido.
     r = await _decidir(api, analista, validacao, aprovado=False, motivo="engano")
@@ -288,6 +314,7 @@ async def test_decisao_incompleta_e_recusada(
 
 async def test_rejeitar_mostra_o_motivo_ao_participante(
     api: httpx.AsyncClient,
+    engine: AsyncEngine,
     analista: dict[str, str],
     mensageiro: MensageiroMemoria,
     participante: dict[str, Any],
@@ -300,7 +327,19 @@ async def test_rejeitar_mostra_o_motivo_ao_participante(
     perfil = (await _me(api, participante))["validacao"]
     assert (perfil["estado"], perfil["motivo"]) == ("rejeitada", motivo)
     # O SMS não leva o motivo (pode ter dados do cliente): só manda ver na app.
-    assert motivo not in mensageiro.enviadas[-1].texto
+    [sms] = await _sms_da_validacao(engine, mensageiro, participante)
+    assert "não validou a tua conta" in sms.texto and motivo not in sms.texto
+    async with engine.connect() as conn:
+        guardado = (
+            await conn.execute(
+                text(
+                    "SELECT string_agg(parametros::text, '') FROM notificacao"
+                    " WHERE utilizador_id = :u"
+                ),
+                {"u": participante["id"]},
+            )
+        ).scalar_one()
+    assert motivo not in guardado
 
 
 # --- RF-ONB-04: validade e revalidação --------------------------------------------------------

@@ -41,6 +41,12 @@ TABELAS_MIGRADAS = frozenset(
         "excecao_evento",
         "extrato_flg",  # S4, revisão de segurança (0008)
         "verificacao_razao",
+        # S5 — taxa anual (0009)
+        "taxa_anual",
+        # S5 — notificações (0010)
+        "notificacao",
+        "preferencias_notificacao",
+        "dispositivo",
     }
 )
 

@@ -5,9 +5,9 @@ Compromisso global, reservas de capacidade e limites por nível (RF-CAN-02/03).
 Outros módulos importam apenas este ficheiro. Casos de uso recebem uma `AsyncSession`,
 escrevem auditoria e nunca fazem commit parcial de operações financeiras.
 
-Só regras: o salário (onboarding), o compromisso e os níveis (candidaturas) e o
-incumprimento reportado (liquidação) chegam de quem chama, para este módulo não depender
-dos outros.
+Só regras: o salário (onboarding), o compromisso e os níveis (candidaturas), o
+incumprimento reportado (liquidação) e a taxa anual em atraso (faturação) chegam de quem
+chama, para este módulo não depender dos outros.
 """
 
 from collections.abc import Collection
@@ -40,16 +40,18 @@ def verificar_candidatura(
     nivel: NivelMercado,
     niveis_atuais: Collection[NivelMercado] = (),
     incumprimento_reportado: bool = False,
+    taxa_anual_em_atraso: bool = False,
 ) -> ResultadoElegibilidade:
     """Regra 6.3: G + c ≤ min(L) × S. Bloqueia quem tem um incumprimento reportado pelo
-    banco (regra 6.5). A taxa anual em atraso (regra 6.6) é do S5: TODO(RF-FAT-01)."""
+    banco (regra 6.5) ou uma taxa anual cuja cobrança falhou (regra 6.6; o booleano vem da
+    faturação, por quem chama)."""
     return verificar(
         salario_validado=salario_validado,
         compromisso_atual=compromisso_atual,
         contribuicao=contribuicao,
         nivel=nivel,
         niveis_atuais=niveis_atuais,
-        taxa_anual_em_atraso=False,
+        taxa_anual_em_atraso=taxa_anual_em_atraso,
         incumprimento_reportado=incumprimento_reportado,
         parametros=parametros_financeiros(),
     )

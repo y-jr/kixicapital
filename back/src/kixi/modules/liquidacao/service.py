@@ -30,7 +30,7 @@ from kixi.modules.liquidacao.calendario import (
     e_dia_util,
     primeiro_dia_util_do_mes,
 )
-from kixi.modules.liquidacao.models import Ciclo, Contribuicao, Excecao
+from kixi.modules.liquidacao.models import Ciclo, Contribuicao, Excecao, Instrucao
 from kixi.modules.parametros.service import feriados_entre, parametros_financeiros
 
 if TYPE_CHECKING:
@@ -47,15 +47,20 @@ if TYPE_CHECKING:
 
 __all__ = [
     "Ciclo",
+    "ContribuicaoCreditada",
     "DatasCiclo",
+    "PagamentoConfirmado",
     "ResumoBanco",
     "SimulacaoCiclo",
     "calendario",
     "cancelar_ciclos",
     "ciclos_da_kixikila",
+    "ciclos_das_kixikilas",
     "ciclos_dos_beneficiarios",
+    "ciclos_por_cobrar_entre",
     "conferir_flg",
     "contas_destino_em_falta",
+    "contribuicoes_creditadas",
     "dia_util",
     "enviar_lotes_aprovados",
     "gerar_ciclos",
@@ -64,6 +69,7 @@ __all__ = [
     "importar_retorno",
     "liquidar_ciclos_d0",
     "liquido_do_beneficiario",
+    "pagamentos_confirmados",
     "primeiro_dia_util",
     "registar_envio",
     "registar_mensagem_recusada",
@@ -216,6 +222,123 @@ async def cancelar_ciclos(session: AsyncSession, kixikila_id: uuid.UUID) -> None
         .where(Ciclo.kixikila_id == kixikila_id, Ciclo.estado == "agendado")
         .values(estado="cancelado")
     )
+
+
+# --- Carteira (RF-CAR-01 a 03) e aviso de débito (RF-NOT-01): só leitura ----------------------
+
+
+async def ciclos_das_kixikilas(
+    session: AsyncSession, kixikila_ids: set[uuid.UUID]
+) -> dict[uuid.UUID, list[Ciclo]]:
+    """Os ciclos de cada kixikila, pelo número (próximos débitos e recebimentos)."""
+    if not kixikila_ids:
+        return {}
+    ciclos: dict[uuid.UUID, list[Ciclo]] = {k: [] for k in kixikila_ids}
+    for ciclo in await session.scalars(
+        select(Ciclo).where(Ciclo.kixikila_id.in_(kixikila_ids)).order_by(Ciclo.numero)
+    ):
+        ciclos[ciclo.kixikila_id].append(ciclo)
+    return ciclos
+
+
+async def ciclos_por_cobrar_entre(session: AsyncSession, inicio: date, fim: date) -> list[Ciclo]:
+    """Ciclos ainda agendados com o D−5 entre `inicio` e `fim` (aviso prévio do débito)."""
+    return list(
+        (
+            await session.scalars(
+                select(Ciclo)
+                .where(
+                    Ciclo.estado == "agendado",
+                    Ciclo.data_instrucao >= inicio,
+                    Ciclo.data_instrucao <= fim,
+                )
+                .order_by(Ciclo.data_instrucao, Ciclo.id)
+            )
+        ).all()
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class ContribuicaoCreditada:
+    id: uuid.UUID
+    kixikila_id: uuid.UUID
+    participacao_id: uuid.UUID
+    banco_id: uuid.UUID
+    valor: int  # cêntimos
+    ciclo_numero: int
+    data_instrucao: date  # D−5: o débito
+    data_liquidacao: date
+    creditada_em: datetime | None  # sempre preenchida numa creditada (CHECK)
+
+
+async def contribuicoes_creditadas(
+    session: AsyncSession, utilizador_id: uuid.UUID
+) -> list[ContribuicaoCreditada]:
+    """As contribuições do próprio que chegaram ao FLG (RF-CAR-02). Filtradas pelo dono
+    (FK composta com a participação): nunca as de outra pessoa."""
+    linhas = await session.execute(
+        select(Contribuicao, Ciclo)
+        .join(Ciclo, Ciclo.id == Contribuicao.ciclo_id)
+        .where(Contribuicao.utilizador_id == utilizador_id, Contribuicao.estado == "creditada")
+        .order_by(Ciclo.data_instrucao.desc(), Contribuicao.id.desc())
+    )
+    return [
+        ContribuicaoCreditada(
+            id=c.id,
+            kixikila_id=ciclo.kixikila_id,
+            participacao_id=c.participacao_id,
+            banco_id=c.banco_id,
+            valor=c.valor,
+            ciclo_numero=ciclo.numero,
+            data_instrucao=ciclo.data_instrucao,
+            data_liquidacao=ciclo.data_liquidacao,
+            creditada_em=c.creditada_em,
+        )
+        for c, ciclo in linhas.all()
+    ]
+
+
+@dataclass(frozen=True, slots=True)
+class PagamentoConfirmado:
+    instrucao_id: uuid.UUID
+    kixikila_id: uuid.UUID
+    participacao_id: uuid.UUID
+    valor: int  # cêntimos: a cabeça líquida (já sem a comissão)
+    ciclo_numero: int
+    data_liquidacao: date  # D0
+    confirmado_em: datetime | None
+
+
+async def pagamentos_confirmados(
+    session: AsyncSession, participacao_ids: Sequence[uuid.UUID]
+) -> list[PagamentoConfirmado]:
+    """Os recebimentos: a instrução de pagamento do ciclo de que a participação é
+    beneficiária, confirmada pelo banco (`executada`). Quem chama passa só as participações
+    do próprio (isolamento)."""
+    if not participacao_ids:
+        return []
+    linhas = await session.execute(
+        select(Instrucao, Ciclo)
+        .join(Ciclo, Ciclo.id == Instrucao.ciclo_id)
+        .where(
+            Instrucao.finalidade == "pagamento",
+            Instrucao.estado == "executada",
+            Ciclo.beneficiario_id.in_(list(participacao_ids)),
+        )
+        .order_by(Ciclo.data_liquidacao.desc(), Instrucao.id.desc())
+    )
+    return [
+        PagamentoConfirmado(
+            instrucao_id=i.id,
+            kixikila_id=ciclo.kixikila_id,
+            participacao_id=ciclo.beneficiario_id,
+            valor=i.valor,
+            ciclo_numero=ciclo.numero,
+            data_liquidacao=ciclo.data_liquidacao,
+            confirmado_em=i.retorno_em,
+        )
+        for i, ciclo in linhas.all()
+    ]
 
 
 # --- Regra 6.5: incumprimento reportado pelo banco --------------------------------------------

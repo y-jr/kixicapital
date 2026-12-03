@@ -9,6 +9,7 @@ Isolamento entre bancos (secção 3, TC-17): tudo o que o portal do banco lê ou
 o `banco_id` do operador, e uma validação de outro banco dá 404, como se não existisse.
 """
 
+import calendar
 import re
 import uuid
 from dataclasses import dataclass
@@ -23,6 +24,7 @@ from kixi.config import get_settings
 from kixi.core.excecoes import ErroNegocio
 from kixi.modules.auditoria.service import com_acao
 from kixi.modules.liquidacao import service as liquidacao
+from kixi.modules.notificacoes import service as notificacoes
 from kixi.modules.onboarding.models import Banco, ValidacaoBancaria
 from kixi.modules.parametros.service import parametros_validacao
 
@@ -64,13 +66,11 @@ def _hoje() -> date:
 def _mais_meses(instante: datetime, meses: int) -> datetime:
     mes = instante.month - 1 + meses
     ano, mes = instante.year + mes // 12, mes % 12 + 1
-    # 29/02 ou 31 de um mês curto: último dia do mês de destino.
-    for dia in range(instante.day, 27, -1):
-        try:
-            return instante.replace(year=ano, month=mes, day=dia)
-        except ValueError:
-            continue
-    return instante.replace(year=ano, month=mes, day=28)
+    # 29/02 ou 31 de um mês curto: último dia do mês de destino. (Até ao S5, um dia de 1 a
+    # 27 caía sempre no dia 28: o ciclo de tentativas era um range vazio.)
+    return instante.replace(
+        year=ano, month=mes, day=min(instante.day, calendar.monthrange(ano, mes)[1])
+    )
 
 
 _CONTROLO = re.compile("[\x00-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2066-\u2069]")
@@ -297,6 +297,15 @@ async def decidir(
         validacao.expira_em = (
             _mais_meses(agora, parametros_validacao().validade_meses) if aprovado else None
         )
+    # RF-ONB-05 (mockup 06: "avisamos-te por SMS"), na mesma transação (outbox). Sem o
+    # motivo: pode ter dados do cliente; vê-se na app.
+    await notificacoes.notificar(
+        session,
+        "validacao_aprovada" if aprovado else "validacao_rejeitada",
+        utilizador_id=validacao.utilizador_id,
+        referencia=str(validacao.id),
+        dados={"banco": await nome_do_banco(session, banco_id), "validacao_id": validacao.id},
+    )
     await session.commit()
     return validacao
 
@@ -323,6 +332,13 @@ async def pedir_revalidacao(
             banco_id=banco_id,
             conta_bancaria_id=anterior.conta_bancaria_id,
         )
+    await notificacoes.notificar(
+        session,
+        "revalidacao_pedida",
+        utilizador_id=anterior.utilizador_id,
+        referencia=str(nova.id),
+        dados={"banco": await nome_do_banco(session, banco_id), "validacao_id": nova.id},
+    )
     await session.commit()
     return nova
 

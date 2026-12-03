@@ -21,10 +21,17 @@ from kixi.core.db import SessaoKixi
 from kixi.core.envelope import EnvelopeInvalido
 from kixi.core.fila import FilaCelery
 from kixi.modules.candidaturas import service as candidaturas
+from kixi.modules.faturacao import service as faturacao
 from kixi.modules.liquidacao import service as liquidacao
+from kixi.modules.parametros.service import taxa_e_mandato_incoerentes
 from kixi.workers.celery_app import celery_app
 
 _log = logging.getLogger("kixi.workers")
+
+# M2 (revisão S5): o worker (que gera e cobra a taxa anual) não arranca com uma taxa que o
+# texto atual do mandato não autorize.
+if _problemas_da_taxa := taxa_e_mandato_incoerentes():
+    raise RuntimeError("; ".join(_problemas_da_taxa))
 
 # SQLSTATE de conflitos transitórios: falha de serialização e deadlock.
 _SQLSTATE_TRANSITORIOS = frozenset({"40001", "40P01"})
@@ -177,9 +184,15 @@ def importar_extrato(envelope: Any) -> None:
 
 
 @celery_app.task(name="kixi.faturacao.taxa_anual")
-def cobrar_taxa_anual() -> None:
-    """RF-FAT-01 (S5): inclui a taxa anual no lote do banco no aniversário da ativação."""
-    raise NotImplementedError
+def cobrar_taxa_anual() -> int:
+    """RF-FAT-01 (05:30, antes da cobrança das 06:00): gera as taxas anuais vencidas
+    (`pendente`); o débito vai no lote de cobrança D−5 seguinte do banco do participante.
+    Idempotente (uma taxa por utilizador e ano)."""
+
+    async def caso(session: AsyncSession) -> int:
+        return (await faturacao.gerar_taxas_vencidas(session)).geradas
+
+    return asyncio.run(_correr("taxa_anual", caso))
 
 
 async def _verificar_balancete() -> bool:
