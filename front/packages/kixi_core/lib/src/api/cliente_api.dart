@@ -5,7 +5,9 @@ import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 
+import '../auth/contrato_sessao_web.dart';
 import '../auth/sessao.dart';
+import '../auth/trinco_entre_separadores.dart';
 import '../config.dart';
 import 'problema_api.dart';
 
@@ -19,13 +21,22 @@ class ClienteApi {
     Dio? dio,
     this.aoTerminarSessao,
   }) : _dio = dio ?? Dio(BaseOptions(baseUrl: config.baseApiV1)),
-       _origemApi = Uri.parse(config.baseApiV1).origin {
+       _origemApi = Uri.parse(config.baseApiV1).origin,
+       refreshEmCookie = config.refreshEmCookie {
     _dio.options
       ..connectTimeout = const Duration(seconds: 15)
       ..receiveTimeout = const Duration(seconds: 30);
     _dio.interceptors.add(
       InterceptorsWrapper(
         onRequest: (opcoes, handler) async {
+          // Web: a autenticação vai com o cookie HttpOnly do refresh (ContratoSessaoWeb).
+          // Só nestes pedidos: os outros não precisam do cookie e um URL de outro host
+          // (ex.: um ficheiro pré-assinado do MinIO) recusaria credenciais no CORS.
+          if (refreshEmCookie && _eAutenticacao(opcoes.path)) {
+            opcoes.headers[ContratoSessaoWeb.cabecalhoCliente] =
+                ContratoSessaoWeb.clienteWeb;
+            opcoes.extra[ContratoSessaoWeb.extraComCredenciais] = true;
+          }
           // O token só vai para a API: nunca para um URL absoluto de outro host (ex.: um
           // ficheiro pré-assinado do MinIO).
           if (!_eAutenticacao(opcoes.path) && opcoes.uri.origin == _origemApi) {
@@ -81,14 +92,21 @@ class ClienteApi {
   final String _origemApi;
   final ArmazenamentoSessao sessao;
 
+  /// Web: o refresh token está num cookie HttpOnly e nunca passa pela app.
+  final bool refreshEmCookie;
+
   /// Chamado quando a sessão deixa de ser renovável (refresh expirado ou revogado).
   void Function()? aoTerminarSessao;
 
   static final _aleatorio = Random.secure();
+
+  /// Nome do trinco da Web Locks API que serializa os refresh entre separadores.
+  static const _trincoRefresh = 'kixi.auth.refresh';
   Future<String?>? _renovacaoEmCurso;
 
   /// Os pedidos de autenticação não levam token nem tentam renovar a sessão.
-  static bool _eAutenticacao(String caminho) => caminho.startsWith('/auth/');
+  static bool _eAutenticacao(String caminho) =>
+      caminho.startsWith(ContratoSessaoWeb.prefixoAuth);
 
   Future<T> obter<T>(String caminho, {Map<String, dynamic>? query}) =>
       _executar(() => _dio.get<T>(caminho, queryParameters: query));
@@ -164,19 +182,36 @@ class ClienteApi {
     );
   }
 
-  Future<String?> _renovar() async {
-    final refresh = await sessao.tokenRefresh();
-    if (refresh == null) return null;
+  /// Web, ao abrir ou recarregar a página: o token de acesso só existia em memória, por
+  /// isso pede-se um novo com o cookie do refresh. Devolve null se não houver sessão (sem
+  /// cookie, expirado ou revogado) ou sem rede; não avisa [aoTerminarSessao], porque
+  /// ainda não havia sessão aberta.
+  Future<String?> recuperarSessao() async {
+    final atual = await sessao.tokenAcesso();
+    if (atual != null) return atual;
+    return _renovacaoEmCurso ??= _renovar(avisar: false)
+        .whenComplete(() => _renovacaoEmCurso = null);
+  }
+
+  Future<String?> _renovar({bool avisar = true}) async {
+    final refresh = refreshEmCookie ? null : await sessao.tokenRefresh();
+    if (!refreshEmCookie && refresh == null) return null;
     try {
-      final resposta = await _dio.post<Map<String, dynamic>>(
-        '/auth/refresh',
-        data: {'refresh_token': refresh},
-      );
+      Future<Response<Map<String, dynamic>>> pedir() =>
+          _dio.post<Map<String, dynamic>>(
+            '/auth/refresh',
+            // Na web, corpo vazio: o refresh vai no cookie.
+            data: refreshEmCookie ? null : {'refresh_token': refresh},
+          );
+      // Na web, um refresh de cada vez entre separadores (o cookie é partilhado).
+      final resposta = refreshEmCookie
+          ? await comTrincoEntreSeparadores(_trincoRefresh, pedir)
+          : await pedir();
       final dados = resposta.data!;
       final acesso = dados['access_token'] as String;
       await sessao.guardar(
         acesso: acesso,
-        refresh: dados['refresh_token'] as String,
+        refresh: refreshEmCookie ? null : dados['refresh_token'] as String,
       );
       return acesso;
     } on DioException catch (e) {
@@ -184,7 +219,7 @@ class ClienteApi {
       // deploy na VPS) a sessão mantém-se e a próxima tentativa renova.
       if (const {400, 401, 403}.contains(e.response?.statusCode)) {
         await sessao.terminar();
-        aoTerminarSessao?.call();
+        if (avisar) aoTerminarSessao?.call();
       }
       return null;
     }

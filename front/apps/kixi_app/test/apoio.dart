@@ -61,6 +61,8 @@ String tokenDe(String papel, {String sub = 'u-1', String? banco}) {
 Future<(ServidorFalso, ArmazenamentoSessaoEmMemoria)> abrirApp(
   WidgetTester tester, {
   String? papelComSessao,
+  // Web: a sessão vem do cookie HttpOnly (POST /auth/refresh), nada fica guardado.
+  bool web = false,
   Widget Function()? app,
   // Respostas que têm de estar prontas antes de a app abrir (ex.: o sino).
   void Function(ServidorFalso)? preparar,
@@ -72,7 +74,7 @@ Future<(ServidorFalso, ArmazenamentoSessaoEmMemoria)> abrirApp(
 
   final servidor = ServidorFalso();
   servidor.respostas['/me'] = (_) => json(200, perfilJson());
-  servidor.respostas['/kixikilas'] = (_) => json(200, []);
+  servidor.respostas['/kixikilas'] = (_) => json(200, mercadoJson([]));
   servidor.respostas['/me/capacidade'] = (_) => json(200, capacidadeJson());
   servidor.respostas['/me/carteira'] = (_) => json(200, carteiraJson());
   servidor.respostas['/me/movimentos'] = (_) => json(200, movimentosJson());
@@ -82,9 +84,10 @@ Future<(ServidorFalso, ArmazenamentoSessaoEmMemoria)> abrirApp(
       json(200, preferenciasJson());
   preparar?.call(servidor);
   final sessao = ArmazenamentoSessaoEmMemoria();
-  if (papelComSessao != null) {
+  if (papelComSessao != null && !web) {
     await sessao.guardar(acesso: tokenDe(papelComSessao), refresh: 'r-0');
   }
+  final config = KixiConfig(apiUrl: 'http://api.test', refreshEmCookie: web);
   final dio = Dio(BaseOptions(baseUrl: 'http://api.test/api/v1'))
     ..httpClientAdapter = servidor;
   await tester.pumpWidget(
@@ -92,13 +95,10 @@ Future<(ServidorFalso, ArmazenamentoSessaoEmMemoria)> abrirApp(
       // A mesma política de novas tentativas das apps (sem repetir 4xx).
       retry: novaTentativa,
       overrides: [
+        configProvider.overrideWithValue(config),
         sessaoProvider.overrideWithValue(sessao),
         clienteApiProvider.overrideWith((ref) {
-          final cliente = ClienteApi(
-            config: const KixiConfig(apiUrl: 'http://api.test'),
-            sessao: sessao,
-            dio: dio,
-          );
+          final cliente = ClienteApi(config: config, sessao: sessao, dio: dio);
           cliente.aoTerminarSessao = () =>
               ref.read(utilizadorAtualProvider.notifier).terminada();
           return cliente;
@@ -150,6 +150,12 @@ Map<String, dynamic> capacidadeJson({int compromisso = 15000000}) => {
   },
   'niveis_comprometidos': <String>[],
 };
+
+/// Uma página de GET /kixikilas (ecrãs 07 e 19): `{"itens": [...], "proximo_cursor": ...}`.
+Map<String, dynamic> mercadoJson(
+  List<Map<String, dynamic>> itens, {
+  String? proximoCursor,
+}) => {'itens': itens, 'proximo_cursor': proximoCursor};
 
 Map<String, dynamic> kixikilaJson({
   String id = 'k-1',

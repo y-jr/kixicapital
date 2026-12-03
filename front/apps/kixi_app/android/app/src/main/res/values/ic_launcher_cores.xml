@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Gerado por front/packages/kixi_ui/tool/gerar_icones.dart a partir de KixiCores. -->
+<resources>
+    <color name="kixi_marinho_800">#001F5F</color>
+    <color name="kixi_marinho_900">#031448</color>
+</resources>

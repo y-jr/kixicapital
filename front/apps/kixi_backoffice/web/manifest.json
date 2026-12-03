@@ -1,12 +1,12 @@
 {
-    "name": "kixi_backoffice",
-    "short_name": "kixi_backoffice",
+    "name": "Kixi Capital · Backoffice",
+    "short_name": "Kixi Backoffice",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
-    "orientation": "portrait-primary",
+    "background_color": "#001F5F",
+    "theme_color": "#001F5F",
+    "description": "Backoffice da Kixi Capital: kixikilas, lotes, exceções e relatórios.",
+    "orientation": "any",
     "prefer_related_applications": false,
     "icons": [
         {
@@ -31,5 +31,6 @@
             "type": "image/png",
             "purpose": "maskable"
         }
-    ]
+    ],
+    "lang": "pt-AO"
 }

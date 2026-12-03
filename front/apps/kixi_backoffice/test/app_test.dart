@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:kixi_core/kixi_core.dart';
 
 import 'apoio.dart';
 
@@ -229,5 +230,35 @@ void main() {
       find.text('Fora da faixa do terciário: de 10.000,00 Kz a 150.000,00 Kz.'),
       findsOneWidget,
     );
+  });
+
+  testWidgets('web: a sessão volta pelo cookie e sair chama /auth/sair', (
+    tester,
+  ) async {
+    final (servidor, sessao) = await abrir(
+      tester,
+      papel: 'kixi_operador',
+      web: true,
+      respostas: {
+        '/auth/refresh': () =>
+            json(200, {'access_token': tokenDe('kixi_operador')}),
+        '/auth/sair': () => json(204, null),
+      },
+    );
+    // Sem nada guardado no browser: a sessão veio do cookie HttpOnly.
+    final refresh = servidor.pedidos.first;
+    expect(refresh.$1, '/auth/refresh');
+    expect(refresh.$2, isNull);
+    expect(refresh.$4[ContratoSessaoWeb.cabecalhoCliente], 'web');
+    expect(await sessao.tokenRefresh(), isNull);
+    expect(find.text('E-mail institucional'), findsNothing);
+
+    await tester.tap(find.byTooltip('Terminar sessão'));
+    await tester.pumpAndSettle();
+    final sair = servidor.pedidos.last;
+    expect(sair.$1, '/auth/sair');
+    expect(sair.$2, isNull);
+    expect(sair.$4[ContratoSessaoWeb.cabecalhoCliente], 'web');
+    expect(find.text('E-mail institucional'), findsOneWidget);
   });
 }

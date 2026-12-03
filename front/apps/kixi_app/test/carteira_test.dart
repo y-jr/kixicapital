@@ -263,7 +263,8 @@ void main() {
       papelComSessao: 'participante',
       // Antes de abrir: o mercado fica em cache ao trocar de separador.
       preparar: (s) =>
-          s.respostas['/kixikilas'] = (_) => json(200, [kixikilaJson()]),
+          s.respostas['/kixikilas'] = (_) =>
+              json(200, mercadoJson([kixikilaJson()])),
     );
     servidor.respostas['/kixikilas/k-1'] = (_) => json(200, kixikilaJson());
     servidor.respostas['/kixikilas/k-1/candidaturas'] = (_) =>
@@ -292,9 +293,12 @@ void main() {
       tester,
       papelComSessao: 'participante',
       // Antes de abrir: o mercado fica em cache ao trocar de separador.
-      preparar: (s) => s.respostas['/kixikilas'] = (_) => json(200, [
-        kixikilaJson(compativel: false, motivo: 'taxa_anual_em_atraso'),
-      ]),
+      preparar: (s) => s.respostas['/kixikilas'] = (_) => json(
+        200,
+        mercadoJson([
+          kixikilaJson(compativel: false, motivo: 'taxa_anual_em_atraso'),
+        ]),
+      ),
     );
     await irPara(tester, 'Carteira');
     await irPara(tester, 'Mercado');

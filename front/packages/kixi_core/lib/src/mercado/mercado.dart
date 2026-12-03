@@ -87,6 +87,68 @@ class KixikilaMercado {
   int get comissao => cabeca - recebes;
 }
 
+/// Filtros do mercado (ecrãs 07 e 19), aplicados no servidor. Serve de chave da cache:
+/// cada combinação tem a sua lista.
+class FiltroMercado {
+  const FiltroMercado({this.nivel, this.bancoId, this.soCompativeis = true});
+
+  final NivelMercado? nivel;
+
+  /// Id do banco criador (de `GET /bancos`).
+  final String? bancoId;
+
+  /// RF-MKT-04: por omissão só as compatíveis, como no mockup 07.
+  final bool soCompativeis;
+
+  Map<String, dynamic> paraQuery() => {
+    'nivel': ?nivel?.name,
+    'banco': ?bancoId,
+    'compativeis': soCompativeis,
+  };
+
+  FiltroMercado copiar({
+    NivelMercado? Function()? nivel,
+    String? Function()? bancoId,
+    bool? soCompativeis,
+  }) => FiltroMercado(
+    nivel: nivel == null ? this.nivel : nivel(),
+    bancoId: bancoId == null ? this.bancoId : bancoId(),
+    soCompativeis: soCompativeis ?? this.soCompativeis,
+  );
+
+  @override
+  bool operator ==(Object other) =>
+      other is FiltroMercado &&
+      other.nivel == nivel &&
+      other.bancoId == bancoId &&
+      other.soCompativeis == soCompativeis;
+
+  @override
+  int get hashCode => Object.hash(nivel, bancoId, soCompativeis);
+}
+
+/// Uma página de `GET /kixikilas`: `{"itens": [...], "proximo_cursor": "<cursor>"|null}`
+/// (como `/me/movimentos`). Um cursor inválido dá 400 `cursor_invalido`.
+class PaginaMercado {
+  const PaginaMercado({required this.itens, this.proximoCursor});
+
+  factory PaginaMercado.deJson(Map<String, dynamic> json) => PaginaMercado(
+    itens: [
+      for (final k in json['itens'] as List)
+        KixikilaMercado.deJson(k as Map<String, dynamic>),
+    ],
+    proximoCursor: json['proximo_cursor'] as String?,
+  );
+
+  /// Kixikilas por página.
+  static const limitePorOmissao = 30;
+
+  final List<KixikilaMercado> itens;
+
+  /// Cursor da página seguinte; null = não há mais.
+  final String? proximoCursor;
+}
+
 /// Capacidade do participante (regra 6.3; cartão do mercado).
 class Capacidade {
   const Capacidade({
@@ -515,15 +577,18 @@ class ServicoMercado {
 
   final ClienteApi _api;
 
-  Future<List<KixikilaMercado>> mercado({NivelMercado? nivel}) async {
-    final lista = await _api.obter<List<dynamic>>(
+  /// Uma página do mercado (RF-MKT-03 a 05). Os filtros aplicam-se no servidor; o
+  /// [cursor] é o `proximo_cursor` da página anterior (null = do início).
+  Future<PaginaMercado> mercado({
+    FiltroMercado filtro = const FiltroMercado(),
+    String? cursor,
+    int limite = PaginaMercado.limitePorOmissao,
+  }) async => PaginaMercado.deJson(
+    await _api.obter<Map<String, dynamic>>(
       '/kixikilas',
-      query: {if (nivel != null) 'nivel': nivel.name},
-    );
-    return [
-      for (final k in lista) KixikilaMercado.deJson(k as Map<String, dynamic>),
-    ];
-  }
+      query: {...filtro.paraQuery(), 'limite': limite, 'cursor': ?cursor},
+    ),
+  );
 
   Future<KixikilaMercado> detalhe(String id) async =>
       KixikilaMercado.deJson(await _api.obter('/kixikilas/$id'));

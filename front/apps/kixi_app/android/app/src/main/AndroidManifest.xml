@@ -2,7 +2,7 @@
     <application
         android:allowBackup="false"
         android:fullBackupContent="false"
-        android:label="kixi_app"
+        android:label="Kixi Capital"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity
