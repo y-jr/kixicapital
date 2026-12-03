@@ -67,6 +67,9 @@ services:
     env_file: [./.dast/app.env]
     environment:
       FORWARDED_ALLOW_IPS: 172.31.10.2
+    # Só no DAST: o CMD da imagem desliga o log de acesso do Uvicorn (M2.3), mas o
+    # verificar-ip-cliente.sh precisa dele para provar o IP que o Uvicorn vê.
+    command: ["sh", "-c", "exec uvicorn kixi.main:app --host 0.0.0.0 --port 8000 --proxy-headers --workers 2"]
     read_only: true
     tmpfs: [/tmp]
     healthcheck:

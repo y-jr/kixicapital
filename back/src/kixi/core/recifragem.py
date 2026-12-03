@@ -33,7 +33,18 @@ from dataclasses import dataclass
 from typing import Any
 
 from cryptography.exceptions import InvalidTag
-from sqlalchemy import text
+from sqlalchemy import (
+    LargeBinary,
+    Uuid,
+    bindparam,
+    column,
+    exists,
+    func,
+    select,
+    table,
+    text,
+    update,
+)
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -131,7 +142,9 @@ async def _suspender_gatilhos(session: AsyncSession, campo: CampoCifrado) -> dic
     )
     for nome in estados:
         try:
-            await session.execute(text(f"ALTER TABLE {campo.tabela} DISABLE TRIGGER {nome}"))
+            # DDL não aceita parâmetros; identificadores validados por _validar.
+            ddl = f"ALTER TABLE {campo.tabela} DISABLE TRIGGER {nome}"
+            await session.execute(text(ddl))  # nosemgrep
         except DBAPIError as erro:
             await session.rollback()
             if _sqlstate(erro) == _SQLSTATE_TRINCO:
@@ -149,7 +162,9 @@ async def _repor_gatilhos(
     session: AsyncSession, campo: CampoCifrado, estados: dict[str, str]
 ) -> None:
     for nome, estado in estados.items():
-        await session.execute(text(f"ALTER TABLE {campo.tabela} {_REPOR[estado]} {nome}"))
+        # DDL não aceita parâmetros; identificadores validados por _validar.
+        ddl = f"ALTER TABLE {campo.tabela} {_REPOR[estado]} {nome}"
+        await session.execute(text(ddl))  # nosemgrep
 
 
 async def recifrar_campo(
@@ -165,15 +180,27 @@ async def recifrar_campo(
         raise ValueError("o lote tem de ser positivo")
     resultado = ResultadoRecifragem(campo.tabela, campo.coluna)
     tabela, coluna = campo.tabela, campo.coluna
-    # Identificadores validados por _validar (só [a-z0-9_]); os valores vão por parâmetro.
+    # SQL construído pelo SQLAlchemy (identificadores citados; valores por parâmetro).
+    t = table(tabela, column("id", Uuid()), column(coluna, LargeBinary()))
+    id_, dados_ = t.c.id, t.c[coluna]
     pendentes_depois = (
-        f"FROM {tabela} WHERE {coluna} IS NOT NULL"
-        f" AND substring({coluna} FROM 1 FOR 2) <> :cabecalho AND id > :ultimo"
+        dados_.is_not(None)
+        & (func.substring(dados_, 1, 2) != bindparam("cabecalho", type_=LargeBinary()))
+        & (id_ > bindparam("ultimo", type_=Uuid()))
     )
-    selecionar = text(f"SELECT id, {coluna} {pendentes_depois} ORDER BY id LIMIT :lote FOR UPDATE")
-    existe = text(f"SELECT EXISTS (SELECT 1 {pendentes_depois})")
-    # B608 (bandit): tabela e coluna são constantes do código, validadas por _validar.
-    atualizar = text(f"UPDATE {tabela} SET {coluna} = :novo WHERE id = :id")  # noqa: S608  # nosec B608
+    selecionar = (
+        select(id_, dados_)
+        .where(pendentes_depois)
+        .order_by(id_)
+        .limit(bindparam("lote"))
+        .with_for_update()
+    )
+    existe = select(exists().where(pendentes_depois))
+    atualizar = (
+        update(t)
+        .where(id_ == bindparam("b_id", type_=Uuid()))
+        .values({coluna: bindparam("novo", type_=LargeBinary())})
+    )
     if campo.gatilhos_a_suspender:
         # Antes de começar: um trigger já desligado ou em falta pára tudo (B2).
         await _estados_gatilhos(session, campo)
@@ -222,7 +249,7 @@ async def recifrar_campo(
             except (InvalidTag, ChaveInvalida, UnicodeDecodeError):
                 resultado.falhadas += 1
                 continue
-            novos.append({"id": id_linha, "novo": cifrar(valor, campo.campo, id_linha=id_linha)})
+            novos.append({"b_id": id_linha, "novo": cifrar(valor, campo.campo, id_linha=id_linha)})
         if novos:
             await session.execute(atualizar, novos)
         if estados:
