@@ -8,7 +8,8 @@
 # 2. pg_hba.conf gerado (revisão S6, M3), passado ao servidor com -c hba_file:
 #      - socket local: só o superutilizador `postgres`, por peer (o serviço backup e as
 #        operações com `docker exec`); nenhum outro papel por socket;
-#      - TCP: só kixi_migracao, kixi_app e kixi_leitura, à base kixi, a partir da sub-rede
+#      - TCP: só kixi_migracao, kixi_app, kixi_leitura, kixi_monitor (postgres_exporter) e
+#        kixi_selador (selagem da auditoria, só o worker), à base kixi, a partir da sub-rede
 #        KIXI_PG_REDE_APP (a rede `interna` do compose), com scram-sha-256;
 #      - tudo o resto recusado. Sem KIXI_PG_REDE_APP, não há acesso por TCP.
 set -euo pipefail
@@ -40,7 +41,7 @@ if [[ "${1:-}" == "postgres" ]]; then
         echo "local   all   postgres   peer"
         echo "local   all   all        reject"
         if [[ -n "${KIXI_PG_REDE_APP:-}" ]]; then
-            echo "host    kixi  kixi_migracao,kixi_app,kixi_leitura  ${KIXI_PG_REDE_APP}  scram-sha-256"
+            echo "host    kixi  kixi_migracao,kixi_app,kixi_leitura,kixi_monitor,kixi_selador  ${KIXI_PG_REDE_APP}  scram-sha-256"
         fi
         echo "host    all   all   0.0.0.0/0   reject"
         echo "host    all   all   ::/0        reject"

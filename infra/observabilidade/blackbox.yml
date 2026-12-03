@@ -1,0 +1,15 @@
+# blackbox_exporter (perfil `observabilidade`): só sondas HTTP(S); nada de ICMP (precisaria de
+# capabilities). Os alvos estão em alvos/blackbox.yml (por ambiente).
+modules:
+  https_2xx:
+    prober: http
+    timeout: 10s
+    http:
+      method: GET
+      valid_status_codes: []  # 2xx
+      fail_if_not_ssl: true
+      preferred_ip_protocol: ip4
+      ip_protocol_fallback: true
+      follow_redirects: false
+      tls_config:
+        min_version: TLS12

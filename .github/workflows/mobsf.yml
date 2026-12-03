@@ -1,0 +1,96 @@
+# MobSF: análise estática da app móvel (MASVS-L1, secção 14.1; RNF-06).
+# Constrói o APK release do kixi_app com o Flutter fixo (3.47.5, como a ci.yml) e analisa-o
+# num contentor do MobSF (imagem por digest) pela API REST: infra/ci/mobsf-analisar.py.
+# Falha em achados de severidade alta (`high` no scorecard) que não estejam justificados em
+# infra/seguranca/mobsf-supressoes.json. Relatórios (JSON, scorecard, PDF) como artefacto.
+#
+# APK release, não debug, assinado com a chave de debug: o build.gradle.kts só a usa com
+# KIXI_ASSINATURA_DEBUG=1 (a CI não tem nem deve ter a chave de release; sem a variável e sem
+# KIXI_ANDROID_KEYSTORE o build de release falha). Constrói assim sem segredos; a análise vê o Java/Kotlin minificado (R8), o
+# Dart compilado AOT e o manifesto que vão para as lojas (o debug tem `debuggable=true` e o
+# JIT do Dart, que dariam achados que não existem no release). Quando houver chave de release, a assinatura real faz-se
+# no pipeline de publicação (chave no Vault / Play App Signing), nunca aqui.
+#
+# Só Android: o IPA precisa de macOS e de assinatura (fica para quando houver conta Apple).
+#
+# Nenhum segredo: a chave da API do MobSF é aleatória, gerada no job e deitada fora.
+name: mobsf
+
+on:
+  pull_request:
+    paths:
+      - "front/apps/kixi_app/android/**"
+      - "front/apps/kixi_app/ios/**"
+      - "front/apps/kixi_app/lib/**"
+      - "front/apps/kixi_app/pubspec.yaml"
+      - "front/packages/*/lib/**"
+      - "front/packages/*/pubspec.yaml"
+      - "front/pubspec.yaml"
+      - "front/pubspec.lock"
+      - ".github/workflows/mobsf.yml"
+      - "infra/ci/mobsf-analisar.py"
+      - "infra/seguranca/mobsf-supressoes.json"
+  schedule:
+    - cron: "0 5 * * 1"  # segundas, 06:00 em Luanda (uma hora depois do `seguranca`)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobsf-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  MOBSF_IMAGEM: opensecurity/mobile-security-framework-mobsf:v4.6.9@sha256:14646df326970ba21558c3c67e0a4ab9e9d92f7938ecb7b1a780c8cc536e16b0
+
+jobs:
+  mobsf-android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      # Arranca já (demora ~1 min), em paralelo com o build. Só em 127.0.0.1, sem root.
+      - name: Arrancar o MobSF
+        run: |
+          chave="$(openssl rand -hex 32)"
+          echo "::add-mask::$chave"
+          install -m 0600 /dev/null "$RUNNER_TEMP/mobsf-chave" && printf '%s' "$chave" > "$RUNNER_TEMP/mobsf-chave"
+          docker run -d --name mobsf -p 127.0.0.1:8000:8000 -e MOBSF_API_KEY="$chave" \
+            --security-opt no-new-privileges:true --cap-drop ALL "$MOBSF_IMAGEM"
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2  # v2.23.0
+        with:
+          channel: stable
+          flutter-version: 3.47.5  # igual à ci.yml
+      - name: Build do APK release (kixi_app)
+        working-directory: front
+        env:
+          # Ver o cabeçalho: chave de debug só aqui (sem ela, o release falha sem a chave real).
+          KIXI_ASSINATURA_DEBUG: "1"
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"  # o AGP do modelo pede o JDK 17
+          flutter pub get
+          cd apps/kixi_app
+          # Ofuscado e sem caminhos da máquina de build no libapp.so; símbolos à parte (não publicados).
+          flutter build apk --release --no-pub --obfuscate --split-debug-info=build/simbolos
+          ls -l build/app/outputs/flutter-apk/app-release.apk
+      - name: Análise estática (MobSF, API REST)
+        run: |
+          MOBSF_API_KEY="$(cat "$RUNNER_TEMP/mobsf-chave")" python3 -I infra/ci/mobsf-analisar.py \
+            front/apps/kixi_app/build/app/outputs/flutter-apk/app-release.apk \
+            "$RUNNER_TEMP/mobsf" --supressoes infra/seguranca/mobsf-supressoes.json
+      - name: Logs do MobSF (só em falha)
+        if: failure()
+        run: docker logs --tail 100 mobsf
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: mobsf-relatorios
+          path: ${{ runner.temp }}/mobsf/
+          if-no-files-found: ignore
+      - if: always()
+        run: |
+          docker rm -f mobsf >/dev/null 2>&1 || true
+          rm -f "$RUNNER_TEMP/mobsf-chave"

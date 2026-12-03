@@ -12,6 +12,11 @@
 {
 	email {$KIXI_ACME_EMAIL:ops@invalid}
 	admin off
+	# Métricas HTTP (caddy_http_request_*), lidas pelo Prometheus no sítio interno :9180 abaixo
+	# (alerta de 5xx > 1%, RNF-14). Com `admin off`, não há /metrics na API de administração.
+	metrics {
+		per_host
+	}
 	servers {
 		protocols h1 h2 h3
 		timeouts {
@@ -76,8 +81,12 @@
 # reutiliza uma ligação que o Uvicorn já fechou e o cliente recebe um 502.
 (upstream_api) {
 	reverse_proxy api:8000 {
-		# O Caddy é a borda: não confia em X-Forwarded-For do cliente (sem trusted_proxies) e
-		# põe o IP real. O Uvicorn só confia neste proxy (FORWARDED_ALLOW_IPS = IP do Caddy).
+		# O Caddy é a borda: não confia em X-Forwarded-* do cliente (sem trusted_proxies) e
+		# põe os seus: X-Forwarded-For (IP real), X-Forwarded-Proto (https) e
+		# X-Forwarded-Host. O Host passa tal como chegou (o domínio do sítio: app, banco,
+		# backoffice ou api), por isso a API vê a origem certa em cada sítio. O Uvicorn só
+		# confia nestes cabeçalhos vindos deste proxy (FORWARDED_ALLOW_IPS = IP do Caddy).
+		# Verificado na CI por infra/ci/verificar-mesma-origem.sh.
 		health_uri /health
 		health_interval 15s
 		transport http {
@@ -115,7 +124,10 @@
 # - style-src 'unsafe-inline': o motor do Flutter 3.47.5 injeta 2 <style> (verificado com
 #   infra/ci/verificar-csp.mjs: com style-src 'self' há 2 violações). Os scripts continuam
 #   fechados. Alternativa: os hashes sha256 desses <style>, mas mudam com o motor do Flutter;
-# - connect-src: a própria origem (wasm, fontes, AssetManifest) e a API;
+# - connect-src: só a própria origem (wasm, fontes, AssetManifest e a API em /api/*). Cada app
+#   chama a API na sua própria origem, para o cookie `__Host-kixi_refresh` ficar isolado por
+#   app (revisão pós-S6, A1); um build com KIXI_API_URL a apontar para outro domínio é
+#   bloqueado aqui pelo browser;
 # - worker-src blob:: o skwasm usa workers;
 # - COEP require-corp: isolamento entre origens (Spectre); tudo vem da própria origem e a API
 #   é chamada em modo CORS, por isso nada fica bloqueado (verificado no Chromium).
@@ -123,13 +135,13 @@
 	import cabecalhos_comuns
 	header {
 		Cross-Origin-Embedder-Policy "require-corp"
-		Content-Security-Policy "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https://{$KIXI_DOMINIO_API}; worker-src 'self' blob:; manifest-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'none'; object-src 'none'; upgrade-insecure-requests"
+		Content-Security-Policy "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; manifest-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'none'; object-src 'none'; upgrade-insecure-requests"
 	}
 	request_body {
 		max_size 16KB
 	}
-	# A API também responde na mesma origem (/api/...), para a app poder usar a sua origem
-	# sem CORS quando o kixi_core o permitir (ver docs/operacao/vps.md).
+	# A API na mesma origem da app (/api/*): é por aqui que as apps web a chamam (builds de
+	# release SEM --dart-define=KIXI_API_URL; o kixi_core usa Uri.base.origin). Sem CORS.
 	handle /api/* {
 		request_body {
 			max_size 256KB
@@ -176,4 +188,21 @@
 	import tls_kixi
 	root * /srv/web/kixi_backoffice
 	import web_flutter
+}
+
+# Métricas para o Prometheus (perfil `observabilidade` do infra/docker-compose.yml). Porta
+# interna, nunca publicada (só 80/443 têm `ports:`), e mesmo assim só responde a pedidos da
+# rede `observabilidade` do compose (sub-rede fixa; a API, na `borda`, recebe 404). Sem TLS:
+# o tráfego não sai do host.
+http://:9180 {
+	@prometheus {
+		path /metrics
+		remote_ip 172.30.30.0/24
+	}
+	handle @prometheus {
+		metrics
+	}
+	handle {
+		respond 404
+	}
 }

@@ -17,6 +17,9 @@ DECLARE
         'SELECT salario_validado, motivo FROM validacao_bancaria LIMIT 1',
         'SELECT destinatario, parametros, erro FROM notificacao LIMIT 1',
         'SELECT * FROM auditoria LIMIT 1',
+        'SELECT * FROM auditoria_padrao LIMIT 1',
+        'SELECT * FROM auditoria_selo LIMIT 1',
+        'SELECT kixi_auditoria_garantir_particoes(3)',
         'SELECT * FROM sessao LIMIT 1',
         'SELECT * FROM dispositivo LIMIT 1',
         'SELECT segredo_sorteio_cifrado FROM kixikila LIMIT 1',
@@ -54,10 +57,19 @@ BEGIN
     -- Nenhum SELECT de tabela inteira nas tabelas com dados pessoais ou credenciais.
     SELECT string_agg(tabela, ', ') INTO legiveis
     FROM unnest(ARRAY['utilizador', 'operador', 'conta_bancaria', 'validacao_bancaria',
-                      'notificacao', 'auditoria', 'sessao', 'dispositivo']) tabela
+                      'notificacao', 'auditoria', 'auditoria_selo', 'sessao',
+                      'dispositivo']) tabela
     WHERE has_table_privilege(format('public.%I', tabela), 'SELECT');
     IF legiveis IS NOT NULL THEN
         RAISE EXCEPTION 'FALHA: kixi_leitura tem SELECT de tabela em: %', legiveis;
+    END IF;
+    -- Nem as partições da auditoria (também as criadas depois do permissoes.sql).
+    SELECT string_agg(c.relname, ', ') INTO legiveis
+    FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid
+    WHERE i.inhparent = 'public.auditoria'::regclass
+      AND has_table_privilege(c.oid, 'SELECT');
+    IF legiveis IS NOT NULL THEN
+        RAISE EXCEPTION 'FALHA: kixi_leitura lê partições da auditoria: %', legiveis;
     END IF;
     IF has_database_privilege(current_database(), 'TEMP')
        OR has_schema_privilege('public', 'CREATE') THEN

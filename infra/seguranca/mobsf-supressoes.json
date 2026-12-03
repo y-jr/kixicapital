@@ -1,0 +1,28 @@
+{
+  "_leia_me": [
+    "Supressões do MobSF (workflow .github/workflows/mobsf.yml, infra/ci/mobsf-analisar.py).",
+    "Só para achados de severidade alta (`high` no scorecard) que não se aplicam ou que estão aceites.",
+    "Cada entrada: `titulo` (EXATAMENTE o do scorecard, com versões e números), `secao` (a `section`",
+    "do scorecard), `motivo` (obrigatório: porquê, e quando retirar), `rever_ate` (obrigatório,",
+    "AAAA-MM-DD: depois desta data a supressão deixa de valer e o job falha até alguém a rever) e,",
+    "nos achados de código, `contem`: um texto que TODOS os ficheiros descompilados do achado têm de",
+    "conter (os nomes das classes mudam com o R8; o texto não). O script avisa das supressões não",
+    "usadas: retirá-las ou revê-las.",
+    "Sem supressão para o minSdk: com minSdk 26 (RNF-15, Android 8+) o MobSF 4.6.9 já o dá como aviso, não como alto (verificado a 03/12/2026)."
+  ],
+  "supressoes": [
+    {
+      "titulo": "Application signed with debug certificate",
+      "secao": "certificate",
+      "rever_ate": "2027-01-31",
+      "motivo": "Na CI o APK é assinado com a chave de debug porque a CI não tem (nem deve ter) a chave de release. O build.gradle.kts do kixi_app exige a chave real (KIXI_ANDROID_KEYSTORE e afins) e só usa a de debug com KIXI_ASSINATURA_DEBUG=1, que só o mobsf.yml põe (o build avisa: nunca publicar esse APK). A assinatura de publicação faz-se no pipeline de publicação (chave no Vault ou Play App Signing). Retirar quando a análise correr sobre o artefacto assinado de publicação; rever até 31/01/2027 (antes da primeira publicação na loja). Aceite pela equipa de infraestrutura a 03/12/2026, a confirmar pela segurança."
+    },
+    {
+      "titulo": "The App uses the encryption mode CBC with PKCS5/PKCS7 padding. This configuration is vulnerable to padding oracle attacks.",
+      "secao": "code",
+      "contem": "androidxBiometric",
+      "rever_ate": "2027-06-30",
+      "motivo": "Falso positivo de terceiros: androidx.biometric (CryptoObjectUtils.createFakeCryptoObject, via local_auth_android) cria uma chave AES/CBC 'androidxBiometric' no AndroidKeyStore só para chamar BiometricManager.canAuthenticate; não cifra nenhum dado da app nem há oráculo de padding. Se o achado aparecer noutro código (sem 'androidxBiometric'), a supressão não se aplica. Analisado a 03/12/2026 (MobSF 4.6.9)."
+    }
+  ]
+}

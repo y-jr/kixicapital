@@ -1,6 +1,7 @@
 // Verifica, num Chromium real, que a app web Flutter arranca com a CSP do Caddy de produção
 // (infra/caddy/Caddyfile) sem nenhuma violação e sem pedidos a outras origens (o CanvasKit e
-// as fontes têm de vir da própria origem: build com --no-web-resources-cdn).
+// as fontes têm de vir da própria origem: build com --no-web-resources-cdn; a API também:
+// build sem --dart-define=KIXI_API_URL).
 //
 // Corre na imagem do Playwright, na rede do DAST:
 //   docker run --rm --network kixi-dast_borda -v "$PWD/infra/ci:/ci:ro" -w /tmp \
@@ -30,8 +31,9 @@ pagina.on('console', (m) => {
 });
 pagina.on('request', (r) => {
   const u = new URL(r.url());
-  if (!['data:', 'blob:'].includes(u.protocol) && u.origin !== origem
-      && !u.hostname.endsWith('.kixi.test')) {
+  // Nada fora da própria origem, nem a API noutro domínio (*.kixi.test incluído): a app
+  // chama a API em <origem>/api/* (build sem KIXI_API_URL; revisão pós-S6, A1).
+  if (!['data:', 'blob:'].includes(u.protocol) && u.origin !== origem) {
     externos.push(r.url());
   }
 });

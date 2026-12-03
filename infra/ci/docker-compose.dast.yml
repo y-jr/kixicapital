@@ -50,11 +50,14 @@ services:
         PGPASSWORD="$$(cat /segredos/pg_senha_kixi_app)" psql -h postgres -U kixi_app -d kixi
         -v ON_ERROR_STOP=1 -f /kixi/verificar-papeis.sql &&
         PGPASSWORD="$$(cat /segredos/pg_senha_kixi_leitura)" psql -h postgres -U kixi_leitura -d kixi
-        -v ON_ERROR_STOP=1 -f /kixi/verificar-leitura.sql
+        -v ON_ERROR_STOP=1 -f /kixi/verificar-leitura.sql &&
+        PGPASSWORD="$$(cat /segredos/pg_senha_kixi_selador)" psql -h postgres -U kixi_selador -d kixi
+        -v ON_ERROR_STOP=1 -f /kixi/verificar-selador.sql
     volumes:
       - ../postgres/permissoes.sql:/kixi/permissoes.sql:ro
       - ../postgres/verificar-papeis.sql:/kixi/verificar-papeis.sql:ro
       - ../postgres/verificar-leitura.sql:/kixi/verificar-leitura.sql:ro
+      - ../postgres/verificar-selador.sql:/kixi/verificar-selador.sql:ro
       - ./.dast/segredos:/segredos:ro
     depends_on: {migracao: {condition: service_completed_successfully}}
     networks: [interna]

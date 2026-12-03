@@ -32,13 +32,73 @@ jobs:
       - run: ruff check src tests
       - run: lint-imports
       - run: mypy src || true  # tornar obrigatório quando os services estiverem implementados
-      - run: pytest -q
-      - run: pytest -q -m integration  # Testcontainers usa o Docker do runner
+      # Testes unitários e de integração (Testcontainers usa o Docker do runner) num só run com
+      # cobertura (RNF-18): o -m substitui o do addopts do pyproject; os de desempenho ficam de
+      # fora (só à mão). Falha abaixo de 90% global.
+      - name: Testes (unit + integração) com cobertura ≥ 90%
+        run: >-
+          pytest -q -m "not desempenho"
+          --cov=kixi --cov=kixi_bank_gateway --cov-report=term:skip-covered
+          --cov-fail-under=90
+      # RNF-18: ≥ 95% nos módulos de dinheiro e elegibilidade, cada um à parte (lê o .coverage
+      # do passo anterior, sem voltar a correr os testes).
+      - name: Cobertura ≥ 95% (razão, liquidação, elegibilidade)
+        run: |
+          for modulo in razao liquidacao elegibilidade; do
+            echo "::group::kixi.modules.$modulo"
+            coverage report --include="*/kixi/modules/$modulo/*" --fail-under=95
+            echo "::endgroup::"
+          done
       - run: bandit -q -r src
       - run: pip-audit
       # Os locks das imagens (app e gateway), não só o ambiente de dev.
       - run: pip-audit --require-hashes --disable-pip -r requirements/app.txt
       - run: pip-audit --require-hashes --disable-pip -r requirements/gateway.txt
+
+  # Configuração do Prometheus e do Alertmanager (perfil `observabilidade` do
+  # infra/docker-compose.yml): sintaxe, regras e testes das regras (alertas.test.yml), com as
+  # mesmas imagens (por digest) da VPS.
+  observabilidade:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      PROMETHEUS_IMAGEM: prom/prometheus:v3.16.0-distroless@sha256:e8b8fb0e336fe0affce6f9ea347b11d24975465fd3ba8119420186679c3efd5f
+      ALERTMANAGER_IMAGEM: prom/alertmanager:v0.35.1-distroless@sha256:7c19e38c427d0106cb556435547e2802bec1188b0193efadbf20424358f46b3c
+      BLACKBOX_IMAGEM: prom/blackbox-exporter:v0.29.1-distroless@sha256:4d6d2d50ecabf3a0b10e8f6f5c4b14fc0c2326dcc2f7fe161668de722d5bf61e
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: promtool check config (inclui as regras de alertas.yml)
+        run: |
+          docker run --rm --entrypoint promtool -e KIXI_AMBIENTE=ci \
+            -v "$PWD/infra/observabilidade:/etc/prometheus:ro" "$PROMETHEUS_IMAGEM" \
+            check config /etc/prometheus/prometheus.yml
+      - name: promtool test rules (alertas.test.yml)
+        run: |
+          docker run --rm --entrypoint promtool -w /etc/prometheus \
+            -v "$PWD/infra/observabilidade:/etc/prometheus:ro" "$PROMETHEUS_IMAGEM" \
+            test rules alertas.test.yml
+      - name: amtool check-config
+        run: |
+          docker run --rm --entrypoint amtool -v "$PWD/infra/observabilidade:/cfg:ro" \
+            "$ALERTMANAGER_IMAGEM" check-config /cfg/alertmanager.yml
+      - name: blackbox --config.check
+        run: |
+          docker run --rm -v "$PWD/infra/observabilidade:/cfg:ro" "$BLACKBOX_IMAGEM" \
+            --config.check --config.file=/cfg/blackbox.yml
+      - name: docker compose config (todos os perfis, segredos vazios e imagens fictícias)
+        run: |
+          d="$RUNNER_TEMP/segredos" && mkdir -p "$d"
+          # Os ficheiros de segredos que o compose referencia (vazios; só para o `config`).
+          grep -oE 'KIXI_DIR_SEGREDOS:-[^}]*}/[^"]+' infra/docker-compose.yml \
+            | sed 's#.*/##' | sort -u | while read -r f; do touch "$d/$f"; done
+          KIXI_DIR_SEGREDOS="$d" KIXI_AMBIENTE=ci KIXI_IMAGEM_APP=a KIXI_IMAGEM_CADDY=c \
+            KIXI_IMAGEM_POSTGRES=p KIXI_IMAGEM_REDIS=r KIXI_DOMINIO_API=api.kixi.test \
+            KIXI_DOMINIO_APP=app.kixi.test KIXI_DOMINIO_BANCO=banco.kixi.test \
+            KIXI_DOMINIO_BACKOFFICE=backoffice.kixi.test \
+            docker compose -f infra/docker-compose.yml --profile observabilidade \
+            --profile gateway --profile restauro config -q
 
   frontend:
     runs-on: ubuntu-latest
@@ -56,6 +116,11 @@ jobs:
           # package:flutter/material.dart como obsoleto (material_ui), o que falha o analyze.
           # Atualizar de propósito, com a migração, e não por arrasto.
           flutter-version: 3.47.5
+      # A1 (revisão pós-S6): as apps web chamam a API na própria origem; nenhum build web de
+      # release pode passar KIXI_API_URL (workflows, scripts, melos, blocos dos .md).
+      - name: Builds web de release sem KIXI_API_URL
+        working-directory: .
+        run: python3 -I infra/ci/verificar-builds-web.py
       - run: flutter pub get
       - run: dart format --output=none --set-exit-if-changed .
       - run: flutter analyze

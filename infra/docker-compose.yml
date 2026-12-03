@@ -12,8 +12,14 @@
 # - redes: `borda` (Caddy ↔ API, IP fixo do Caddy para o FORWARDED_ALLOW_IPS), `interna`
 #   (sem saída para a internet; sub-rede fixa, a única aceite pelo pg_hba), `saida_app` (SMS,
 #   e-mail: api e worker), `saida_proxy` (ACME: só o Caddy), `saida_bd` (S3 dos backups: só
-#   postgres, backup e restauro), `gateway` (sem saída)
-#   e `banco` (só o gateway). A app não alcança o banco; o gateway não alcança o Postgres.
+#   postgres, backup e restauro), `gateway` (sem saída), `banco` (só o gateway),
+#   `observabilidade` (sem saída: Prometheus e os alvos que ele lê), `saida_alertas` (só o
+#   Alertmanager) e `saida_sondas` (só o blackbox). A app não alcança o banco; o gateway não
+#   alcança o Postgres; o Prometheus não alcança o Postgres (só o exporter, que está na
+#   `interna`).
+#
+# Observabilidade (RNF-14): `docker compose --profile observabilidade up -d` acrescenta
+# Prometheus, Alertmanager, postgres_exporter e blackbox_exporter (docs/operacao/vps.md).
 #
 # Gateway bancário: a secção 9.4 pede-o numa VM separada, sem entrada a partir da internet.
 # Aqui fica no perfil `gateway` para staging; em produção tem de ir para outra VM, com Redis e
@@ -28,14 +34,21 @@ x-app: &app
   security_opt: [no-new-privileges:true]
   cap_drop: [ALL]
   # Gerado pelo Vault Agent: KIXI_DATABASE_URL (kixi_app), KIXI_REDIS_URL (utilizador kixi),
-  # KIXI_JWT_SEGREDO, KIXI_CHAVE_*, KIXI_CONTAS_DESTINO, credenciais SMS/SMTP/S3.
+  # KIXI_JWT_SEGREDO, KIXI_CHAVE_* (MENOS a do selo da auditoria: só no worker.env),
+  # KIXI_CONTAS_DESTINO, credenciais SMS/SMTP/S3.
   env_file: ["${KIXI_DIR_SEGREDOS:-/run/kixi/segredos}/app.env"]
   environment: &app_env
     KIXI_AMBIENTE: ${KIXI_AMBIENTE:?staging ou producao}
     KIXI_S3_ENDPOINT: http://minio:9000
-    KIXI_URL_APP: https://${KIXI_DOMINIO_APP}
-    KIXI_URL_BACKOFFICE: https://${KIXI_DOMINIO_BACKOFFICE}
-    KIXI_URL_PORTAL_BANCO: https://${KIXI_DOMINIO_BANCO}
+    # A própria origem de cada app (fora de dev a API recusa arrancar sem as três, https://,
+    # com domínio e distintas): é contra elas que verifica o Origin (revisão pós-S6, A1).
+    KIXI_URL_APP: https://${KIXI_DOMINIO_APP:?definir KIXI_DOMINIO_APP}
+    KIXI_URL_BACKOFFICE: https://${KIXI_DOMINIO_BACKOFFICE:?definir KIXI_DOMINIO_BACKOFFICE}
+    KIXI_URL_PORTAL_BANCO: https://${KIXI_DOMINIO_BANCO:?definir KIXI_DOMINIO_BANCO}
+    # As apps web chamam a API na própria origem (Caddy: <app>/api/*), por isso o browser não
+    # faz CORS e não há credenciais entre origens. Fica só enquanto o backend usar esta lista
+    # na verificação do Origin; passar a '[]' quando verificar contra a própria origem
+    # (revisão pós-S6, A1).
     KIXI_CORS_ORIGENS: '["https://${KIXI_DOMINIO_APP}","https://${KIXI_DOMINIO_BANCO}","https://${KIXI_DOMINIO_BACKOFFICE}"]'
     TZ: Africa/Luanda
   logging: &logs
@@ -66,6 +79,8 @@ services:
     networks:
       borda: {ipv4_address: 172.30.10.2}
       saida_proxy: {}  # ACME (Let's Encrypt); não partilha rede com o Postgres
+      # Métricas em :9180, só para pedidos desta sub-rede (Caddyfile); sem `ports:`.
+      observabilidade: {}
     depends_on: [api]
     logging: *logs
 
@@ -88,13 +103,32 @@ services:
       redis: {condition: service_healthy}
     networks: [borda, interna, saida_app]
 
+  # Uma só instância: tem IP fixo na rede `observabilidade` (as métricas só escutam aí).
+  # Para mais capacidade, subir a concorrência do pool, não `--scale`.
   worker:
     <<: *app
     command: ["celery", "-A", "kixi.workers.celery_app", "worker", "-l", "info"]
+    # worker.env (Vault, só para o worker; revisão pós-S6, M2): KIXI_CHAVE_SELO_AUDITORIA e
+    # KIXI_DATABASE_URL_SELO (papel kixi_selador). A API e o scheduler não os recebem.
+    env_file:
+      - "${KIXI_DIR_SEGREDOS:-/run/kixi/segredos}/app.env"
+      - "${KIXI_DIR_SEGREDOS:-/run/kixi/segredos}/worker.env"
+    environment:
+      <<: *app_env
+      # Métricas de negócio (RNF-14) em :9101/metrics para o Prometheus, sem `ports:` e só no
+      # IP da rede `observabilidade` (não nas redes `interna` nem `saida_app`; revisão B4).
+      # Pool prefork: os processos filhos escrevem em PROMETHEUS_MULTIPROC_DIR (no tmpfs /tmp,
+      # vazio a cada arranque) e o processo principal soma-os (kixi/workers/metricas.py).
+      KIXI_METRICAS_ENDERECO: 172.30.30.20
+      KIXI_METRICAS_PORTA: "9101"
+      PROMETHEUS_MULTIPROC_DIR: /tmp/kixi-metricas
     depends_on:
       permissoes: {condition: service_completed_successfully}
       redis: {condition: service_healthy}
-    networks: [interna, saida_app]
+    networks:
+      interna: {}
+      saida_app: {}
+      observabilidade: {ipv4_address: 172.30.30.20}  # = KIXI_METRICAS_ENDERECO
 
   # Uma só instância (secção 9.1). Não escalar.
   scheduler:
@@ -131,12 +165,15 @@ services:
         PGPASSWORD="$$(cat /run/secrets/pg_senha_kixi_app)" psql -h postgres -U kixi_app -d kixi
         -v ON_ERROR_STOP=1 -q -f /kixi/verificar-papeis.sql &&
         PGPASSWORD="$$(cat /run/secrets/pg_senha_kixi_leitura)" psql -h postgres -U kixi_leitura -d kixi
-        -v ON_ERROR_STOP=1 -q -f /kixi/verificar-leitura.sql
+        -v ON_ERROR_STOP=1 -q -f /kixi/verificar-leitura.sql &&
+        PGPASSWORD="$$(cat /run/secrets/pg_senha_kixi_selador)" psql -h postgres -U kixi_selador -d kixi
+        -v ON_ERROR_STOP=1 -q -f /kixi/verificar-selador.sql
     volumes:
       - ./postgres/permissoes.sql:/kixi/permissoes.sql:ro
       - ./postgres/verificar-papeis.sql:/kixi/verificar-papeis.sql:ro
       - ./postgres/verificar-leitura.sql:/kixi/verificar-leitura.sql:ro
-    secrets: [pg_senha_kixi_migracao, pg_senha_kixi_app, pg_senha_kixi_leitura]
+      - ./postgres/verificar-selador.sql:/kixi/verificar-selador.sql:ro
+    secrets: [pg_senha_kixi_migracao, pg_senha_kixi_app, pg_senha_kixi_leitura, pg_senha_kixi_selador]
     depends_on:
       migracao: {condition: service_completed_successfully}
     networks: [interna]
@@ -159,6 +196,8 @@ services:
       - pg_senha_kixi_migracao
       - pg_senha_kixi_app
       - pg_senha_kixi_leitura
+      - pg_senha_kixi_monitor  # papel do postgres_exporter (initdb/10-papeis.sh)
+      - pg_senha_kixi_selador  # papel da selagem da auditoria, só o worker (initdb/10-papeis.sh)
       - pgbackrest_repo1_s3_endpoint
       - pgbackrest_repo1_s3_bucket
       - pgbackrest_repo1_s3_region
@@ -276,6 +315,97 @@ services:
     networks: [gateway, banco]
     logging: *logs
 
+  # --- Observabilidade (perfil `observabilidade`; docs/operacao/vps.md) ----------------------
+  # Imagens oficiais fixadas por digest, sem root (65532 nas distroless, nobody no exporter),
+  # sistema de ficheiros só de leitura, sem capabilities e sem `ports:`. Configuração em
+  # infra/observabilidade/ (validada na CI: promtool, amtool). Consulta: túnel SSH (vps.md).
+  prometheus:
+    image: prom/prometheus:v3.16.0-distroless@sha256:e8b8fb0e336fe0affce6f9ea347b11d24975465fd3ba8119420186679c3efd5f
+    profiles: [observabilidade]
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=${KIXI_PROMETHEUS_RETENCAO:-30d}
+      - --storage.tsdb.retention.size=5GB
+      - --web.listen-address=:9090
+    environment:
+      KIXI_AMBIENTE: ${KIXI_AMBIENTE}  # etiqueta externa `ambiente` (prometheus.yml)
+    volumes:
+      - ./observabilidade/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./observabilidade/alertas.yml:/etc/prometheus/alertas.yml:ro
+      - ./observabilidade/alvos:/etc/prometheus/alvos:ro
+      - prometheus_dados:/prometheus
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    networks:
+      observabilidade: {ipv4_address: 172.30.30.10}  # fixo para o túnel SSH (vps.md)
+    logging: *logs
+
+  alertmanager:
+    image: prom/alertmanager:v0.35.1-distroless@sha256:7c19e38c427d0106cb556435547e2802bec1188b0193efadbf20424358f46b3c
+    profiles: [observabilidade]
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+      - --cluster.listen-address=  # uma só instância: sem gossip (porta 9094 fechada)
+      - --web.listen-address=:9093
+    volumes:
+      - ./observabilidade/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - alertmanager_dados:/alertmanager
+    # URL do webhook (com o token): ficheiro do Vault, dono 65532, lido com `url_file`.
+    secrets: [alertmanager_webhook_url]
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    networks:
+      observabilidade: {ipv4_address: 172.30.30.11}
+      saida_alertas: {}  # só para o webhook
+    logging: *logs
+
+  # Papel kixi_monitor (pg_monitor: estatísticas, nenhuma tabela da app). Na `interna` para
+  # chegar ao Postgres (o pg_hba só aceita essa sub-rede) e na `observabilidade` para o
+  # Prometheus; o Prometheus não está na `interna`.
+  postgres-exporter:
+    image: quay.io/prometheuscommunity/postgres-exporter:v0.21.1@sha256:a88794758ad461c75f3825b51cde4bde730bdff04b3b24d00efe14217e41f615
+    profiles: [observabilidade]
+    restart: unless-stopped
+    command:
+      - --collector.stat_archiver  # pg_stat_archiver_* (alertas do arquivo de WAL, RPO)
+      - --web.listen-address=:9187
+    environment:
+      DATA_SOURCE_URI: postgres:5432/kixi?sslmode=disable  # rede interna, sem saída do host
+      DATA_SOURCE_USER: kixi_monitor
+      DATA_SOURCE_PASS_FILE: /run/secrets/pg_senha_kixi_monitor_exporter
+    secrets: [pg_senha_kixi_monitor_exporter]
+    user: "65534:65534"
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    depends_on:
+      postgres: {condition: service_healthy}
+    networks: [interna, observabilidade]
+    logging: *logs
+
+  # Sondas HTTPS aos domínios públicos (/health, validade dos certificados); alvos em
+  # infra/observabilidade/alvos/blackbox.yml. Não substitui uma sonda de fora da VPS.
+  blackbox:
+    image: prom/blackbox-exporter:v0.29.1-distroless@sha256:4d6d2d50ecabf3a0b10e8f6f5c4b14fc0c2326dcc2f7fe161668de722d5bf61e
+    profiles: [observabilidade]
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/blackbox_exporter/config.yml
+      - --web.listen-address=:9115
+    volumes:
+      - ./observabilidade/blackbox.yml:/etc/blackbox_exporter/config.yml:ro
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    networks: [observabilidade, saida_sondas]
+    logging: *logs
+
 networks:
   borda:
     ipam:
@@ -291,6 +421,14 @@ networks:
   gateway:
     internal: true
   banco: {}
+  observabilidade:
+    internal: true
+    ipam:
+      # = remote_ip do sítio :9180 do Caddyfile. IPs dinâmicos só na metade de cima: os fixos
+      # (.10 Prometheus, .11 Alertmanager, .20 worker) ficam de fora.
+      config: [{subnet: 172.30.30.0/24, ip_range: 172.30.30.128/25}]
+  saida_alertas: {}
+  saida_sondas: {}
 
 volumes:
   pgdata:
@@ -300,6 +438,8 @@ volumes:
   miniodata:
   caddy_dados:
   caddy_config:
+  prometheus_dados:
+  alertmanager_dados:
 
 # Todos os segredos vêm de ficheiros que o Vault Agent escreve em ${KIXI_DIR_SEGREDOS}
 # (tmpfs, dono root, 0400). Nada disto entra no git nem na CI.
@@ -315,6 +455,10 @@ secrets:
   pgbackrest_repo1_s3_key_secret: {file: "${KIXI_DIR_SEGREDOS:-/run/kixi/segredos}/pgbackrest_repo1_s3_key_secret"}
   pgbackrest_repo1_cipher_pass: {file: "${KIXI_DIR_SEGREDOS:-/run/kixi/segredos}/pgbackrest_repo1_cipher_pass"}
   alerta_webhook_url: {file: "${KIXI_DIR_SEGREDOS:-/run/kixi/segredos}/alerta_webhook_url"}
+  alertmanager_webhook_url: {file: "${KIXI_DIR_SEGREDOS:-/run/kixi/segredos}/alertmanager_webhook_url"}
+  pg_senha_kixi_monitor: {file: "${KIXI_DIR_SEGREDOS:-/run/kixi/segredos}/pg_senha_kixi_monitor"}
+  pg_senha_kixi_selador: {file: "${KIXI_DIR_SEGREDOS:-/run/kixi/segredos}/pg_senha_kixi_selador"}
+  pg_senha_kixi_monitor_exporter: {file: "${KIXI_DIR_SEGREDOS:-/run/kixi/segredos}/pg_senha_kixi_monitor_exporter"}
   redis_users_acl: {file: "${KIXI_DIR_SEGREDOS:-/run/kixi/segredos}/redis_users.acl"}
   minio_root_user: {file: "${KIXI_DIR_SEGREDOS:-/run/kixi/segredos}/minio_root_user"}
   minio_root_password: {file: "${KIXI_DIR_SEGREDOS:-/run/kixi/segredos}/minio_root_password"}
