@@ -11,7 +11,13 @@ import 'features/auth/recuperar_pagina.dart';
 import 'features/auth/registo_pagina.dart';
 import 'features/auth/verificar_email_pagina.dart';
 import 'features/carteira/carteira_pagina.dart';
+import 'features/mercado/candidatura_enviada_pagina.dart';
+import 'features/mercado/kixikila_pagina.dart';
 import 'features/mercado/mercado_pagina.dart';
+import 'features/onboarding/inicio_pagina.dart';
+import 'features/onboarding/validacao_pagina.dart';
+import 'features/ordens/calendario_pagina.dart';
+import 'features/ordens/mandato_pagina.dart';
 import 'features/ordens/ordens_pagina.dart';
 import 'features/perfil/perfil_pagina.dart';
 
@@ -69,11 +75,12 @@ String? redirecionar(AsyncValue<Utilizador?> sessao, Uri uri) {
     if (destino != null && destino != '/a-carregar') {
       return redirecionar(sessao, Uri.parse(destino)) ?? destino;
     }
-    return entrou ? '/mercado' : '/';
+    return entrou ? '/inicio' : '/';
   }
   if (caminho == '/verificar-email') return null;
   if (!entrou && !_publica(caminho)) return '/';
-  if (entrou && _publica(caminho)) return '/mercado';
+  // Ao entrar, o /inicio decide entre o mercado e o estado da validação (mockup 06).
+  if (entrou && _publica(caminho)) return '/inicio';
   return null;
 }
 
@@ -95,6 +102,39 @@ final routerProvider = Provider<GoRouter>((ref) {
             const Scaffold(body: Center(child: KixiLogo(altura: 40))),
       ),
       GoRoute(path: '/', builder: (_, _) => const BoasVindasPagina()),
+      GoRoute(path: '/inicio', builder: (_, _) => const InicioPagina()),
+      GoRoute(path: '/validacao', builder: (_, _) => const ValidacaoPagina()),
+      GoRoute(
+        path: '/kixikila/:id',
+        builder: (_, state) => KixikilaPagina(id: state.pathParameters['id']!),
+        routes: [
+          GoRoute(
+            path: 'enviada',
+            redirect: (_, state) =>
+                state.extra is (KixikilaMercado, Candidatura)
+                ? null
+                : '/kixikila/${state.pathParameters['id']}',
+            builder: (_, state) {
+              final (kixikila, candidatura) =
+                  state.extra! as (KixikilaMercado, Candidatura);
+              return CandidaturaEnviadaPagina(
+                kixikila: kixikila,
+                candidatura: candidatura,
+              );
+            },
+          ),
+        ],
+      ),
+      // Ecrãs 14 e 13: só o próprio participante (a API devolve 404 aos outros).
+      GoRoute(
+        path: '/participacao/:id/mandato',
+        builder: (_, state) => MandatoPagina(id: state.pathParameters['id']!),
+      ),
+      GoRoute(
+        path: '/participacao/:id/calendario',
+        builder: (_, state) =>
+            CalendarioPagina(id: state.pathParameters['id']!),
+      ),
       GoRoute(
         path: '/entrar',
         builder: (_, state) => EntrarPagina(aviso: state.extra as String?),

@@ -6,6 +6,7 @@ na sua ativação. Os itens marcados "a confirmar" estão na secção 16 dos req
 """
 
 from dataclasses import dataclass, field
+from datetime import date
 from decimal import Decimal
 from enum import StrEnum
 
@@ -28,7 +29,10 @@ class ParametrosFinanceiros:
     taxa_anual: Centimos = field(default_factory=lambda: kz(1000))  # a confirmar (500 ou 1000)
     prazo_resposta_banco_dias_uteis: int = 2
     dias_antes_instrucao: int = 5  # D-5
-    # Mapeamento pela ordem do inquérito — a confirmar.
+    candidaturas_por_hora: int = 20  # candidaturas + desistências por pessoa (RNF-09); a confirmar
+    # Limite L por nível (regra 6.3, questão 6 da secção 16; a validar com o banco piloto).
+    # Aplica-se o mais restritivo entre o nível da nova kixikila e os níveis das
+    # participações ativas ou reservadas do utilizador: min(L).
     limite_por_nivel: dict[NivelMercado, Decimal] = field(
         default_factory=lambda: {
             NivelMercado.TERCIARIO: Decimal("0.30"),
@@ -36,6 +40,24 @@ class ParametrosFinanceiros:
             NivelMercado.PRIMARIO: Decimal("0.50"),
         }
     )
+    # Faixas da contribuição mensal por nível, em cêntimos, com os dois extremos incluídos
+    # (regra 6.3, questão 6; proposta inicial a validar com o banco piloto).
+    faixas_contribuicao: dict[NivelMercado, tuple[Centimos, Centimos]] = field(
+        default_factory=lambda: {
+            NivelMercado.TERCIARIO: (kz(10_000), kz(100_000)),
+            NivelMercado.SECUNDARIO: (kz(100_001), kz(500_000)),
+            NivelMercado.PRIMARIO: (kz(500_001), kz(2_000_000)),
+        }
+    )
+    # Salário mínimo validado para entrar em cada nível (regra 6.3). Sem valores: a confirmar.
+    salario_minimo_por_nivel: dict[NivelMercado, Centimos] = field(default_factory=dict)
+    # IVA de 14% incluído no 1% (regras 6.1 e 6.6, questão 10): IVA = round(K × 14/114).
+    iva_taxa: Decimal = Decimal("0.14")
+    # A confirmar com o fiscalista: o IVA sobre os 0,3% dos bancos. Hoje fica fora (False).
+    iva_sobre_parte_bancos: bool = False
+    # D0 = D-salário do banco criador + 2 dias úteis (regra 6.2, questão 4). A confirmar com
+    # o banco piloto (dia de salários).
+    dias_uteis_apos_salario: int = 2
 
 
 PARAMETROS_PADRAO = ParametrosFinanceiros()
@@ -74,3 +96,105 @@ class ParametrosAutenticacao:
 
 
 PARAMETROS_AUTENTICACAO_PADRAO = ParametrosAutenticacao()
+
+
+# Feriados nacionais fixos de Angola (dia, mês). A confirmar com a lista oficial em vigor e
+# acrescentar os móveis (Carnaval, Sexta-feira Santa) e as pontes decretadas em cada ano.
+FERIADOS_FIXOS_ANGOLA: tuple[tuple[int, int], ...] = (
+    (1, 1),  # Ano Novo
+    (4, 2),  # Início da Luta Armada
+    (8, 3),  # Dia Internacional da Mulher
+    (4, 4),  # Dia da Paz
+    (1, 5),  # Dia do Trabalhador
+    (17, 9),  # Dia do Fundador da Nação e do Herói Nacional
+    (2, 11),  # Dia dos Finados
+    (11, 11),  # Dia da Independência
+    (25, 12),  # Dia de Natal
+)
+
+
+def feriados(anos: range) -> frozenset[date]:
+    return frozenset(date(ano, mes, dia) for ano in anos for dia, mes in FERIADOS_FIXOS_ANGOLA)
+
+
+@dataclass(frozen=True, slots=True)
+class ParametrosValidacao:
+    """Validação bancária do participante (RF-ONB-02 a 04)."""
+
+    versao: int = 1
+    # Mockup 06 ("normalmente em até 2 dias úteis") e métrica da secção 13.2. A confirmar:
+    # o que acontece quando o prazo passa (hoje só fica assinalado na fila do banco).
+    prazo_decisao_dias_uteis: int = 2
+    validade_meses: int = 12  # RF-ONB-04
+    # Teto do salário mensal líquido validado: protege contra enganos (ex.: Kz em vez de
+    # cêntimos) e valores absurdos. 100.000.000 Kz; a confirmar.
+    salario_maximo_centimos: int = 100_000_000 * 100
+    consultas_dados_completos_por_hora: int = 60  # B04, por operador; a confirmar
+
+
+PARAMETROS_VALIDACAO_PADRAO = ParametrosValidacao()
+
+
+@dataclass(frozen=True, slots=True)
+class ParametrosOrdem:
+    """Decisão do banco, ordem de recebimento e mandato (RF-CAN-04, 05, 07, RF-ORD)."""
+
+    versao: int = 1
+    # Motivos do B06. Os requisitos só pedem "com motivo"; a lista é a do mockup. A confirmar.
+    motivos_rejeicao: tuple[str, ...] = (
+        "capacidade_insuficiente",
+        "situacao_de_credito",
+        "dados_inconsistentes",
+        "outro",
+    )
+    mensagem_max: int = 500  # "Mensagem para o cliente" (B06); a confirmar
+    # Versão do texto do mandato (ecrã 14) gravada com a aceitação e o SHA-256 do texto,
+    # como os Termos (RF-AUT-06). Muda quando o texto mudar. A confirmar com o jurídico.
+    # 1.1 (S4): o D0 passou a ser o D-salário do banco criador + 2 dias úteis (regra 6.2),
+    # por isso o período deixou de ser "dia N" de cada mês.
+    versao_texto_mandato: str = "1.1"
+    texto_mandato: str = (
+        "Autorizo o {banco} a debitar da conta {conta} {valor} por mês, em {debitos} "
+        "débitos ({periodo}; quando o dia calha num fim de semana ou feriado, passa para o "
+        "dia útil seguinte), para a kixikila {referencia}. Aceito o calendário e a posição "
+        "{posicao}, em que recebo {recebes}. Se uma contribuição falhar, o pagamento do "
+        "grupo nesse mês é suspenso."
+    )
+    # Depois do sorteio, os participantes têm este prazo para assinar o mandato; passado o
+    # prazo, o operador pode cancelar a kixikila. A confirmar.
+    prazo_mandato_dias_uteis: int = 5
+    decisoes_por_minuto: int = 60  # por operador do banco (RNF-09); a confirmar
+    mandatos_por_hora: int = 10  # pedidos de código e assinaturas por pessoa; a confirmar
+
+
+PARAMETROS_ORDEM_PADRAO = ParametrosOrdem()
+
+
+@dataclass(frozen=True, slots=True)
+class ParametrosLiquidacao:
+    """CLKC: lotes, reconciliação e exceções (RF-LIQ, secção 12, regra 6.5)."""
+
+    versao: int = 1
+    # Secção 12: só os lotes de pagamento, comissões, receita (e taxas, S5) precisam da
+    # aprovação do Financeiro. Os de cobrança (D−5) saem sem aprovação. A confirmar.
+    cobranca_sem_aprovacao: bool = True
+    # Limites de pedidos (RNF-09) por operador; a confirmar.
+    aprovacoes_por_minuto: int = 20
+    incumprimentos_por_minuto: int = 30
+    excecoes_por_minuto: int = 60
+    # Comprimento máximo das notas de escalada e resolução das exceções (O07); a confirmar.
+    nota_max: int = 500
+    # Ciclos que contam para "falhas nos últimos 6 ciclos" (B07).
+    ciclos_no_kpi_de_falhas: int = 6
+    # Lotes aprovados há mais do que isto e ainda não enviados voltam à fila (o gateway é
+    # idempotente pelo lote_id). A confirmar.
+    reenvio_lote_minutos: int = 10
+    # M2 (revisão S4): acima destes totais, um lote de cobrança fica por aprovar em vez de
+    # sair sozinho. Cêntimos. A confirmar com a equipa Kixi e o banco piloto.
+    cobranca_max_por_lote: int = 500_000_000 * 100  # 500.000.000 Kz
+    cobranca_max_diaria_por_banco: int = 2_000_000_000 * 100  # 2.000.000.000 Kz
+    # A2: a idade máxima do extrato para aprovar e se o banco envia extratos intradiários
+    # estão por confirmar; hoje basta um extrato com data ≥ à data-valor do lote.
+
+
+PARAMETROS_LIQUIDACAO_PADRAO = ParametrosLiquidacao()

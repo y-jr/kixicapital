@@ -7,6 +7,7 @@ class ProblemaApi implements Exception {
     this.detalhe,
     this.campos = const [],
     this.repetirEm,
+    this.dados = const {},
   });
 
   factory ProblemaApi.deJson(int status, Object? corpo, {String? retryAfter}) {
@@ -24,6 +25,7 @@ class ProblemaApi implements Exception {
               if (c is Map && c['campo'] is String) c['campo'] as String,
         ],
         repetirEm: repetirEm == null ? null : Duration(seconds: repetirEm),
+        dados: corpo,
       );
     }
     return ProblemaApi(
@@ -51,6 +53,13 @@ class ProblemaApi implements Exception {
 
   /// Cabeçalho `Retry-After` (429, 423).
   final Duration? repetirEm;
+
+  /// O corpo completo, com os campos extra de alguns erros (ex.: os valores do erro de
+  /// capacidade, ecrã 17: `compromisso_atual`, `total`, `limite`).
+  final Map<String, dynamic> dados;
+
+  int? inteiro(String campo) =>
+      dados[campo] is int ? dados[campo] as int : null;
 
   bool get naoAutenticado => status == 401;
 

@@ -13,7 +13,7 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from redis.asyncio import Redis
-from sqlalchemy import text
+from sqlalchemy import make_url, text
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -25,6 +25,7 @@ from testcontainers.postgres import PostgresContainer
 from testcontainers.redis import RedisContainer
 
 from kixi.core.db import SessaoKixi, get_session, uuid7
+from kixi.core.fila import FilaMemoria, get_fila
 from kixi.core.redis_cliente import get_redis
 from kixi.main import create_app
 from kixi.modules.notificacoes.service import MensageiroMemoria, get_mensageiro
@@ -47,6 +48,41 @@ def url_bd() -> Iterator[str]:
         url = postgres.get_connection_url()
         command.upgrade(config_alembic(url), "head")
         yield url
+
+
+def _url_da_bd(url: str, nome: str) -> str:
+    return make_url(url).set(database=nome).render_as_string(hide_password=False)
+
+
+@pytest.fixture(scope="session")
+def url_modelo(url_bd: str) -> str:
+    """Uma BD migrada e vazia, que serve de modelo (CREATE DATABASE ... TEMPLATE)."""
+    import asyncio
+
+    async def criar() -> None:
+        admin = create_async_engine(url_bd, poolclass=NullPool, isolation_level="AUTOCOMMIT")
+        async with admin.connect() as conn:
+            await conn.execute(text("CREATE DATABASE kixi_modelo"))
+        await admin.dispose()
+
+    asyncio.run(criar())
+    url = _url_da_bd(url_bd, "kixi_modelo")
+    command.upgrade(config_alembic(url), "head")
+    return url
+
+
+@pytest.fixture
+async def engine_isolado(url_bd: str, url_modelo: str) -> AsyncIterator[AsyncEngine]:
+    """Uma BD só para o teste (CLKC): os jobs tratam todos os ciclos devidos e o FLG é
+    global, por isso os testes de liquidação não podem partilhar a BD com os outros."""
+    nome = f"kixi_t{uuid7().hex[-12:]}"
+    admin = create_async_engine(url_bd, poolclass=NullPool, isolation_level="AUTOCOMMIT")
+    async with admin.connect() as conn:
+        await conn.execute(text(f'CREATE DATABASE "{nome}" TEMPLATE kixi_modelo'))
+    await admin.dispose()
+    eng = create_async_engine(_url_da_bd(url_bd, nome), poolclass=NullPool)
+    yield eng
+    await eng.dispose()
 
 
 @pytest.fixture
@@ -83,10 +119,16 @@ def mensageiro() -> MensageiroMemoria:
 
 
 @pytest.fixture
+def fila() -> FilaMemoria:
+    """A fila do gateway (send_task falso): guarda o que seria publicado."""
+    return FilaMemoria()
+
+
+@pytest.fixture
 async def api(
-    engine: AsyncEngine, redis: Redis, mensageiro: MensageiroMemoria
+    engine: AsyncEngine, redis: Redis, mensageiro: MensageiroMemoria, fila: FilaMemoria
 ) -> AsyncIterator[httpx.AsyncClient]:
-    """A app real, com a BD, o Redis e o mensageiro dos testes."""
+    """A app real, com a BD, o Redis, o mensageiro e a fila dos testes."""
     app = create_app()
     sessoes = async_sessionmaker(engine, expire_on_commit=False, sync_session_class=SessaoKixi)
 
@@ -103,6 +145,7 @@ async def api(
     app.dependency_overrides[get_session] = _sessao
     app.dependency_overrides[get_redis] = _redis
     app.dependency_overrides[get_mensageiro] = _mensageiro
+    app.dependency_overrides[get_fila] = lambda: fila
     transporte = httpx.ASGITransport(app=app, client=("10.9.8.7", 50000))
     async with httpx.AsyncClient(transport=transporte, base_url="http://kixi.test") as cliente:
         yield cliente

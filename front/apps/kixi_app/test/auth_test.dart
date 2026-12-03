@@ -61,12 +61,15 @@ void main() {
       await tester.enterText(find.byType(TextField), '482713');
       await tester.pumpAndSettle();
 
-      expect(servidor.pedidos.last.$2, {
+      expect(servidor.pedidos.firstWhere((p) => p.$1 == '/auth/2fa').$2, {
         'desafio_id': 'd-1',
         'codigo': '482713',
       });
       expect(await sessao.tokenRefresh(), 'r-1');
-      expect(find.text('RF-MKT-03'), findsWidgets); // mercado
+      expect(
+        find.text('CAPACIDADE MENSAL DISPONÍVEL'),
+        findsOneWidget,
+      ); // mercado
     });
 
     testWidgets('credenciais erradas mostram uma mensagem genérica', (

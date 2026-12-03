@@ -6,18 +6,37 @@ Outros módulos importam apenas este ficheiro. Casos de uso recebem uma `AsyncSe
 escrevem auditoria e nunca fazem commit parcial de operações financeiras.
 """
 
+from datetime import date
+
 from kixi.modules.parametros.domain import (
     PARAMETROS_AUTENTICACAO_PADRAO,
+    PARAMETROS_LIQUIDACAO_PADRAO,
+    PARAMETROS_ORDEM_PADRAO,
     PARAMETROS_PADRAO,
+    PARAMETROS_VALIDACAO_PADRAO,
+    NivelMercado,
     ParametrosAutenticacao,
     ParametrosFinanceiros,
+    ParametrosLiquidacao,
+    ParametrosOrdem,
+    ParametrosValidacao,
+    feriados,
 )
 
 __all__ = [
+    "NivelMercado",
     "ParametrosAutenticacao",
     "ParametrosFinanceiros",
+    "ParametrosLiquidacao",
+    "ParametrosOrdem",
+    "ParametrosValidacao",
+    "feriados_entre",
     "parametros_autenticacao",
     "parametros_financeiros",
+    "parametros_financeiros_da_versao",
+    "parametros_liquidacao",
+    "parametros_ordem",
+    "parametros_validacao",
 ]
 
 
@@ -29,3 +48,32 @@ def parametros_autenticacao() -> ParametrosAutenticacao:
 def parametros_financeiros() -> ParametrosFinanceiros:
     # TODO(RF-BKO-03): ler a versão em vigor da tabela `parametro` quando houver a API.
     return PARAMETROS_PADRAO
+
+
+def parametros_validacao() -> ParametrosValidacao:
+    # TODO(RF-BKO-03): ler a versão em vigor da tabela `parametro` quando houver a API.
+    return PARAMETROS_VALIDACAO_PADRAO
+
+
+def parametros_ordem() -> ParametrosOrdem:
+    # TODO(RF-BKO-03): ler a versão em vigor da tabela `parametro` quando houver a API.
+    return PARAMETROS_ORDEM_PADRAO
+
+
+def parametros_financeiros_da_versao(versao: int) -> ParametrosFinanceiros:
+    """A versão gravada na kixikila (regra 8: a que estava em vigor na ativação). Só existe a
+    versão por omissão enquanto não houver a tabela `parametro` em uso (RF-BKO-03)."""
+    if versao != PARAMETROS_PADRAO.versao:
+        # TODO(RF-BKO-03): ler esta versão da tabela `parametro`.
+        raise LookupError(f"versão {versao} dos parâmetros financeiros desconhecida")
+    return PARAMETROS_PADRAO
+
+
+def parametros_liquidacao() -> ParametrosLiquidacao:
+    # TODO(RF-BKO-03): ler a versão em vigor da tabela `parametro` quando houver a API.
+    return PARAMETROS_LIQUIDACAO_PADRAO
+
+
+def feriados_entre(inicio: date, fim: date) -> frozenset[date]:
+    """Feriados de Angola entre duas datas (regra 6.2; lista a confirmar)."""
+    return frozenset(d for d in feriados(range(inicio.year, fim.year + 1)) if inicio <= d <= fim)

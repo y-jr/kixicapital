@@ -1,15 +1,23 @@
 """Atribuição da ordem de recebimento (regra 6.4, RF-ORD-01).
 
 1. Cada candidato ordena as posições que prefere (pelo menos uma).
-2. Os candidatos são ordenados por sorteio auditável: semente = SHA-256 da referência da
-   kixikila e da data de fecho, publicada antes do sorteio.
-3. Pela ordem do sorteio, cada candidato recebe a posição livre mais alta da sua lista;
+2. Os candidatos são ordenados por sorteio auditável. Com compromisso e revelação (revisão
+   de segurança S3; a confirmar com a equipa Kixi, porque a regra 6.4 só fala da referência
+   e da data de fecho):
+   - na publicação gera-se um segredo aleatório e publica-se `compromisso = SHA-256(segredo)`;
+   - semente = SHA-256(referência | data de fecho | segredo);
+   - o segredo é revelado depois do sorteio. Antes, ninguém consegue prever a semente;
+     depois, qualquer pessoa verifica o compromisso e reproduz o sorteio.
+3. A ordem base não depende da chegada: os candidatos são ordenados por
+   SHA-256(semente | candidato) e depois baralhados com a semente.
+4. Pela ordem do sorteio, cada candidato recebe a posição livre mais alta da sua lista;
    sem nenhuma livre, recebe a primeira posição livre.
-4. O resultado e a semente ficam na auditoria; qualquer pessoa pode reproduzi-lo.
+5. O resultado e a semente ficam na auditoria; qualquer pessoa pode reproduzi-lo.
 """
 
 import hashlib
 import random
+import secrets
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
@@ -22,13 +30,26 @@ class ResultadoOrdem:
     posicoes: dict[str, int]  # candidato -> posição (1 = recebe no 1.º ciclo)
 
 
-def semente_para(referencia_kixikila: str, data_fecho: date) -> str:
-    return hashlib.sha256(f"{referencia_kixikila}|{data_fecho.isoformat()}".encode()).hexdigest()
+def novo_segredo() -> str:
+    """32 bytes aleatórios (hex), gerados na publicação."""
+    return secrets.token_hex(32)
+
+
+def compromisso_de(segredo: str) -> str:
+    """O que se publica antes do sorteio."""
+    return hashlib.sha256(bytes.fromhex(segredo)).hexdigest()
+
+
+def semente_para(referencia_kixikila: str, data_fecho: date, segredo: str) -> str:
+    return hashlib.sha256(
+        f"{referencia_kixikila}|{data_fecho.isoformat()}|{segredo}".encode()
+    ).hexdigest()
 
 
 def atribuir_posicoes(
     referencia_kixikila: str,
     data_fecho: date,
+    segredo: str,
     preferencias: Mapping[str, Sequence[int]],
 ) -> ResultadoOrdem:
     n = len(preferencias)
@@ -40,10 +61,15 @@ def atribuir_posicoes(
         if any(not 1 <= p <= n for p in lista):
             raise ValueError(f"{candidato}: posição fora de 1..{n}")
 
-    semente = semente_para(referencia_kixikila, data_fecho)
-    sorteio = sorted(preferencias)  # ordem base estável, independente da inserção
-    # Sorteio auditável (TC-08): tem de ser reproduzível a partir da semente publicada, por
-    # isso usa um gerador determinístico e não um criptográfico.
+    semente = semente_para(referencia_kixikila, data_fecho, segredo)
+    # Ordem base independente da inserção e do momento da candidatura (os ids são UUIDv7,
+    # ordenados pelo tempo): pelo hash de cada candidato com a semente.
+    sorteio = sorted(
+        preferencias, key=lambda c: hashlib.sha256(f"{semente}|{c}".encode()).hexdigest()
+    )
+    # Sorteio auditável (TC-08): tem de ser reproduzível a partir da semente revelada, por
+    # isso usa um gerador determinístico e não um criptográfico (a imprevisibilidade vem
+    # do segredo).
     random.Random(semente).shuffle(sorteio)  # noqa: S311  # nosec B311
 
     livres = set(range(1, n + 1))

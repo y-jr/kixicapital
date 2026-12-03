@@ -5,7 +5,7 @@ string, que fica nos logs dos proxies. A validação fina (telefone, BI, idade, 
 palavra-passe) é feita no domínio, com mensagens próprias; aqui só os limites de tamanho.
 """
 
-from datetime import date
+from datetime import date, datetime
 from uuid import UUID
 
 from pydantic import BaseModel, EmailStr, Field, SecretStr
@@ -100,10 +100,24 @@ class RecuperarConcluir(BaseModel):
     nova_palavra_passe: SecretStr = Field(max_length=256)
 
 
+class ValidacaoDoPerfil(BaseModel):
+    """RF-ONB-05, mockups 06 e 16."""
+
+    estado: str  # pendente | aprovada | rejeitada | expirada
+    banco_nome: str
+    pedido_em: datetime
+    prazo_decisao: date
+    decidido_em: datetime | None
+    salario_validado: int | None  # cêntimos
+    expira_em: datetime | None  # "Revalidação até" (RF-ONB-04)
+    motivo: str | None  # da rejeição
+
+
 class Perfil(BaseModel):
     id: UUID
     nome_completo: str
     email: EmailStr
+    email_verificado: bool
     telefone: str
-    banco_id: UUID
-    estado_validacao: str  # pendente | aprovado | rejeitado
+    conta_mascarada: str | None
+    validacao: ValidacaoDoPerfil | None

@@ -68,12 +68,49 @@ def test_producao_exige_chaves_diferentes_de_32_bytes() -> None:
             chave_cifragem_campos=chave,
             chave_hmac_pesquisa=chave,
         )
+    chaves = {
+        "jwt_segredo": base64.b64encode(os.urandom(32)).decode(),
+        "chave_cifragem_campos": base64.b64encode(os.urandom(32)).decode(),
+        "chave_hmac_pesquisa": base64.b64encode(os.urandom(32)).decode(),
+    }
+    # S4: a chave do envelope da fila do gateway também é obrigatória e diferente.
+    with pytest.raises(ValidationError, match="KIXI_CHAVE_FILA_GATEWAY"):
+        _settings(ambiente="producao", sms_driver="nenhum", **chaves)
+    with pytest.raises(ValidationError, match="fila tem de ser diferente"):
+        _settings(
+            ambiente="producao",
+            sms_driver="nenhum",
+            chave_fila_gateway=chaves["jwt_segredo"],
+            **chaves,
+        )
+    fila = base64.b64encode(os.urandom(32)).decode()
+    # S4 (M3): as contas de destino validam-se no arranque, com a conta da Kixi.
+    with pytest.raises(ValidationError, match="KIXI"):
+        _settings(ambiente="producao", sms_driver="nenhum", chave_fila_gateway=fila, **chaves)
+    with pytest.raises(ValidationError, match="não é válida"):
+        _settings(
+            ambiente="producao",
+            sms_driver="nenhum",
+            chave_fila_gateway=fila,
+            contas_destino='{"KIXI": "12-34"}',
+            **chaves,
+        )
+    with pytest.raises(ValidationError, match="ANTERIOR"):
+        _settings(
+            ambiente="producao",
+            sms_driver="nenhum",
+            chave_fila_gateway=fila,
+            chave_fila_gateway_anterior=fila,
+            contas_destino='{"KIXI": "004000001234567"}',
+            **chaves,
+        )
     _settings(
         ambiente="producao",
         sms_driver="nenhum",
-        jwt_segredo=base64.b64encode(os.urandom(32)).decode(),
-        chave_cifragem_campos=base64.b64encode(os.urandom(32)).decode(),
-        chave_hmac_pesquisa=base64.b64encode(os.urandom(32)).decode(),
+        chave_fila_gateway=fila,
+        chave_fila_gateway_anterior=base64.b64encode(os.urandom(32)).decode(),
+        contas_destino='{"KIXI": "004000001234567", "BAI": "004000009876543"}',
+        **chaves,
     )
 
 

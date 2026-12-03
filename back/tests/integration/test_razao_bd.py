@@ -282,4 +282,5 @@ async def test_contas_fixas_do_razao_existem(engine: AsyncEngine) -> None:
         "receita_comissoes": "receita_comissoes",
         "receita_taxa_anual": "receita_taxa_anual",
         "operacional_kixi": "operacional_kixi",
+        "iva_a_pagar": "iva_a_pagar",  # S4, questão 10
     }

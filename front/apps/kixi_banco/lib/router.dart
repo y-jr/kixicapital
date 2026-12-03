@@ -6,10 +6,18 @@ import 'package:kixi_ui/kixi_ui.dart';
 
 import 'features/auth/entrar_pagina.dart';
 import 'features/candidaturas/candidaturas_pagina.dart';
+import 'features/ciclos/ciclo_detalhe_pagina.dart';
 import 'features/ciclos/ciclos_pagina.dart';
+import 'features/painel/painel_pagina.dart';
+import 'features/validacoes/validacao_detalhe_pagina.dart';
 import 'features/validacoes/validacoes_pagina.dart';
 
 const destinos = [
+  KixiDestino(
+    caminho: '/painel',
+    rotulo: 'Painel',
+    icone: Icons.dashboard_outlined,
+  ),
   KixiDestino(
     caminho: '/validacoes',
     rotulo: 'Validações',
@@ -27,7 +35,7 @@ const destinos = [
   ),
 ];
 
-/// Sem sessão de um operador de banco, só o B01; com sessão, o B01 leva às validações.
+/// Sem sessão de um operador de banco, só o B01; com sessão, o B01 leva ao painel (B02).
 String? redirecionar(AsyncValue<Utilizador?> sessao, Uri uri) {
   final caminho = uri.path;
   if (sessao.isLoading && !sessao.hasValue) {
@@ -42,10 +50,10 @@ String? redirecionar(AsyncValue<Utilizador?> sessao, Uri uri) {
   if (caminho == '/a-carregar') {
     final destino = uri.queryParameters['para'];
     if (entrou && destino != null && destino != '/entrar') return destino;
-    return entrou ? '/validacoes' : '/entrar';
+    return entrou ? '/painel' : '/entrar';
   }
   if (!entrou && caminho != '/entrar') return '/entrar';
-  if (entrou && caminho == '/entrar') return '/validacoes';
+  if (entrou && caminho == '/entrar') return '/painel';
   return null;
 }
 
@@ -56,7 +64,7 @@ final routerProvider = Provider<GoRouter>((ref) {
     ..onDispose(mudou.dispose);
 
   return GoRouter(
-    initialLocation: '/validacoes',
+    initialLocation: '/painel',
     refreshListenable: mudou,
     redirect: (context, state) =>
         redirecionar(ref.read(utilizadorAtualProvider), state.uri),
@@ -84,15 +92,33 @@ final routerProvider = Provider<GoRouter>((ref) {
           child: child,
         ),
         routes: [
+          GoRoute(path: '/painel', builder: (_, _) => const PainelPagina()),
           GoRoute(
             path: '/validacoes',
             builder: (_, _) => const ValidacoesPagina(),
+            routes: [
+              GoRoute(
+                path: ':id',
+                builder: (_, state) =>
+                    ValidacaoDetalhePagina(id: state.pathParameters['id']!),
+              ),
+            ],
           ),
           GoRoute(
             path: '/candidaturas',
             builder: (_, _) => const CandidaturasPagina(),
           ),
-          GoRoute(path: '/ciclos', builder: (_, _) => const CiclosPagina()),
+          GoRoute(
+            path: '/ciclos',
+            builder: (_, _) => const CiclosPagina(),
+            routes: [
+              GoRoute(
+                path: ':id',
+                builder: (_, state) =>
+                    CicloDetalhePagina(id: state.pathParameters['id']!),
+              ),
+            ],
+          ),
         ],
       ),
     ],

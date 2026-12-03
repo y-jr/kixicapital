@@ -12,4 +12,28 @@ void main() {
   test('formata datas dd/mm/aaaa', () {
     expect(formatarData(DateTime(2026, 11, 5)), '05/11/2026');
   });
+
+  test('lê valores em Kz para cêntimos, sem double', () {
+    expect(lerKz('850.000,00'), 85000000);
+    expect(lerKz('850000'), 85000000);
+    expect(lerKz('1.234,5 Kz'), 123450);
+    expect(lerKz('12,345'), isNull);
+    expect(lerKz('abc'), isNull);
+    expect(lerKz(''), isNull);
+  });
+
+  test('capacidade do B04: 850.000 Kz a 30/40/50 %', () {
+    expect(aplicarPercentagem(85000000, '0.30'), 25500000);
+    expect(aplicarPercentagem(85000000, '0.40'), 34000000);
+    expect(aplicarPercentagem(85000000, '0.50'), 42500000);
+    // meio para cima ao cêntimo (regra 6.1): 1 cêntimo × 0,5 = 0,5 -> 1
+    expect(aplicarPercentagem(1, '0.5'), 1);
+    expect(aplicarPercentagem(3, '0.30'), 1);
+  });
+
+  test('meses dos ecrãs 09 e 10', () {
+    expect(formatarMesAno(DateTime(2026, 12)), 'Dezembro 2026');
+    expect(formatarMesAno(DateTime(2027, 2), curto: true), 'Fev 2027');
+    expect(mesDaPosicao(DateTime(2026, 12), 3), DateTime(2027, 2));
+  });
 }

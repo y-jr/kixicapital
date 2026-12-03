@@ -113,7 +113,7 @@ Os mockups estão em `docs/mockups/src/`. Cada ecrã novo deve seguir o mockup c
 
 ## 5. Próximos passos
 
-O plano tem 7 sprints de 2 semanas (secção 15). Estamos no **S0: infraestrutura, CI/CD e login**.
+O plano tem 7 sprints de 2 semanas (secção 15). O **S0** (infraestrutura, CI/CD e login), o **S1** (validação bancária), o **S2** (mercado, candidaturas e limites), o **S3** (portal do banco e ordem de recebimento) e o **S4** (razão, CLKC e gateway) estão feitos; segue-se o **S5** (carteira, notificações e taxa anual).
 
 1. ~~**Persistência base**~~ — **feito a 29/11/2026**:
    - migração `0001_esquema_inicial` com `identidade`, `parametros`, `auditoria`, `razao` e `banco` (dependência de FK);
@@ -125,7 +125,7 @@ O plano tem 7 sprints de 2 semanas (secção 15). Estamos no **S0: infraestrutur
    - `core/contexto.py`: contexto do pedido (middleware ASGI, `X-Request-ID`) e `em_contexto("job:<nome>")` para os jobs; `core/db.py`: `SessaoKixi` passa o contexto à BD;
    - `auditoria/service.py`: `com_acao(...)` (nome de negócio) e `registar_evento(...)` (consultas a dados completos e, no passo 3, logins);
    - a consulta (`GET /admin/auditoria`, ecrã O09) fica para depois;
-   - **a confirmar:** se o IP é dado pessoal (Lei 22/11, secção 16) e o id do TC de RF-BKO-06 (a secção 14 não tem nenhum).
+   - **a confirmar:** o id do TC de RF-BKO-06 (a secção 14 não tem nenhum).
 3. ~~**Conta e autenticação no backend (RF-AUT-01 a 06, RF-BKO-07)**~~ — **feito a 29/11/2026**:
    - registo com BI, NIF e n.º de conta cifrados (AES-256-GCM) e pesquisáveis por HMAC; consentimentos com data e versão;
    - telefone verificado por OTP SMS (Redis, só o HMAC do código) e e-mail verificado por ligação;
@@ -163,12 +163,140 @@ O plano tem 7 sprints de 2 semanas (secção 15). Estamos no **S0: infraestrutur
 
    | Sprint | Âmbito |
    | --- | --- |
-   | S1 | Validação bancária (ONB) e ecrãs B03–B04 |
-   | S2 | Mercado, candidaturas e limites |
-   | S3 | Portal do banco e ordem de recebimento |
+   | ~~S1~~ | ~~Validação bancária (ONB) e ecrãs B03–B04~~ — **feito a 29/11/2026** (ver abaixo) |
+   | ~~S2~~ | ~~Mercado, candidaturas e limites~~ — **feito a 29/11/2026** (ver abaixo) |
+   | ~~S3~~ | ~~Portal do banco e ordem de recebimento~~ — **feito a 30/11/2026** (ver abaixo) |
    | S4 | Razão, CLKC e gateway |
    | S5 | Carteira, notificações e taxa anual |
    | S6 | Desempenho e segurança |
+
+**S1, validação bancária, feito a 29/11/2026:**
+- **Backend:**
+  - migração `0004_validacao_bancaria`, com uma só validação pendente por participante, CHECKs e decisão imutável;
+  - o pedido nasce quando o telefone é verificado (RF-ONB-01);
+  - fila do banco mascarada e paginada; detalhe com os dados completos só enquanto o pedido está pendente, auditado e limitado;
+  - decisão com salário, titularidade e crédito confirmados, ou com motivo;
+  - validade de 12 meses e revalidação (RF-ONB-04);
+  - `GET /me` com o estado da validação (RF-ONB-05);
+  - SMS do resultado, provisório (`TODO(RF-NOT)`);
+  - o salário que conta é o da decisão mais recente (`salario_validado_vigente`), a ligar à elegibilidade no S2.
+- **Flutter:** ecrã 06 (rejeitada e expirada sem mockup), perfil 16 com a validação, B03 e B04 no portal; o B02 fica para o S3.
+- **A confirmar com a equipa Kixi:**
+  - prazo de decisão (2 dias úteis) e o que acontece quando passa;
+  - lista oficial de feriados, incluindo os móveis;
+  - o critério "conta-salário ativa há mais de 6 meses" do B04, que não está nos requisitos;
+  - lista de motivos de rejeição;
+  - se o participante pode pedir nova validação depois de uma rejeição;
+  - se o analista pode encurtar a validade;
+  - teto do salário (100.000.000 Kz) e limite de consultas aos dados completos (60 por hora);
+  - SMS do resultado (o RF-NOT é do S5);
+  - IDs de TC para RF-ONB-01 a 05;
+  - B04 sem e-mail nem telefone (minimização), ao contrário do mockup.
+
+**S2, mercado e candidaturas, feito a 29/11/2026:**
+- **Backend:**
+  - migração `0005`: `kixikila` (referência por sequência, quatro olhos e autores por CHECK), `participacao` (uma viva por pessoa, chave de idempotência em SHA-256) e `reserva_capacidade` (FK composta para o dono);
+  - backoffice: criar, publicar com quatro olhos, cancelar (liberta tudo na mesma transação) e simular o ciclo;
+  - mercado com vagas, valor a receber, compatibilidade e motivo do bloqueio; `GET /me/capacidade`;
+  - candidatura com o bloqueio da kixikila e um advisory lock do participante (TC-05, TC-06), compromisso global de todos os bancos (TC-04) e limite por hora;
+  - desistência recusada depois da ordem (TC-20).
+- **Flutter:**
+  - `kixi_app`: ecrãs 07, 08, 09, 10, 17, 18 e 19;
+  - `kixi_backoffice`: login (o B01 passou a componente partilhado `KixiEntrarOperador`), O02 e O03.
+- **A confirmar com a equipa Kixi:**
+  - faixas de contribuição por nível (sem valores nos requisitos);
+  - a versão dos parâmetros gravada na criação ou na ativação (secção 6);
+  - o estado "enviada para publicação" do O03, que não existe na secção 4;
+  - cancelamento automático ou só pelo operador, e se o cancelamento deve ter quatro olhos;
+  - o que vê no mercado quem ainda não foi validado (hoje: tudo bloqueado);
+  - se uma vaga reabre depois de uma desistência;
+  - o limite de 20 candidaturas e desistências por hora;
+  - IDs de TC para RF-MKT-01 a 06 e RF-CAN-01.
+- **Para o S3:** decisão do banco sobre as candidaturas (B05, B06), expiração (TC-07), ordem de recebimento (O04, TC-08 em integração) e mandato (14). Manter a ordem de bloqueio kixikila → participação.
+
+**S3, portal do banco e ordem de recebimento, feito a 30/11/2026:**
+- **Backend:**
+  - migração `0006`: tabela `ciclo` (o calendário), sorteio e mandato na `kixikila` e na `participacao`, CHECKs por estado e triggers que tornam a ordem, as preferências e o calendário imutáveis (RF-ORD-03);
+  - decisão do banco (RF-CAN-04): fila só com os clientes do banco (TC-17), aprovação que volta a verificar a validação e a capacidade, rejeição com código e mensagem;
+  - a última vaga aprovada fecha a kixikila e sorteia a ordem na mesma transação (RF-ORD-01), com as posições e os ciclos (D−5 e D0 em dias úteis, RF-ORD-02); "Reproduzir sorteio" no O04;
+  - expiração (RF-CAN-05, TC-07): job de 15 em 15 minutos e recusa da decisão fora do prazo;
+  - mandato (RF-CAN-07) com data e versão do texto; com todos os mandatos, a kixikila e as reservas ficam ativas;
+  - adiar uma kixikila que não encheu (RF-ORD-04); o O02 assinala-a;
+  - painel do banco (B02) com as filas e os prazos.
+- **Revisão de segurança aplicada** (2 altos, 5 médios, 5 baixos; nenhum crítico):
+  - sorteio com compromisso e revelação: na publicação gera-se um segredo (cifrado, fora da auditoria) e publica-se o seu SHA-256; a semente leva o segredo, que só é revelado no O04; a ordem base deixa de seguir a ordem de chegada;
+  - prazo para os mandatos (5 dias úteis); passado o prazo, o operador cancela a kixikila e os ciclos ficam cancelados;
+  - o sorteio só corre se houver tempo para os mandatos antes do primeiro D−5; senão a kixikila fica "por decidir" e o adiamento sorteia; criar, publicar e adiar exigem essa folga;
+  - o mandato assina-se com código SMS (step-up) e grava o SHA-256 do texto servido pelo backend;
+  - o banco só vê o salário que ele próprio validou;
+  - adiar exige motivo; depois do sorteio o estado da kixikila não volta atrás (trigger);
+  - a mensagem do banco não aceita números de documentos, contas ou telefones, e-mails nem ligações, e não é cortada em silêncio;
+  - limite próprio para o mandato; repetir uma decisão só devolve 200 se o estado for o dessa decisão;
+  - `dnspython` e `opentelemetry-api` com versões mínimas corrigidas (pip-audit).
+- **Flutter:**
+  - `kixi_app`: ordens (12), mandato (14) e calendário (13);
+  - `kixi_banco`: painel (B02, página inicial), candidaturas (B05) e rejeição (B06);
+  - `kixi_backoffice`: ordem sorteada (O04) e, no O02, estados novos, "Por decidir" e "Adiar".
+- **A confirmar com a equipa Kixi:**
+  - ~~**a regra 6.4 muda**~~: aceite na secção 16 (compromisso e revelação), falta atualizar o TC-08;
+  - data de fecho da semente: hoje é o dia da última aprovação;
+  - quatro olhos no adiamento e no cancelamento por mandatos em falta (hoje um só operador, com motivo);
+  - o prazo de 5 dias úteis para os mandatos e o step-up por SMS na assinatura;
+  - lista dos motivos de rejeição do B06 e limite da mensagem (500 caracteres);
+  - ~~o primeiro D0~~: decidido na secção 16 (primeiro dia de liquidação igual ou posterior à data de início), a corrigir no S4;
+  - adiar: que campos muda, se precisa de quatro olhos e se os candidatos podem desistir sem custo (hoje as candidaturas mantêm-se);
+  - frequência do job de expiração (15 min);
+  - versão dos parâmetros gravada na ativação (secção 6);
+  - texto jurídico do mandato (versão 1.0) e a frase do mockup 14 "depois de assinares, a ordem fica fixa" (a ordem já é fixa desde o sorteio);
+  - notificação "sorteio feito, assina o mandato" (ecrã 15; o RF-NOT é do S5);
+  - IDs de TC para RF-CAN-04, RF-CAN-07 e RF-ORD-02 a 04.
+- **Para o S4:** os ciclos já existem (tabela `ciclo`, estado `agendado`); os lotes de D−5 partem deles. O B02 ganha as contribuições e o próximo ciclo (RF-BKO-02).
+
+7. ~~**S4: razão, CLKC e gateway**~~ — **feito a 30/11/2026** (ramo `s4/razao-clkc-gateway`):
+   - **Correções da secção 16:**
+     - D0 = D-salário do banco criador + 2 dias úteis, e o primeiro D0 ≥ data de início (o campo `dia_salario` substitui o `dia_liquidacao`, e o mandato passa à versão 1.1);
+     - min(L) e as faixas de contribuição por nível (TC-03 reescrito);
+     - os cêntimos sobrantes vão para o banco com mais participantes;
+     - o IVA é 14/114 da parte Kixi, com a conta `iva_a_pagar`.
+   - **Backend:**
+     - migrações 0007 e 0008;
+     - `liquidacao/clkc.py`, que é o caso de uso: D−5, envio, retorno, extrato, D0, repartição mensal, aprovação com TOTP e quatro olhos, exceções e balancete;
+     - `liquidacao/portal.py` (B07, B08, O01, O05, O07) e `razao/service.py` (registar, saldo, balancete, equilíbrio);
+     - os jobs em `workers/tarefas.py`.
+   - **Gateway (`kixi_bank_gateway`):**
+     - formato v1 (CSV com cabeçalho e trailer; extratos);
+     - PGP (assinatura e cifra, com a fingerprint fixa) e SFTP (chave de host fixa, rename atómico, recibo terminal);
+     - arquivo de 10 anos no MinIO com object lock;
+     - CLI `reprocessar` e simulador de banco.
+     - O contrato entre o backend e o gateway está em `docs/contrato-fila-gateway.md` (v1.1: envelope AES-256-GCM com `kid` e validade).
+   - **Flutter:**
+     - `kixi_banco`: B07, B08 e B02 com o próximo ciclo;
+     - `kixi_backoffice`: O01 (página inicial), O05 e O06 (aprovação com TOTP e extrato), O07 (exceções, decisão do envio incerto) e O08 (balancete);
+     - O03 sem o dia de liquidação, com o IVA.
+   - **Revisão de segurança aplicada** (2 altos, 4 médios, 7 baixos; nenhum crítico):
+     - um envio falhado ou incerto é terminal no gateway, e o incerto só se resolve com uma decisão do Financeiro;
+     - os pagamentos, comissões e receita só se aprovam com o extrato da custódia a conferir com o FLG do razão;
+     - retries e `mensagem_recusada`;
+     - invariantes e limites na cobrança, e a recobrança exige aprovação;
+     - a conta do mandato fica gravada;
+     - as contas de destino são validadas;
+     - imagem da app sem o gateway, redes separadas e ACL no Redis;
+     - imagens com versão fixa;
+     - o simulador só corre em dev.
+   - **A confirmar com a equipa Kixi:**
+     - a cobrança (D−5) sai sem aprovação quando cumpre os invariantes e os limites (500 milhões de Kz por lote e 2.000 milhões por dia e por banco);
+     - o formato e a idade máxima do extrato da custódia, e se há extratos intradiários;
+     - as contas de destino dos bancos e da Kixi (hoje em `KIXI_CONTAS_DESTINO`; passam para `parametros` com o O10);
+     - quem reporta o incumprimento e em que prazo;
+     - o IVA sobre os 0,3% dos bancos e o Imposto do Selo (fiscalista);
+     - o desempate dos cêntimos quando o criador não está entre os empatados;
+     - um D-salário num mês mais curto conta-se no último dia do mês.
+   - **Para o S5:**
+     - taxa anual (o lote e a finalidade `taxa_anual` já estão preparados);
+     - carteira e `/me/movimentos`;
+     - notificações (os alertas da CLKC são hoje um log e a exceção visível: `TODO(RF-NOT)`);
+     - substituição (questão 13);
+     - menu do backoffice filtrado por papel.
 
 **Em cada RF:**
 1. Usa o agente `produto-requisitos` para confirmar o âmbito.
@@ -179,17 +307,32 @@ O plano tem 7 sprints de 2 semanas (secção 15). Estamos no **S0: infraestrutur
 
 ## 6. Bloqueios e pendentes fora do código
 
-**Questões em aberto (secção 16 dos requisitos).** Quatro bloqueiam o S4 (liquidação):
-- incumprimento;
-- banco piloto e canal;
-- banco de custódia do FLG;
-- datas.
+**Questões da secção 16 dos requisitos: fechadas a 30/11/2026.** O S4 está desbloqueado. Decisões que mudam código:
+- incumprimento: o banco do participante credita o FLG até D0; uma contribuição em falta é exceção contra o banco (regra 6.5);
+- D0 único por banco = D-salário + 2 dias úteis; o primeiro D0 não pode ser anterior à data de início (corrige o comportamento do S3);
+- elegibilidade com o limite mais restritivo entre os níveis do utilizador e faixas de contribuição por nível (regra 6.3; muda `elegibilidade/domain.py` e o TC-03);
+- cêntimos sobrantes da comissão para o banco com mais participantes, em empate o criador (regra 6.1);
+- IVA de 14% incluído no 1% e na taxa anual: conta “IVA a pagar” no razão; a faturação certificada pela AGT fica por planear;
+- substituição antes da ativação: a vaga reabre antes do sorteio; depois do sorteio o substituto herda a posição.
 
-Até haver resposta, usa os valores por omissão de `parametros/domain.py`, marca `# a confirmar` e avisa.
+Várias decisões ainda têm de ser validadas pelo banco piloto, pelo jurista ou pelo fiscalista (coluna “Validar com” da secção 16). Usa-as como valores por omissão em `parametros/domain.py`.
 
 **Figma.** O MCP do Figma está limitado pelo plano Starter. Para consultar ecrãs, usa primeiro os HTML locais e guarda as chamadas ao Figma para o que só existe lá.
 
-**Papéis da BD na VPS (antes de produção).** A revisão de segurança do S0 mostrou que os triggers do razão só protegem se a aplicação não for dona das tabelas nem superutilizador. São precisos os papéis `kixi_owner`, `kixi_app` (sem TEMP) e `kixi_leitura`, e as portas do Postgres, Redis e MinIO não podem ser publicadas na VPS. O detalhe está em `back/migrations/versions/README.md`. Fica para o `devops-infra`.
+**Papéis da BD na VPS (antes de produção).** A revisão do S3 voltou a lembrá-lo: com o mesmo papel dono das tabelas, um SQLi ou credenciais roubadas chegam para `ALTER TABLE ... DISABLE TRIGGER`. A revisão de segurança do S0 mostrou que os triggers do razão só protegem se a aplicação não for dona das tabelas nem superutilizador. São precisos os papéis `kixi_owner`, `kixi_app` (sem TEMP) e `kixi_leitura`, e as portas do Postgres, Redis e MinIO não podem ser publicadas na VPS. O detalhe está em `back/migrations/versions/README.md`. Fica para o `devops-infra`.
+
+**gpg do Ubuntu 26.04 (30/11/2026).** Com o gpg 2.4.8 e a libgcrypt 1.12, a decifragem PGP falha com "Bad passphrase" com chaves cv25519 protegidas por senha. Acontece também na linha de comandos e de forma intermitente, por isso não é do nosso código. Já foram testados:
+- Ubuntu 24.04, com o gpg 2.4.4: funciona;
+- Debian trixie, com o gpg 2.4.7, que é a imagem do gateway: funciona;
+- Fedora 43, com o gpg 2.4.9: funciona.
+
+Por isso o job do backend na CI está fixo em `ubuntu-24.04`. Enquanto não se confirmar uma correção, não usar o Ubuntu 26.04 nem o gpg 2.4.8 com a libgcrypt 1.12 no host nem na imagem do gateway.
+
+**Redis e redes na VPS (revisão de segurança do S4, M4).** O `docker-compose.yml` de dev já tem um utilizador ACL por serviço (`kixi`, `gateway`; `default` desligado; sem `@admin` nem `@dangerous`) e três redes (`interna`, `gateway`, `banco`): a app não alcança o banco e o gateway só alcança o Redis, o MinIO e o SFTP. Na VPS falta:
+- palavras-passe do Redis vindas do Vault, nunca as de dev (o gateway recusa arrancar fora de dev sem utilizador e palavra-passe em `GATEWAY_REDIS_URL`);
+- se possível, restringir as chaves por utilizador. O Celery/kombu usa as filas (`gateway`, `kixi`), `_kombu.binding.*`, `unacked*` e canais `pidbox`, e o gateway usa `gateway:trinco:*`; a lista exata tem de ser confirmada com um worker real antes de passar de `~*` para padrões;
+- TLS no Redis e no MinIO se não estiverem na mesma máquina (o gateway exige `GATEWAY_S3_TLS=true` fora de dev);
+- a imagem `gateway` do `Dockerfile` não traz o pacote `kixi` nem o simulador; a `app` não traz o gateway nem o gpg.
 
 **Pendentes da revisão de segurança da auditoria (S0, passo 2).**
 - `core/errors.py` não trata `IntegrityError`: o traceback pode levar `Key (email)=(...)` para os logs (RNF-13). Resolver no passo 3, junto com o registo.

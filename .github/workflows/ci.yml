@@ -7,7 +7,11 @@ on:
 
 jobs:
   backend:
-    runs-on: ubuntu-latest
+    # Fixo em 24.04: o gpg 2.4.8 + libgcrypt 1.12 do Ubuntu 26.04 (o ubuntu-latest atual) falha
+    # a decifrar com chaves cv25519 protegidas por senha ("Bad passphrase"), também fora do
+    # nosso código. A imagem do gateway (Debian trixie, gpg 2.4.7) não é afetada. Ver a secção 6
+    # do docs/contexto-desenvolvimento.md antes de mudar.
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: back
