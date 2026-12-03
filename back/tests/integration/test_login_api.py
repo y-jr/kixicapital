@@ -2,6 +2,11 @@
 RNF-08, RNF-09; TC-18, TC-19).
 
 RF-AUT-03 e 04 não têm TC na secção 14; os testes têm o nome do RF.
+
+TC-18 ("após 5 logins falhados a conta bloqueia") lê-se, desde o S6, por (conta, IP): 5
+falhas do mesmo IP bloqueiam a conta para esse IP durante 15 min; os outros IPs continuam a
+poder entrar, até ao teto por conta (20 falhas de qualquer IP em 15 min), que a bloqueia para
+todos. Assim ninguém bloqueia a conta de outra pessoa só por saber o e-mail dela.
 """
 
 import uuid
@@ -19,10 +24,29 @@ from kixi.core.cifra import decifrar
 from kixi.core.contexto import em_contexto
 from kixi.core.db import SessaoKixi
 from kixi.core.security import Papel, decodificar
+from kixi.modules.identidade import service as identidade
 from kixi.modules.identidade.service import criar_operador
 from kixi.modules.notificacoes.service import MensageiroMemoria
 
 pytestmark = pytest.mark.integration
+
+
+@pytest.fixture(autouse=True)
+def esperas(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """O atraso progressivo fica registado em vez de esperar (testes rápidos)."""
+    registadas: list[float] = []
+
+    async def esperar(segundos: float) -> None:
+        registadas.append(segundos)
+
+    monkeypatch.setattr(identidade, "_esperar", esperar)
+    return registadas
+
+
+async def _desbloquear_ips(redis: Redis) -> None:
+    """Simula o fim dos 15 minutos do bloqueio por (conta, IP)."""
+    async for chave in redis.scan_iter("login_bloqueio:*"):
+        await redis.delete(chave)
 
 
 @pytest.fixture
@@ -146,6 +170,7 @@ async def test_login_fica_auditado_com_o_ator_certo(
 async def test_tc18_cinco_palavras_passe_erradas_bloqueiam_a_conta(
     api: httpx.AsyncClient,
     engine: AsyncEngine,
+    redis: Redis,
     mensageiro: MensageiroMemoria,
     participante: dict[str, Any],
 ) -> None:
@@ -161,16 +186,12 @@ async def test_tc18_cinco_palavras_passe_erradas_bloqueiam_a_conta(
     assert r.json()["code"] == "conta_bloqueada"
     assert 0 < int(r.headers["retry-after"]) <= 15 * 60
 
-    # Quando o bloqueio expira, volta a entrar.
-    async with engine.begin() as conn:
-        await conn.execute(
-            text(
-                "UPDATE utilizador SET bloqueado_ate = now() - interval '1 second' WHERE id = :id"
-            ),
-            {"id": participante["id"]},
-        )
-    await _entrar(api, mensageiro, participante["email"])
+    # O bloqueio é do par (conta, IP): a conta em si não fica bloqueada na BD.
     assert await _bloqueado_ate(engine, participante["id"]) is None
+
+    # Quando o bloqueio expira, volta a entrar.
+    await _desbloquear_ips(redis)
+    await _entrar(api, mensageiro, participante["email"])
 
 
 async def test_tc18_codigos_2fa_errados_tambem_contam(
@@ -184,7 +205,75 @@ async def test_tc18_codigos_2fa_errados_tambem_contam(
         for _ in range(5)
     ]
     assert respostas[-1] == 423
+    assert (await _login(api, participante["email"], PALAVRA_PASSE)).status_code == 423
+
+
+async def test_bloqueio_de_um_ip_nao_bloqueia_os_outros(
+    api: httpx.AsyncClient,
+    api_outro_ip: httpx.AsyncClient,
+    engine: AsyncEngine,
+    mensageiro: MensageiroMemoria,
+    participante: dict[str, Any],
+) -> None:
+    # RNF-09 (revisão S0 passo 3): quem sabe o e-mail de alguém não lhe bloqueia a conta.
+    for _ in range(5):
+        await _login(api, participante["email"], "palavra-passe-errada")
+    assert (await _login(api, participante["email"], PALAVRA_PASSE)).status_code == 423
+    assert await _bloqueado_ate(engine, participante["id"]) is None
+    await _entrar(api_outro_ip, mensageiro, participante["email"])
+
+
+async def test_teto_por_conta_bloqueia_ataques_distribuidos(
+    app_testes: Any,
+    api_outro_ip: httpx.AsyncClient,
+    engine: AsyncEngine,
+    participante: dict[str, Any],
+) -> None:
+    # 4 falhas de cada um de 5 IPs (nenhum chega às 5) = 20: a conta bloqueia para todos.
+    from conftest import cliente_de
+
+    respostas = []
+    for n in range(5):
+        async with cliente_de(app_testes, f"10.20.0.{n + 1}") as cliente:
+            for _ in range(4):
+                r = await _login(cliente, participante["email"], "palavra-passe-errada")
+                respostas.append(r.status_code)
+    assert respostas[:-1] == [401] * 19
+    assert respostas[-1] == 423
     assert await _bloqueado_ate(engine, participante["id"]) is not None
+    r = await _login(api_outro_ip, participante["email"], PALAVRA_PASSE)
+    assert r.status_code == 423
+    assert 0 < int(r.headers["retry-after"]) <= 15 * 60
+
+
+async def test_atraso_progressivo_entre_falhas(
+    api: httpx.AsyncClient, esperas: list[float], participante: dict[str, Any]
+) -> None:
+    for _ in range(4):
+        await _login(api, participante["email"], "palavra-passe-errada")
+    assert esperas == [0.0, 0.25, 0.5, 1.0]
+
+
+async def test_falhas_ficam_auditadas_sem_dados_pessoais(
+    api: httpx.AsyncClient, engine: AsyncEngine, participante: dict[str, Any]
+) -> None:
+    for _ in range(5):
+        await _login(api, participante["email"], "palavra-passe-errada")
+    async with engine.connect() as conn:
+        linhas = (
+            await conn.execute(
+                text(
+                    "SELECT acao, host(ip) AS ip, coalesce(depois::text, '') AS detalhe"
+                    " FROM auditoria WHERE entidade_id = :id"
+                    " AND acao IN ('login_falhado', 'bloquear_login')"
+                ),
+                {"id": participante["id"]},
+            )
+        ).all()
+    assert [linha.acao for linha in linhas].count("login_falhado") == 5
+    assert [linha.acao for linha in linhas].count("bloquear_login") == 1
+    assert {linha.ip for linha in linhas} == {"10.9.8.7"}
+    assert all(participante["email"].lower() not in linha.detalhe for linha in linhas)
 
 
 async def test_sucesso_volta_a_por_o_contador_a_zero(
@@ -348,6 +437,16 @@ async def test_operador_bloqueado_apos_cinco_falhas(
     assert (await _login_operador(api, operador, operador["totp"].now())).status_code == 423
 
 
+async def test_operador_bloqueado_num_ip_entra_noutro(
+    api: httpx.AsyncClient, api_outro_ip: httpx.AsyncClient, operador: dict[str, Any]
+) -> None:
+    # Os e-mails dos operadores adivinham-se (revisão S0 passo 3): o bloqueio é por IP.
+    for _ in range(5):
+        await _login_operador(api, operador, "000000", "errada-errada-errada")
+    r = await _login_operador(api_outro_ip, operador, operador["totp"].now())
+    assert r.status_code == 200, r.text
+
+
 async def test_refresh_do_operador_mantem_papel_e_banco(
     api: httpx.AsyncClient, operador: dict[str, Any], banco_id: uuid.UUID
 ) -> None:
@@ -494,7 +593,7 @@ async def test_codigos_errados_da_recuperacao_contam_para_o_bloqueio(
         for _ in range(5)
     ]
     assert respostas[-1] == 423
-    assert await _bloqueado_ate(engine, participante["id"]) is not None
+    assert (await _login(api, participante["email"], PALAVRA_PASSE)).status_code == 423
 
 
 async def test_token_de_acesso_deixa_de_valer_depois_de_sair(
@@ -558,3 +657,100 @@ async def test_codigo_totp_de_passo_anterior_ao_ultimo_aceite_e_recusado(
     assert (await _login_operador(api, operador, totp.now())).status_code == 200
     anterior = totp.at(time.time() - totp.interval)
     assert (await _login_operador(api, operador, anterior)).status_code == 401
+
+
+# --- Revisão de segurança S6 (M1, B1, B2) -----------------------------------------------------
+
+
+async def test_m1_ipv6_do_mesmo_64_partilha_o_contador(
+    app_testes: Any, mensageiro: MensageiroMemoria, participante: dict[str, Any]
+) -> None:
+    from conftest import cliente_de
+
+    async with (
+        cliente_de(app_testes, "2001:db8:1:2::1") as a,
+        cliente_de(app_testes, "2001:db8:1:2:ffff::9") as b,
+        cliente_de(app_testes, "2001:db8:1:3::1") as outro_64,
+    ):
+        respostas = []
+        for cliente in (a, b, a, b, a):
+            r = await _login(cliente, participante["email"], "palavra-passe-errada")
+            respostas.append(r.status_code)
+        assert respostas == [401, 401, 401, 401, 423]
+        assert (await _login(b, participante["email"], PALAVRA_PASSE)).status_code == 423
+        # Outro /64 não está bloqueado.
+        await _entrar(outro_64, mensageiro, participante["email"])
+
+
+async def test_m1_auditoria_guarda_o_ipv6_completo(
+    app_testes: Any, engine: AsyncEngine, participante: dict[str, Any]
+) -> None:
+    from conftest import cliente_de
+
+    async with cliente_de(app_testes, "2001:db8:1:2::abcd") as cliente:
+        await _login(cliente, participante["email"], "palavra-passe-errada")
+    async with engine.connect() as conn:
+        ips = (
+            (
+                await conn.execute(
+                    text(
+                        "SELECT DISTINCT host(ip) FROM auditoria WHERE entidade_id = :id"
+                        " AND acao = 'login_falhado'"
+                    ),
+                    {"id": participante["id"]},
+                )
+            )
+            .scalars()
+            .all()
+        )
+    assert ips == ["2001:db8:1:2::abcd"]
+
+
+async def test_b1_conta_inexistente_tem_o_mesmo_atraso_e_bloqueio(
+    api: httpx.AsyncClient, esperas: list[float], participante: dict[str, Any]
+) -> None:
+    for _ in range(2):
+        await _login(api, participante["email"], "palavra-passe-errada")
+    existente = list(esperas)
+    esperas.clear()
+    for _ in range(2):
+        r = await _login(api, "ninguem.b1@exemplo.ao", "palavra-passe-errada")
+        assert r.status_code == 401
+    assert esperas == existente == [0.0, 0.25]
+
+    # Também bloqueia à 5.ª, como uma conta real (o 423 não revela quem existe).
+    respostas = [
+        (await _login(api, "ninguem.b1@exemplo.ao", "palavra-passe-errada")).status_code
+        for _ in range(3)
+    ]
+    assert respostas == [401, 401, 423]
+    assert (await _login(api, "ninguem.b1@exemplo.ao", "x")).status_code == 423
+
+
+async def test_b1_operador_inexistente_tambem_espera(
+    api: httpx.AsyncClient, esperas: list[float]
+) -> None:
+    pedido = {"email": "ninguem.op@exemplo.ao", "palavra_passe": "errada", "codigo_totp": "000000"}
+    for _ in range(3):
+        r = await api.post("/api/v1/auth/operador/login", json=pedido)
+        assert r.status_code == 401
+    assert esperas == [0.0, 0.25, 0.5]
+
+
+async def test_b2_pedidos_em_paralelo_nao_passam_o_bloqueio(
+    api: httpx.AsyncClient, participante: dict[str, Any]
+) -> None:
+    import asyncio
+
+    respostas = await asyncio.gather(
+        *(_login(api, participante["email"], "palavra-passe-errada") for _ in range(8))
+    )
+    estados = sorted(r.status_code for r in respostas)
+    assert estados.count(401) == 4
+    assert estados.count(423) == 4
+
+
+async def test_identificador_com_nul_da_422_e_nao_500(api: httpx.AsyncClient) -> None:
+    # Encontrado pelo contrato OpenAPI (S6): o PostgreSQL recusa \x00 num texto (22021).
+    r = await _login(api, "0@\x00", "x")
+    assert (r.status_code, r.json()["code"]) == (422, "dados_invalidos")

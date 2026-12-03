@@ -7,10 +7,9 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Request, Response, stat
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from kixi.core.cifra import hash_pesquisa
-from kixi.core.contexto import contexto_atual
 from kixi.core.db import get_session
 from kixi.core.excecoes import ErroNegocio
+from kixi.core.rede import chave_ip_do_pedido
 from kixi.core.redis_cliente import get_redis, limitar
 from kixi.core.security import Papel, exige_papel
 from kixi.modules.identidade import service
@@ -39,9 +38,8 @@ from kixi.modules.parametros.service import parametros_autenticacao
 
 
 def _ip_anonimo() -> str:
-    """O IP entra nas chaves do limitador só como HMAC (RNF-13)."""
-    contexto = contexto_atual()
-    return hash_pesquisa(contexto.ip if contexto and contexto.ip else "?", "ip")[:32]
+    """O IP entra nas chaves do limitador só como HMAC, e um IPv6 pelo prefixo (RNF-13, M1)."""
+    return chave_ip_do_pedido(parametros_autenticacao().ip_prefixo_v6)
 
 
 async def _limite_geral_por_ip(

@@ -1,0 +1,51 @@
+# Ensaio de restauro (TC-25, RNF-05): Postgres com pgBackRest e um S3 (MinIO com TLS e object
+# lock) descartáveis. Usado por infra/backup/ensaio-restauro.sh; não usar para mais nada.
+# Credenciais geradas a cada execução pelo script (ENSAIO_*), nunca reutilizadas.
+name: kixi-ensaio
+
+# Só opções não secretas no ambiente. O endpoint, o bucket, as credenciais e a senha de cifra
+# vão em ficheiros pgbackrest_repo1_* (em ENSAIO_DIR_SEGREDOS), como na VPS: o
+# kixi-entrypoint.sh passa-os para um ficheiro de opções 0600, fora do ambiente do postmaster.
+x-pgbackrest: &pgbackrest
+  PGBACKREST_REPO1_STORAGE_PORT: "9000"
+  PGBACKREST_REPO1_STORAGE_CA_FILE: /certs/ca.crt
+
+services:
+  minio:
+    image: cgr.dev/chainguard/minio:latest@sha256:fdbc0d5b977a24ad86a8525f49c6bec64fe869742f92b9009957e67f80729ae4
+    command: ["server", "/data", "--certs-dir", "/certs"]
+    environment:
+      MINIO_ROOT_USER: ensaio
+      MINIO_ROOT_PASSWORD: ${ENSAIO_S3_SEGREDO:?}
+    volumes:
+      - s3:/data
+      - ${ENSAIO_DIR_CERTS:?}:/certs:ro
+    networks: [ensaio]
+
+  postgres:
+    image: ${ENSAIO_IMAGEM:-kixi-postgres:ensaio}
+    build: ../postgres
+    shm_size: 256mb
+    environment:
+      <<: *pgbackrest
+      POSTGRES_PASSWORD: ${ENSAIO_PG_SENHA:?}
+      KIXI_DIR_SEGREDOS: /segredos
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - pgsocket:/var/run/postgresql
+      - ${ENSAIO_DIR_CERTS:?}:/certs:ro
+      - ${ENSAIO_DIR_SEGREDOS:?}:/segredos:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h /var/run/postgresql -U postgres -d kixi"]
+      interval: 2s
+      retries: 30
+    depends_on: [minio]
+    networks: [ensaio]
+
+networks:
+  ensaio: {}
+
+volumes:
+  s3:
+  pgdata:
+  pgsocket:

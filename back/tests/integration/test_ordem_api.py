@@ -17,6 +17,7 @@ from apoio import (
     cab,
     candidatar,
     codigo_sms,
+    hoje_luanda,
     kixikila_publicada,
     operador,
     participante_com_sessao,
@@ -581,7 +582,7 @@ async def test_sem_todos_os_mandatos_no_prazo_o_operador_cancela(
     r = await api.post(url, headers=cab(criador), json=motivo)
     assert r.status_code == 409  # ainda dentro do prazo
 
-    depois = date.today() + timedelta(days=30)
+    depois = hoje_luanda() + timedelta(days=30)
     monkeypatch.setattr(mercado_service, "_hoje", lambda: depois)
     r = await _assinar(api, mensageiro, rui, r_)
     assert (r.status_code, r.json()["code"]) == (409, "prazo_mandato_esgotado")
@@ -628,7 +629,7 @@ async def test_rf_ord_04_adiar_a_kixikila_que_nao_encheu(
     assert linha["precisa_decisao"] is True
 
     url = f"/api/v1/admin/kixikilas/{kixikila['id']}/adiar"
-    hoje = date.today()
+    hoje = hoje_luanda()
     r = await api.post(
         url,
         headers=cab(criador),
@@ -666,8 +667,8 @@ async def test_nao_se_adia_depois_da_ordem(
         f"/api/v1/admin/kixikilas/{kixikila['id']}/adiar",
         headers=cab(criador),
         json={
-            "data_inicio": (date.today() + timedelta(days=90)).isoformat(),
-            "candidaturas_ate": (date.today() + timedelta(days=60)).isoformat(),
+            "data_inicio": (hoje_luanda() + timedelta(days=90)).isoformat(),
+            "candidaturas_ate": (hoje_luanda() + timedelta(days=60)).isoformat(),
             "motivo": "Teste.",
         },
     )
@@ -711,7 +712,7 @@ async def test_sorteio_espera_se_ja_nao_ha_tempo_ate_ao_primeiro_debito(
     [linha] = [k for k in lista if k["id"] == kixikila["id"]]
     assert linha["precisa_decisao"] is True
 
-    hoje = date.today()
+    hoje = hoje_luanda()
     inicio = date(hoje.year + (hoje.month + 1) // 12, (hoje.month + 1) % 12 + 1, 1)
     r = await api.post(
         f"/api/v1/admin/kixikilas/{kixikila['id']}/adiar",

@@ -3,6 +3,7 @@ import binascii
 import json
 import re
 from functools import lru_cache
+from pathlib import Path
 from typing import Literal, Self
 
 from pydantic import Field, SecretStr, model_validator
@@ -47,12 +48,23 @@ def _chave_32_bytes(valor: str) -> bool:
 class Settings(BaseSettings):
     """Configuração por variáveis de ambiente (prefixo KIXI_). Segredos vêm do Vault em produção."""
 
-    model_config = SettingsConfigDict(env_prefix="KIXI_", env_file=".env", extra="ignore")
+    # Na VPS, os segredos podem chegar como ficheiros (Docker secrets, escritos pelo Vault Agent)
+    # em /run/secrets/KIXI_<NOME>, em vez de variáveis visíveis no `docker inspect` (RNF-10).
+    model_config = SettingsConfigDict(
+        env_prefix="KIXI_",
+        env_file=".env",
+        extra="ignore",
+        secrets_dir="/run/secrets" if Path("/run/secrets").is_dir() else None,
+    )
 
     # Obrigatório, sem valor por omissão: se faltar na VPS, a app não arranca, em vez de
     # assumir "dev" e usar as chaves de exemplo (revisão de segurança S0, passo 3).
     ambiente: Literal["dev", "staging", "producao"]
     database_url: str = "postgresql+asyncpg://kixi:kixi@localhost:5432/kixi"
+    # Pool por processo do Uvicorn (RNF-03): fixo, para não abrir e fechar ligações sob carga.
+    # workers × (pool + extra) tem de caber no max_connections do Postgres.
+    db_pool_size: int = 10
+    db_max_overflow: int = 5
     redis_url: str = "redis://localhost:6379/0"
     s3_endpoint: str = "http://localhost:9000"
     s3_bucket: str = "kixi-ficheiros"
@@ -90,8 +102,15 @@ class Settings(BaseSettings):
     # Ligações nos avisos aos operadores (RF-NOT): só o id, nunca dados pessoais.
     url_backoffice: str = "http://localhost:8082"
     url_portal_banco: str = "http://localhost:8081"
-    # Push (RF-NOT-02): só existe `nenhum` até haver credenciais do FCM (a confirmar).
-    push_driver: Literal["nenhum"] = "nenhum"
+    # Push (RF-NOT-02): FCM HTTP v1 com uma conta de serviço. Projeto Firebase e parecer do
+    # DPO a confirmar. Com `fcm` sem credenciais válidas, o push fica indisponível (como
+    # `nenhum`): as notificações push acabam `falhou` com `canal_indisponivel`.
+    push_driver: Literal["nenhum", "fcm"] = "nenhum"
+    fcm_projeto_id: str = ""  # KIXI_FCM_PROJETO_ID
+    # A chave JSON da conta de serviço (Vault), ou o caminho de um ficheiro com ela (ex.: um
+    # secret do Docker). Precisa só do papel "Firebase Cloud Messaging API Admin".
+    fcm_conta_servico: SecretStr | None = None  # KIXI_FCM_CONTA_SERVICO
+    fcm_conta_servico_ficheiro: str | None = None  # KIXI_FCM_CONTA_SERVICO_FICHEIRO
 
     cors_origens: list[str] = Field(default_factory=lambda: ["http://localhost:8080"])
     fuso_horario: str = "Africa/Luanda"

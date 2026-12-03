@@ -6,14 +6,15 @@ void main() {
   testWidgets('07: capacidade, filtros e cartões (RF-MKT-03 a 05)', (
     tester,
   ) async {
-    final (servidor, _) = await abrirApp(
+    await abrirApp(
       tester,
       papelComSessao: 'participante',
+      // Antes de abrir: o mercado fica em cache ao trocar de separador.
+      preparar: (s) => s.respostas['/kixikilas'] = (_) => json(200, [
+        kixikilaJson(),
+        kixikilaJson(id: 'k-2', compativel: false, motivo: 'excede_limite'),
+      ]),
     );
-    servidor.respostas['/kixikilas'] = (_) => json(200, [
-      kixikilaJson(),
-      kixikilaJson(id: 'k-2', compativel: false, motivo: 'excede_limite'),
-    ]);
     await tester.tap(find.text('Carteira').last);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Mercado').last);
@@ -41,8 +42,10 @@ void main() {
     final (servidor, _) = await abrirApp(
       tester,
       papelComSessao: 'participante',
+      // Antes de abrir: o mercado fica em cache ao trocar de separador.
+      preparar: (s) =>
+          s.respostas['/kixikilas'] = (_) => json(200, [kixikilaJson()]),
     );
-    servidor.respostas['/kixikilas'] = (_) => json(200, [kixikilaJson()]);
     servidor.respostas['/kixikilas/k-1'] = (_) => json(200, kixikilaJson());
     servidor.respostas['/kixikilas/k-1/candidaturas'] = (dados) => json(
       201,
@@ -89,8 +92,10 @@ void main() {
     final (servidor, _) = await abrirApp(
       tester,
       papelComSessao: 'participante',
+      // Antes de abrir: o mercado fica em cache ao trocar de separador.
+      preparar: (s) =>
+          s.respostas['/kixikilas'] = (_) => json(200, [kixikilaJson()]),
     );
-    servidor.respostas['/kixikilas'] = (_) => json(200, [kixikilaJson()]);
     servidor.respostas['/kixikilas/k-1'] = (_) => json(200, kixikilaJson());
     servidor.respostas['/kixikilas/k-1/candidaturas'] = (_) => json(422, {
       'code': 'fora_da_capacidade',
@@ -121,9 +126,11 @@ void main() {
     final (servidor, _) = await abrirApp(
       tester,
       papelComSessao: 'participante',
+      // Antes de abrir: o mercado fica em cache ao trocar de separador.
+      preparar: (s) =>
+          s.respostas['/kixikilas'] = (_) =>
+              json(200, [kixikilaJson(minha: 'c-9')]),
     );
-    servidor.respostas['/kixikilas'] = (_) =>
-        json(200, [kixikilaJson(minha: 'c-9')]);
     servidor.respostas['/kixikilas/k-1'] = (_) =>
         json(200, kixikilaJson(minha: 'c-9'));
     servidor.respostas['/candidaturas/c-9'] = (_) => json(204, null);

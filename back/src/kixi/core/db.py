@@ -1,5 +1,5 @@
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterable, Iterator
 from datetime import datetime
 from typing import Any, ClassVar
 
@@ -85,10 +85,29 @@ def _ao_comecar(session: Session, transaction: SessionTransaction, connection: C
     passar_contexto_a_bd(connection)
 
 
-engine = create_async_engine(get_settings().database_url, pool_pre_ping=True)
+_cfg = get_settings()
+engine = create_async_engine(
+    _cfg.database_url,
+    pool_pre_ping=True,
+    pool_size=_cfg.db_pool_size,
+    max_overflow=_cfg.db_max_overflow,
+    pool_recycle=1800,
+)
 SessionLocal = async_sessionmaker(engine, expire_on_commit=False, sync_session_class=SessaoKixi)
 
 
 async def get_session() -> AsyncIterator[AsyncSession]:
     async with SessionLocal() as session:
         yield session
+
+
+# O asyncpg recusa mais de 32.767 parâmetros por consulta: as listas IN grandes (20.000
+# contribuições num D−5, RNF-02) vão em blocos.
+BLOCO_IN = 5_000
+
+
+def em_blocos[T](itens: Iterable[T], tamanho: int = BLOCO_IN) -> Iterator[list[T]]:
+    """Os itens em listas de até `tamanho`, pela ordem (ordenados, se for um conjunto)."""
+    lista = sorted(itens) if isinstance(itens, set | frozenset) else list(itens)  # type: ignore[type-var]
+    for inicio in range(0, len(lista), tamanho):
+        yield lista[inicio : inicio + tamanho]

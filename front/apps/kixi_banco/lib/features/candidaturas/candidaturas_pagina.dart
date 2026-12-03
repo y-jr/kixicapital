@@ -8,17 +8,21 @@ final decididasProvider = NotifierProvider<_Filtro, bool>(_Filtro.new);
 
 class _Filtro extends Notifier<bool> {
   @override
-  bool build() => false;
+  bool build() {
+    ref.reiniciarComASessao();
+    return false;
+  }
 
   void escolher(bool decididas) => state = decididas;
 }
 
 final filaCandidaturasProvider =
-    FutureProvider.autoDispose<List<CandidaturaNaFila>>(
-      (ref) => ref
+    FutureProvider.autoDispose<List<CandidaturaNaFila>>((ref) {
+      ref.exigirSessao();
+      return ref
           .watch(candidaturasBancoProvider)
-          .fila(decididas: ref.watch(decididasProvider)),
-    );
+          .fila(decididas: ref.watch(decididasProvider));
+    });
 
 /// Mockup B05 · Candidaturas (RF-BKO-01, RF-CAN-04). Só o nome do cliente e o total do
 /// compromisso global, sem dizer em que bancos (RNF-13).

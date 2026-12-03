@@ -4,9 +4,10 @@ import 'package:go_router/go_router.dart';
 import 'package:kixi_core/kixi_core.dart';
 import 'package:kixi_ui/kixi_ui.dart';
 
-final ciclosProvider = FutureProvider.autoDispose<CiclosDoBanco>(
-  (ref) => ref.watch(ciclosBancoProvider).ciclos(),
-);
+final ciclosProvider = FutureProvider.autoDispose<CiclosDoBanco>((ref) {
+  ref.exigirSessao();
+  return ref.watch(ciclosBancoProvider).ciclos();
+});
 
 /// "dd/mm" das tabelas dos mockups.
 String diaMes(DateTime d) => formatarData(d).substring(0, 5);

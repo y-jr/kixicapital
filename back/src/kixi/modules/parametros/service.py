@@ -14,6 +14,7 @@ from kixi.modules.parametros.domain import (
     PARAMETROS_NOTIFICACOES_PADRAO,
     PARAMETROS_ORDEM_PADRAO,
     PARAMETROS_PADRAO,
+    PARAMETROS_RELATORIOS_PADRAO,
     PARAMETROS_TAXA_ANUAL_PADRAO,
     PARAMETROS_VALIDACAO_PADRAO,
     NivelMercado,
@@ -22,6 +23,7 @@ from kixi.modules.parametros.domain import (
     ParametrosLiquidacao,
     ParametrosNotificacoes,
     ParametrosOrdem,
+    ParametrosRelatorios,
     ParametrosTaxaAnual,
     ParametrosValidacao,
     feriados,
@@ -35,6 +37,7 @@ __all__ = [
     "ParametrosLiquidacao",
     "ParametrosNotificacoes",
     "ParametrosOrdem",
+    "ParametrosRelatorios",
     "ParametrosTaxaAnual",
     "ParametrosValidacao",
     "feriados_entre",
@@ -44,6 +47,7 @@ __all__ = [
     "parametros_liquidacao",
     "parametros_notificacoes",
     "parametros_ordem",
+    "parametros_relatorios",
     "parametros_taxa_anual",
     "parametros_validacao",
     "taxa_e_mandato_incoerentes",
@@ -105,3 +109,8 @@ def taxa_e_mandato_incoerentes() -> list[str]:
     return verificar_taxa_e_mandato(
         parametros_financeiros(), parametros_ordem(), parametros_taxa_anual()
     )
+
+
+def parametros_relatorios() -> ParametrosRelatorios:
+    # TODO(RF-BKO-03): ler a versão em vigor da tabela `parametro` quando houver a API.
+    return PARAMETROS_RELATORIOS_PADRAO

@@ -1,0 +1,179 @@
+# Proxy reverso da VPS (secção 8; pendentes da secção 6 do docs/contexto-desenvolvimento.md).
+# Porquê o Caddy e não o nginx: docs/adr/0003-proxy-caddy.md.
+#
+# Variáveis (sem segredos, vêm do infra/.env):
+#   KIXI_DOMINIO_API, KIXI_DOMINIO_APP, KIXI_DOMINIO_BANCO, KIXI_DOMINIO_BACKOFFICE
+#   KIXI_ACME_EMAIL     contacto do Let's Encrypt (caixa da equipa, não pessoal)
+#   KIXI_TLS            "" na VPS (ACME automático); "internal" na CI e no portátil
+#
+# Os builds web do Flutter estão em /srv/web/<app> (montados só de leitura). Têm de ser
+# feitos com `flutter build web --release --no-web-resources-cdn`: o CanvasKit e as fontes são
+# servidos daqui, não do gstatic.com, por isso a CSP não abre nenhuma origem externa.
+{
+	email {$KIXI_ACME_EMAIL:ops@invalid}
+	admin off
+	servers {
+		protocols h1 h2 h3
+		timeouts {
+			read_header 10s
+			read_body 30s
+			write 60s
+			idle 2m
+		}
+		# Contra cabeçalhos gigantes (slowloris / abuso).
+		max_header_size 16KB
+	}
+	log {
+		output stdout
+		# Logs de acesso em JSON, sem query string nem cabeçalhos de autenticação (RNF-13).
+		format filter {
+			wrap json
+			fields {
+				request>uri regexp \?.*$ ?[omitido]
+				request>headers>Authorization delete
+				request>headers>Cookie delete
+				request>headers>Idempotency-Key delete
+				resp_headers>Set-Cookie delete
+			}
+		}
+	}
+}
+
+# --- Fragmentos ----------------------------------------------------------------------------
+
+(tls_kixi) {
+	tls {$KIXI_TLS} {
+		protocols tls1.2 tls1.3
+	}
+}
+
+(cabecalhos_comuns) {
+	header {
+		# 1 ano; `preload` só depois de confirmar que todos os subdomínios têm HTTPS.
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		X-Frame-Options "DENY"
+		Cross-Origin-Opener-Policy "same-origin"
+		Cross-Origin-Resource-Policy "same-origin"
+		Permissions-Policy "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=(), interest-cohort=()"
+		-Server
+		-Via
+	}
+}
+
+# Compressão do JSON da API (TC-23/TC-24: o mercado passa de 101 KB para ~14 KB), EXCETO nas
+# rotas de autenticação: mitigação do BREACH (compressão + TLS + segredo na resposta + texto
+# do atacante refletido). Os tokens, os desafios 2FA e os códigos só saem em /auth/*, por isso
+# essas respostas nunca são comprimidas. Uma rota nova que devolva segredos tem de entrar aqui.
+(comprimir_api) {
+	@comprimir_api not path /api/v1/auth /api/v1/auth/*
+	encode @comprimir_api zstd gzip
+}
+
+# Ligação ao Uvicorn. O keepalive das ligações inativas (30 s) tem de ser MENOR do que o
+# --timeout-keep-alive do Uvicorn (KIXI_WEB_KEEPALIVE, 75 s, back/Dockerfile): senão o Caddy
+# reutiliza uma ligação que o Uvicorn já fechou e o cliente recebe um 502.
+(upstream_api) {
+	reverse_proxy api:8000 {
+		# O Caddy é a borda: não confia em X-Forwarded-For do cliente (sem trusted_proxies) e
+		# põe o IP real. O Uvicorn só confia neste proxy (FORWARDED_ALLOW_IPS = IP do Caddy).
+		health_uri /health
+		health_interval 15s
+		transport http {
+			dial_timeout 5s
+			response_header_timeout 60s
+			keepalive 30s
+		}
+	}
+}
+
+# API: JSON apenas. Nada de documentação interativa na VPS (o /docs carrega scripts de uma CDN
+# e expõe o contrato completo); a CI e o pentest usam o openapi.json do contentor.
+(api) {
+	import cabecalhos_comuns
+	header {
+		Content-Security-Policy "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+		# Diferido (>) para substituir o da API em vez de o duplicar.
+		>Cache-Control "no-store"
+	}
+	@docs path /docs /docs/* /redoc /redoc/* /openapi.json
+	respond @docs 404
+
+	# Limite do corpo: a API só recebe JSON pequeno (sem uploads; os ficheiros bancários vão
+	# pelo gateway). Um corpo maior é recusado com 413 antes de chegar ao Uvicorn.
+	request_body {
+		max_size 256KB
+	}
+	import comprimir_api
+	import upstream_api
+}
+
+# Apps web Flutter. CSP restritiva:
+# - script-src 'self' 'wasm-unsafe-eval': o CanvasKit/skwasm compila WebAssembly; sem
+#   'unsafe-eval' nem scripts inline (o index.html só tem <script src=flutter_bootstrap.js>);
+# - style-src 'unsafe-inline': o motor do Flutter 3.47.5 injeta 2 <style> (verificado com
+#   infra/ci/verificar-csp.mjs: com style-src 'self' há 2 violações). Os scripts continuam
+#   fechados. Alternativa: os hashes sha256 desses <style>, mas mudam com o motor do Flutter;
+# - connect-src: a própria origem (wasm, fontes, AssetManifest) e a API;
+# - worker-src blob:: o skwasm usa workers;
+# - COEP require-corp: isolamento entre origens (Spectre); tudo vem da própria origem e a API
+#   é chamada em modo CORS, por isso nada fica bloqueado (verificado no Chromium).
+(web_flutter) {
+	import cabecalhos_comuns
+	header {
+		Cross-Origin-Embedder-Policy "require-corp"
+		Content-Security-Policy "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https://{$KIXI_DOMINIO_API}; worker-src 'self' blob:; manifest-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'none'; object-src 'none'; upgrade-insecure-requests"
+	}
+	request_body {
+		max_size 16KB
+	}
+	# A API também responde na mesma origem (/api/...), para a app poder usar a sua origem
+	# sem CORS quando o kixi_core o permitir (ver docs/operacao/vps.md).
+	handle /api/* {
+		request_body {
+			max_size 256KB
+		}
+		import comprimir_api
+		import upstream_api
+	}
+	handle {
+		encode zstd gzip
+		# Cache (TC-24, RNF-16). O build do Flutter não tem nomes com hash, por isso o que muda
+		# com cada versão (index.html, flutter_bootstrap.js, flutter.js, main.dart.js, manifestos
+		# e o CanvasKit, que tem de bater certo com o motor do main.dart.js) é `no-cache`: o
+		# browser guarda-o e revalida por ETag (304, sem corpo). Fontes e imagens mudam raramente:
+		# 1 dia. Cache longa (immutable) só quando o build tiver nomes com hash.
+		@estaticos path /assets/fonts/* /assets/packages/* /assets/assets/* /icons/* /favicon.png
+		@revalidar not path /assets/fonts/* /assets/packages/* /assets/assets/* /icons/* /favicon.png
+		header @estaticos Cache-Control "public, max-age=86400"
+		header @revalidar Cache-Control "no-cache"
+		try_files {path} /index.html
+		file_server
+	}
+}
+
+# --- Sítios --------------------------------------------------------------------------------
+
+{$KIXI_DOMINIO_API} {
+	import tls_kixi
+	import api
+}
+
+{$KIXI_DOMINIO_APP} {
+	import tls_kixi
+	root * /srv/web/kixi_app
+	import web_flutter
+}
+
+{$KIXI_DOMINIO_BANCO} {
+	import tls_kixi
+	root * /srv/web/kixi_banco
+	import web_flutter
+}
+
+{$KIXI_DOMINIO_BACKOFFICE} {
+	import tls_kixi
+	root * /srv/web/kixi_backoffice
+	import web_flutter
+}

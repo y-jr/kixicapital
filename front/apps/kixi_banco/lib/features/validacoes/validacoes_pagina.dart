@@ -11,17 +11,21 @@ final filtroValidacoesProvider = NotifierProvider<_Filtro, EstadoValidacao?>(
 
 class _Filtro extends Notifier<EstadoValidacao?> {
   @override
-  EstadoValidacao? build() => EstadoValidacao.pendente;
+  EstadoValidacao? build() {
+    ref.reiniciarComASessao();
+    return EstadoValidacao.pendente;
+  }
 
   void escolher(EstadoValidacao? estado) => state = estado;
 }
 
 final filaValidacoesProvider =
-    FutureProvider.autoDispose<List<ValidacaoNaFila>>(
-      (ref) => ref
+    FutureProvider.autoDispose<List<ValidacaoNaFila>>((ref) {
+      ref.exigirSessao();
+      return ref
           .watch(validacaoProvider)
-          .fila(estado: ref.watch(filtroValidacoesProvider)),
-    );
+          .fila(estado: ref.watch(filtroValidacoesProvider));
+    });
 
 /// Mockup B03 · Validações de clientes (RF-BKO-01). BI e conta mascarados; os dados
 /// completos só no detalhe (B04), que fica na auditoria.

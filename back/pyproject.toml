@@ -42,6 +42,12 @@ dev = [
     "mypy>=1.11",
     "bandit>=1.7",
     "pip-audit>=2.7",
+    "pytest-cov>=6.0",  # cobertura (RNF-18)
+]
+# Teste de carga TC-23 (RNF-01/03): `pip install -e ".[carga]"`. À parte do dev porque o
+# Locust traz o gevent (monkey-patching) e não é preciso na CI dos PR.
+carga = [
+    "locust>=2.37",
 ]
 
 [build-system]
@@ -56,11 +62,13 @@ testpaths = ["tests"]
 pythonpath = ["src"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
-# `pytest -q` corre só os testes rápidos; os de integração (Docker) correm com `-m integration`.
-addopts = ["-m", "not integration"]
+# `pytest -q` corre só os testes rápidos; os de integração (Docker) correm com `-m integration`
+# e os de desempenho (Docker, minutos) só com `-m desempenho`.
+addopts = ["-m", "not integration and not desempenho"]
 markers = [
     "integration: precisa de PostgreSQL/Redis (Testcontainers)",
     "ciclo: ciclo completo simulado com relógio controlado",
+    "desempenho: carga de RNF (Testcontainers, minutos); só com `-m desempenho`",
 ]
 
 [tool.ruff]
@@ -103,6 +111,7 @@ source_modules = [
     "kixi.modules.parametros.domain",
     "kixi.modules.faturacao.domain",
     "kixi.modules.notificacoes.domain",
+    "kixi.modules.relatorios.domain",
 ]
 forbidden_modules = ["fastapi", "sqlalchemy", "celery", "redis"]
 

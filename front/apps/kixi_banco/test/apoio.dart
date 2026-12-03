@@ -86,6 +86,8 @@ Future<(ServidorFalso, ArmazenamentoSessaoEmMemoria)> abrir(
     ..httpClientAdapter = servidor;
   await tester.pumpWidget(
     ProviderScope(
+      // A mesma política de novas tentativas das apps (sem repetir 4xx).
+      retry: novaTentativa,
       overrides: [
         sessaoProvider.overrideWithValue(sessao),
         clienteApiProvider.overrideWithValue(

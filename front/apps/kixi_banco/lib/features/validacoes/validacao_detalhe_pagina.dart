@@ -7,9 +7,10 @@ import 'package:kixi_ui/kixi_ui.dart';
 import 'validacoes_pagina.dart';
 
 final detalheValidacaoProvider = FutureProvider.autoDispose
-    .family<ValidacaoDetalhe, String>(
-      (ref, id) => ref.watch(validacaoProvider).detalhe(id),
-    );
+    .family<ValidacaoDetalhe, String>((ref, id) {
+      ref.exigirSessao();
+      return ref.watch(validacaoProvider).detalhe(id);
+    });
 
 const _nomesNivel = {
   'terciario': 'Terciário',

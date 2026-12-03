@@ -4,9 +4,10 @@ import 'package:go_router/go_router.dart';
 import 'package:kixi_core/kixi_core.dart';
 import 'package:kixi_ui/kixi_ui.dart';
 
-final taxasProvider = FutureProvider.autoDispose<List<ComprovativoTaxa>>(
-  (ref) => ref.watch(carteiraProvider).taxas(),
-);
+final taxasProvider = FutureProvider.autoDispose<List<ComprovativoTaxa>>((ref) {
+  ref.exigirSessao();
+  return ref.watch(carteiraProvider).taxas();
+});
 
 /// RF-FAT-02 · Comprovativos da taxa anual (sem mockup próprio; abre-se da carteira). É o
 /// comprovativo do débito, não a fatura certificada (fora do MVP).

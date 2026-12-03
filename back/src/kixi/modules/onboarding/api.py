@@ -11,10 +11,9 @@ from pydantic import BaseModel, Field
 from redis.asyncio import Redis
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from kixi.core.cifra import hash_pesquisa
-from kixi.core.contexto import contexto_atual
 from kixi.core.db import get_session
 from kixi.core.excecoes import ErroNegocio
+from kixi.core.rede import chave_ip_do_pedido
 from kixi.core.redis_cliente import get_redis, limitar
 from kixi.core.security import Papel, exige_papel
 from kixi.modules.auditoria.service import registar_evento
@@ -23,6 +22,7 @@ from kixi.modules.onboarding import service
 from kixi.modules.onboarding.models import ValidacaoBancaria
 from kixi.modules.parametros.service import (
     NivelMercado,
+    parametros_autenticacao,
     parametros_financeiros,
     parametros_validacao,
 )
@@ -55,8 +55,7 @@ async def listar_bancos(
 ) -> list[BancoPublico]:
     """Bancos ativos para o registo (ecrã 05). Público e só com dados públicos. Caminho
     novo (não está na secção 11). Limitado por IP (RNF-09) e guardável em cache 5 min."""
-    contexto = contexto_atual()
-    ip = hash_pesquisa(contexto.ip if contexto and contexto.ip else "?", "ip")[:32]
+    ip = chave_ip_do_pedido(parametros_autenticacao().ip_prefixo_v6)
     await limitar(redis, f"bancos:{ip}", 60, 60)
     resposta.headers["Cache-Control"] = "public, max-age=300"
     return [

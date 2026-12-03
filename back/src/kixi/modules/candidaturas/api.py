@@ -128,11 +128,19 @@ async def candidatar(
     redis: RedisDep,
 ) -> Candidatura:
     """RF-CAN-01/02/03 (ecrãs 09, 10 e 17): verifica o compromisso global e reserva vaga e
-    capacidade numa transação com bloqueios (TC-05, TC-06). Idempotente (RNF-11)."""
+    capacidade numa transação com bloqueios (TC-05, TC-06). Idempotente (RNF-11): uma
+    repetição devolve a candidatura original sem gastar a quota do limite."""
+    utilizador_id = uuid.UUID(user["sub"])
+    repetida = await service.candidatura_repetida(
+        session, utilizador_id=utilizador_id, kixikila_id=kixikila_id, chave_idempotencia=chave
+    )
+    if repetida is not None:
+        [candidatura] = await _candidaturas(session, [repetida])
+        return candidatura
     await _limitar(redis, user["sub"])
     participacao = await service.candidatar(
         session,
-        utilizador_id=uuid.UUID(user["sub"]),
+        utilizador_id=utilizador_id,
         kixikila_id=kixikila_id,
         preferencias=pedido.preferencias,
         chave_idempotencia=chave,

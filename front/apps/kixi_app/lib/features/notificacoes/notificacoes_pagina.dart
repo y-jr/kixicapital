@@ -5,9 +5,10 @@ import 'package:kixi_core/kixi_core.dart';
 import 'package:kixi_ui/kixi_ui.dart';
 
 /// O número do sino (barra da app).
-final naoLidasProvider = FutureProvider.autoDispose<int>(
-  (ref) => ref.watch(notificacoesProvider).naoLidas(),
-);
+final naoLidasProvider = FutureProvider.autoDispose<int>((ref) {
+  ref.exigirSessao();
+  return ref.watch(notificacoesProvider).naoLidas();
+});
 
 /// O sino com as não lidas, na barra do `KixiShell`.
 class SinoNotificacoes extends ConsumerWidget {

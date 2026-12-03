@@ -6,9 +6,10 @@ import 'package:kixi_ui/kixi_ui.dart';
 
 import '../../router.dart' show podeAbrir;
 
-final painelAdminProvider = FutureProvider.autoDispose<PainelAdmin>(
-  (ref) => ref.watch(liquidacaoProvider).painel(),
-);
+final painelAdminProvider = FutureProvider.autoDispose<PainelAdmin>((ref) {
+  ref.exigirSessao();
+  return ref.watch(liquidacaoProvider).painel();
+});
 
 /// Mockup O01 · Painel de operações (RF-BKO-04, RF-BKO-05): lotes por aprovar, exceções
 /// por resolver, estado do balancete, cabeças pagas no mês e nos últimos 6 meses, e as

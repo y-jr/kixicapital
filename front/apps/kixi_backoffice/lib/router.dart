@@ -15,6 +15,7 @@ import 'features/lotes/lotes_pagina.dart';
 import 'features/painel/painel_pagina.dart';
 import 'features/parametros/parametros_pagina.dart';
 import 'features/razao/razao_pagina.dart';
+import 'features/relatorios/relatorios_pagina.dart';
 
 /// Todos os destinos do Backoffice; cada papel vê só os seus ([destinosDe]).
 const destinos = [
@@ -44,6 +45,11 @@ const destinos = [
     icone: Icons.account_balance_outlined,
   ),
   KixiDestino(
+    caminho: '/relatorios',
+    rotulo: 'Relatórios',
+    icone: Icons.summarize_outlined,
+  ),
+  KixiDestino(
     caminho: '/auditoria',
     rotulo: 'Auditoria',
     icone: Icons.policy_outlined,
@@ -58,8 +64,14 @@ const destinos = [
 /// O menu de cada papel (secção 3). A API recusa o resto de qualquer forma (403); aqui só
 /// se esconde o que o papel não usa.
 const _caminhosPorPapel = {
-  Papel.kixiOperador: {'/painel', '/kixikilas', '/parametros'},
-  Papel.kixiFinanceiro: {'/painel', '/lotes', '/excecoes', '/razao'},
+  Papel.kixiOperador: {'/painel', '/kixikilas', '/relatorios', '/parametros'},
+  Papel.kixiFinanceiro: {
+    '/painel',
+    '/lotes',
+    '/excecoes',
+    '/razao',
+    '/relatorios',
+  },
   Papel.kixiCompliance: {'/painel', '/razao', '/auditoria'},
 };
 
@@ -171,6 +183,11 @@ final routerProvider = Provider<GoRouter>((ref) {
           ),
           GoRoute(path: '/excecoes', builder: (_, _) => const ExcecoesPagina()),
           GoRoute(path: '/razao', builder: (_, _) => const RazaoPagina()),
+          // RF-BKO-05: Operador e Financeiro (a API recusa os outros papéis).
+          GoRoute(
+            path: '/relatorios',
+            builder: (_, _) => const RelatoriosPagina(),
+          ),
           GoRoute(
             path: '/auditoria',
             builder: (_, _) => const AuditoriaPagina(),

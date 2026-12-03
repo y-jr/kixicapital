@@ -261,8 +261,10 @@ void main() {
     final (servidor, _) = await abrirApp(
       tester,
       papelComSessao: 'participante',
+      // Antes de abrir: o mercado fica em cache ao trocar de separador.
+      preparar: (s) =>
+          s.respostas['/kixikilas'] = (_) => json(200, [kixikilaJson()]),
     );
-    servidor.respostas['/kixikilas'] = (_) => json(200, [kixikilaJson()]);
     servidor.respostas['/kixikilas/k-1'] = (_) => json(200, kixikilaJson());
     servidor.respostas['/kixikilas/k-1/candidaturas'] = (_) =>
         json(403, {'code': 'taxa_anual_em_atraso', 'status': 403});
@@ -286,13 +288,14 @@ void main() {
   });
 
   testWidgets('mercado: o motivo de bloqueio da taxa anual', (tester) async {
-    final (servidor, _) = await abrirApp(
+    await abrirApp(
       tester,
       papelComSessao: 'participante',
+      // Antes de abrir: o mercado fica em cache ao trocar de separador.
+      preparar: (s) => s.respostas['/kixikilas'] = (_) => json(200, [
+        kixikilaJson(compativel: false, motivo: 'taxa_anual_em_atraso'),
+      ]),
     );
-    servidor.respostas['/kixikilas'] = (_) => json(200, [
-      kixikilaJson(compativel: false, motivo: 'taxa_anual_em_atraso'),
-    ]);
     await irPara(tester, 'Carteira');
     await irPara(tester, 'Mercado');
     await tester.tap(find.textContaining('Todas'));

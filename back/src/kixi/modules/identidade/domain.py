@@ -59,3 +59,11 @@ def validar_palavra_passe(palavra_passe: str, minimo: int, maximo: int, *proibid
         )
     if palavra_passe.strip().lower() in {p.lower() for p in proibidos if p}:
         raise ErroNegocio("palavra_passe_fraca", "A palavra-passe não pode ser um dado da conta.")
+
+
+def atraso_progressivo(falhas: int, base_ms: int, maximo_ms: int) -> float:
+    """RNF-09: segundos de espera depois da `falhas`-ésima falha do mesmo par (conta, IP).
+    A 1.ª não espera; a partir da 2.ª, base × 2^(n−2), até ao teto."""
+    if falhas < 2 or base_ms <= 0:
+        return 0.0
+    return min(base_ms * 2 ** min(falhas - 2, 16), maximo_ms) / 1000

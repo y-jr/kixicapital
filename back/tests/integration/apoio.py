@@ -2,8 +2,9 @@
 
 import re
 import uuid
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import httpx
 
@@ -11,6 +12,11 @@ from kixi.core.db import uuid7
 from kixi.modules.notificacoes.service import MensageiroMemoria
 
 PALAVRA_PASSE = "kixikila-segura-2026"
+
+
+def hoje_luanda() -> date:
+    """O dia em Angola, como a API (perto da meia-noite, o dia do sistema pode ser outro)."""
+    return datetime.now(ZoneInfo("Africa/Luanda")).date()
 
 
 def pedido_registo(banco: uuid.UUID, /, **alteracoes: Any) -> dict[str, Any]:
@@ -150,7 +156,7 @@ def _primeiro_dia_depois(dia: date) -> date:
 
 
 def kixikila_nova(banco_id: uuid.UUID, **alteracoes: Any) -> dict[str, Any]:
-    hoje = date.today()
+    hoje = hoje_luanda()
     dados = {
         "banco_criador_id": str(banco_id),
         "nivel": "terciario",

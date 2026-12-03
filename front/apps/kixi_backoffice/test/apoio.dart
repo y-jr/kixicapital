@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:kixi_backoffice/app.dart';
@@ -115,17 +116,22 @@ Future<(ServidorFalso, ArmazenamentoSessaoEmMemoria)> abrir(
   Map<String, ResponseBody Function()> respostas = const {},
   // Com sessão, a página onde o teste começa (o Backoffice abre no painel, O01).
   String em = '/kixikilas',
+  // Um servidor já criado (quando as respostas precisam de ver os pedidos).
+  ServidorFalso? servidor,
+  List<Override> overrides = const [],
 }) async {
   tester.view.physicalSize = tamanho;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
-  final servidor = ServidorFalso()..respostas.addAll(respostas);
+  servidor = (servidor ?? ServidorFalso())..respostas.addAll(respostas);
   final sessao = ArmazenamentoSessaoEmMemoria();
   if (papel != null) await sessao.guardar(acesso: tokenDe(papel), refresh: 'r');
   final dio = Dio(BaseOptions(baseUrl: 'http://api.test/api/v1'))
     ..httpClientAdapter = servidor;
   await tester.pumpWidget(
     ProviderScope(
+      // A mesma política de novas tentativas das apps (sem repetir 4xx).
+      retry: novaTentativa,
       overrides: [
         sessaoProvider.overrideWithValue(sessao),
         clienteApiProvider.overrideWithValue(
@@ -135,6 +141,7 @@ Future<(ServidorFalso, ArmazenamentoSessaoEmMemoria)> abrir(
             dio: dio,
           ),
         ),
+        ...overrides,
       ],
       child: const KixiBackofficeApp(),
     ),

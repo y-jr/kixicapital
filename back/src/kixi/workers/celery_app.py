@@ -22,7 +22,7 @@ celery_app = Celery(
     "kixi",
     broker=settings.redis_url,
     backend=settings.redis_url,
-    include=["kixi.workers.tarefas", "kixi.workers.notificacoes"],
+    include=["kixi.workers.tarefas", "kixi.workers.notificacoes", "kixi.workers.identidade"],
 )
 celery_app.conf.update(
     timezone=settings.fuso_horario,
@@ -77,6 +77,11 @@ celery_app.conf.beat_schedule = {
     "retencao-de-notificacoes": {
         "task": "kixi.notificacoes.retencao",
         "schedule": crontab(hour=3, minute=15),
+    },
+    # RNF-13: registos pendentes com mais de 24 h. De hora a hora; a confirmar.
+    "limpar-registos-pendentes": {
+        "task": "kixi.identidade.limpar_registos_pendentes",
+        "schedule": crontab(minute=20),
     },
     # TC-14: alerta em menos de 5 minutos.
     "verificar-equilibrio": {

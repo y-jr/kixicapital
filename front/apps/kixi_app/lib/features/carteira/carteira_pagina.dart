@@ -4,9 +4,10 @@ import 'package:go_router/go_router.dart';
 import 'package:kixi_core/kixi_core.dart';
 import 'package:kixi_ui/kixi_ui.dart';
 
-final resumoCarteiraProvider = FutureProvider.autoDispose<Carteira>(
-  (ref) => ref.watch(carteiraProvider).carteira(),
-);
+final resumoCarteiraProvider = FutureProvider.autoDispose<Carteira>((ref) {
+  ref.exigirSessao();
+  return ref.watch(carteiraProvider).carteira();
+});
 
 /// "150.000,00" (sem o "Kz", nas listas dos mockups).
 String _kz(int centimos) => formatarKz(centimos).replaceAll(' Kz', '');
@@ -546,9 +547,12 @@ class _LinhaMovimento extends StatelessWidget {
   }
 }
 
-final _proximosProvider = FutureProvider.autoDispose<List<Proximo>>(
-  (ref) async => (await ref.watch(carteiraProvider).movimentos()).proximos,
-);
+final _proximosProvider = FutureProvider.autoDispose<List<Proximo>>((
+  ref,
+) async {
+  ref.exigirSessao();
+  return (await ref.watch(carteiraProvider).movimentos()).proximos;
+});
 
 /// "Próximos movimentos" (ecrã 20): o débito no D−5 e o recebimento no D0.
 class ProximosMovimentos extends ConsumerWidget {

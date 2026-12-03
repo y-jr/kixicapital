@@ -10,16 +10,20 @@ final dataBalanceteProvider = NotifierProvider<DataBalancete, DateTime?>(
 
 class DataBalancete extends Notifier<DateTime?> {
   @override
-  DateTime? build() => null;
+  DateTime? build() {
+    ref.reiniciarComASessao();
+    return null;
+  }
 
   void escolher(DateTime data) => state = DateUtils.dateOnly(data);
 }
 
-final balanceteProvider = FutureProvider.autoDispose<Balancete>(
-  (ref) => ref
+final balanceteProvider = FutureProvider.autoDispose<Balancete>((ref) {
+  ref.exigirSessao();
+  return ref
       .watch(liquidacaoProvider)
-      .balancete(data: ref.watch(dataBalanceteProvider)),
-);
+      .balancete(data: ref.watch(dataBalanceteProvider));
+});
 
 /// As verificações do RF-RAZ-05, pelos códigos da API.
 const _verificacoes = {

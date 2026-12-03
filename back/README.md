@@ -8,7 +8,8 @@ Um só código, três processos — `kixi-api`, `kixi-worker`, `kixi-scheduler` 
 
 ```bash
 python -m venv .venv
-.venv/Scripts/python -m pip install -e ".[dev,gateway]"
+.venv/Scripts/python -m pip install --require-hashes -r requirements/dev.txt -r requirements/build.txt
+.venv/Scripts/python -m pip install --no-deps --no-build-isolation -e .
 cp .env.example .env
 docker compose -f ../docker-compose.yml up -d postgres redis minio
 .venv/Scripts/alembic upgrade head
@@ -16,6 +17,24 @@ docker compose -f ../docker-compose.yml up -d postgres redis minio
 ```
 
 API em http://localhost:8000/docs.
+
+## Dependências (locks com hashes)
+
+O `pyproject.toml` declara intervalos; o que se instala na CI e nas imagens é sempre um lock de
+`requirements/`, com `pip install --require-hashes` (revisão de segurança S6, M4):
+
+| Lock | Onde |
+| --- | --- |
+| `requirements/dev.txt` | CI e desenvolvimento (base + `dev` + `gateway`) |
+| `requirements/app.txt` | imagem `app` (api, worker, scheduler) |
+| `requirements/gateway.txt` | imagem `gateway` |
+| `requirements/build.txt` | hatchling e editables, para instalar o projeto sem isolamento de build |
+
+Para mudar uma dependência: editar o `pyproject.toml` e correr, a partir da raiz,
+`back/requirements/atualizar.sh` (só precisa de Docker; mantém as versões já fixadas).
+Para subir versões: `--upgrade` (tudo) ou `--upgrade-package <nome>`. Depois: testes,
+`pip-audit --require-hashes --disable-pip -r back/requirements/app.txt` (e `gateway.txt`) e o
+workflow `seguranca` (Trivy). Fazer commit dos 4 locks juntos.
 
 ## Qualidade
 

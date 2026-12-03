@@ -10,7 +10,10 @@ final filtroLotesProvider =
 
 class FiltroLotes extends Notifier<(EstadoLote?, TipoLote?)> {
   @override
-  (EstadoLote?, TipoLote?) build() => (EstadoLote.gerado, null);
+  (EstadoLote?, TipoLote?) build() {
+    ref.reiniciarComASessao();
+    return (EstadoLote.gerado, null);
+  }
 
   void estado(EstadoLote? estado) => state = (estado, state.$2);
 
@@ -18,6 +21,7 @@ class FiltroLotes extends Notifier<(EstadoLote?, TipoLote?)> {
 }
 
 final lotesProvider = FutureProvider.autoDispose<List<LoteResumo>>((ref) {
+  ref.exigirSessao();
   final (estado, tipo) = ref.watch(filtroLotesProvider);
   return ref.watch(liquidacaoProvider).lotes(estado: estado, tipo: tipo);
 });
