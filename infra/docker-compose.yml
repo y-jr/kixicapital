@@ -13,13 +13,17 @@
 #   (sem saída para a internet; sub-rede fixa, a única aceite pelo pg_hba), `saida_app` (SMS,
 #   e-mail: api e worker), `saida_proxy` (ACME: só o Caddy), `saida_bd` (S3 dos backups: só
 #   postgres, backup e restauro), `gateway` (sem saída), `banco` (só o gateway),
-#   `observabilidade` (sem saída: Prometheus e os alvos que ele lê), `saida_alertas` (só o
-#   Alertmanager) e `saida_sondas` (só o blackbox). A app não alcança o banco; o gateway não
-#   alcança o Postgres; o Prometheus não alcança o Postgres (só o exporter, que está na
-#   `interna`).
+#   `observabilidade_nucleo` (sem saída: Prometheus, Alertmanager, Grafana, Loki e Alloy),
+#   `metricas_alvos` (sem saída: o Prometheus e o que ele lê: Caddy :9180, worker :9101,
+#   postgres_exporter, node_exporter, blackbox; o Prometheus não escuta aqui),
+#   `saida_alertas` (só o Alertmanager) e `saida_sondas` (só o blackbox). A app não alcança o
+#   banco; o gateway não alcança o Postgres; o Prometheus não alcança o Postgres (só o
+#   exporter, que está na `interna`); o Caddy e o worker não alcançam o Loki, o
+#   Alertmanager, o Grafana, o Alloy nem a API do Prometheus.
 #
 # Observabilidade (RNF-14): `docker compose --profile observabilidade up -d` acrescenta
-# Prometheus, Alertmanager, postgres_exporter e blackbox_exporter (docs/operacao/vps.md).
+# Prometheus, Alertmanager, postgres_exporter, blackbox_exporter, node_exporter, Loki, Alloy e
+# Grafana (docs/operacao/vps.md).
 #
 # Gateway bancário: a secção 9.4 pede-o numa VM separada, sem entrada a partir da internet.
 # Aqui fica no perfil `gateway` para staging; em produção tem de ir para outra VM, com Redis e
@@ -51,9 +55,17 @@ x-app: &app
     # (revisão pós-S6, A1).
     KIXI_CORS_ORIGENS: '["https://${KIXI_DOMINIO_APP}","https://${KIXI_DOMINIO_BANCO}","https://${KIXI_DOMINIO_BACKOFFICE}"]'
     TZ: Africa/Luanda
+  # Logs no journal do host (driver journald; `docker logs` continua a funcionar). O Docker
+  # grava as etiquetas listadas em `labels` como campos de cada entrada
+  # (COM_DOCKER_COMPOSE_PROJECT, COM_DOCKER_COMPOSE_SERVICE), que o Alloy usa para filtrar o
+  # projeto e etiquetar o serviço, lendo só o journal (config.alloy). Tamanho e retenção: os
+  # do journald do host (SystemMaxUse; docs/operacao/vps.md). KIXI_DRIVER_LOGS=json-file só
+  # para ensaios num Docker sem journald (Docker Desktop): aí não há recolha para o Loki.
   logging: &logs
-    driver: json-file
-    options: {max-size: "20m", max-file: "5"}
+    driver: ${KIXI_DRIVER_LOGS:-journald}
+    options:
+      labels: "com.docker.compose.project,com.docker.compose.service"
+      tag: "{{.Name}}"  # SYSLOG_IDENTIFIER = nome do contentor (journalctl -t kixi-api-1)
 
 services:
   caddy:
@@ -79,8 +91,8 @@ services:
     networks:
       borda: {ipv4_address: 172.30.10.2}
       saida_proxy: {}  # ACME (Let's Encrypt); não partilha rede com o Postgres
-      # Métricas em :9180, só para pedidos desta sub-rede (Caddyfile); sem `ports:`.
-      observabilidade: {}
+      # Métricas em :9180, só para pedidos do IP do Prometheus (Caddyfile); sem `ports:`.
+      metricas_alvos: {}
     depends_on: [api]
     logging: *logs
 
@@ -103,7 +115,7 @@ services:
       redis: {condition: service_healthy}
     networks: [borda, interna, saida_app]
 
-  # Uma só instância: tem IP fixo na rede `observabilidade` (as métricas só escutam aí).
+  # Uma só instância: tem IP fixo na rede `metricas_alvos` (as métricas só escutam aí).
   # Para mais capacidade, subir a concorrência do pool, não `--scale`.
   worker:
     <<: *app
@@ -116,7 +128,7 @@ services:
     environment:
       <<: *app_env
       # Métricas de negócio (RNF-14) em :9101/metrics para o Prometheus, sem `ports:` e só no
-      # IP da rede `observabilidade` (não nas redes `interna` nem `saida_app`; revisão B4).
+      # IP da rede `metricas_alvos` (não nas redes `interna` nem `saida_app`; revisão B4).
       # Pool prefork: os processos filhos escrevem em PROMETHEUS_MULTIPROC_DIR (no tmpfs /tmp,
       # vazio a cada arranque) e o processo principal soma-os (kixi/workers/metricas.py).
       KIXI_METRICAS_ENDERECO: 172.30.30.20
@@ -128,7 +140,7 @@ services:
     networks:
       interna: {}
       saida_app: {}
-      observabilidade: {ipv4_address: 172.30.30.20}  # = KIXI_METRICAS_ENDERECO
+      metricas_alvos: {ipv4_address: 172.30.30.20}  # = KIXI_METRICAS_ENDERECO
 
   # Uma só instância (secção 9.1). Não escalar.
   scheduler:
@@ -235,6 +247,9 @@ services:
     volumes:
       - ${KIXI_VOLUME_PGDATA:-pgdata}:/var/lib/postgresql/data
       - pgsocket:/var/run/postgresql
+      # kixi_backup*.prom para o textfile collector do node_exporter (KIXI_DIR_METRICAS da
+      # imagem). Só este serviço escreve; o node_exporter monta-o só de leitura.
+      - metricas_textfile:/var/lib/kixi-metricas
     depends_on:
       postgres: {condition: service_healthy}
     tmpfs: ["/tmp:uid=999,gid=999,mode=0700"]
@@ -316,11 +331,15 @@ services:
     logging: *logs
 
   # --- Observabilidade (perfil `observabilidade`; docs/operacao/vps.md) ----------------------
-  # Imagens oficiais fixadas por digest, sem root (65532 nas distroless, nobody no exporter),
-  # sistema de ficheiros só de leitura, sem capabilities e sem `ports:`. Configuração em
-  # infra/observabilidade/ (validada na CI: promtool, amtool). Consulta: túnel SSH (vps.md).
+  # Imagens oficiais fixadas por digest (o Grafana é a kixi-grafana, de infra/grafana), sem
+  # root, sistema de ficheiros só de leitura, sem capabilities,
+  # sem `ports:` e com limites de memória/CPU para uma VPS pequena (~2,5 GB e 3,5 vCPU no
+  # total do perfil). Configuração em infra/observabilidade/ (validada na CI: promtool,
+  # amtool, loki -verify-config, alloy validate, dashboards). Consulta: túnel SSH (vps.md).
+  # Linha LTS 3.13 (3.13.6): a 3.16.0 traz golang.org/x/net com o CVE-2026-78661 (Trivy,
+  # 03/12/2026) e a 3.13.6 já não. Voltar à linha corrente quando sair uma versão corrigida.
   prometheus:
-    image: prom/prometheus:v3.16.0-distroless@sha256:e8b8fb0e336fe0affce6f9ea347b11d24975465fd3ba8119420186679c3efd5f
+    image: prom/prometheus:v3.13.6-distroless@sha256:87693aa00ec4c4460b9ee0d24ae687a456c6c05a3969a6ef094e5252789fd1e7
     profiles: [observabilidade]
     restart: unless-stopped
     command:
@@ -328,7 +347,9 @@ services:
       - --storage.tsdb.path=/prometheus
       - --storage.tsdb.retention.time=${KIXI_PROMETHEUS_RETENCAO:-30d}
       - --storage.tsdb.retention.size=5GB
-      - --web.listen-address=:9090
+      # Só no IP do núcleo: na `metricas_alvos` o Prometheus só faz pedidos (os alvos não
+      # chegam à sua API nem à interface).
+      - --web.listen-address=172.30.31.10:9090
     environment:
       KIXI_AMBIENTE: ${KIXI_AMBIENTE}  # etiqueta externa `ambiente` (prometheus.yml)
     volumes:
@@ -339,8 +360,13 @@ services:
     read_only: true
     security_opt: [no-new-privileges:true]
     cap_drop: [ALL]
+    # O Prometheus 3 ajusta o GOMEMLIMIT ao limite do cgroup.
+    mem_limit: 1g
+    cpus: 1.0
+    pids_limit: 256
     networks:
-      observabilidade: {ipv4_address: 172.30.30.10}  # fixo para o túnel SSH (vps.md)
+      observabilidade_nucleo: {ipv4_address: 172.30.31.10}  # fixo: túnel SSH (vps.md), listen
+      metricas_alvos: {ipv4_address: 172.30.30.10}  # fixo: remote_ip do :9180 do Caddyfile
     logging: *logs
 
   alertmanager:
@@ -355,18 +381,22 @@ services:
     volumes:
       - ./observabilidade/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
       - alertmanager_dados:/alertmanager
-    # URL do webhook (com o token): ficheiro do Vault, dono 65532, lido com `url_file`.
-    secrets: [alertmanager_webhook_url]
+    # URLs do webhook da equipa e do heartbeat do monitor externo (com o token): ficheiros do
+    # Vault, dono 65532, lidos com `url_file`.
+    secrets: [alertmanager_webhook_url, alertmanager_heartbeat_url]
     read_only: true
     security_opt: [no-new-privileges:true]
     cap_drop: [ALL]
+    mem_limit: 128m
+    cpus: 0.25
+    pids_limit: 64
     networks:
-      observabilidade: {ipv4_address: 172.30.30.11}
+      observabilidade_nucleo: {ipv4_address: 172.30.31.11}
       saida_alertas: {}  # só para o webhook
     logging: *logs
 
   # Papel kixi_monitor (pg_monitor: estatísticas, nenhuma tabela da app). Na `interna` para
-  # chegar ao Postgres (o pg_hba só aceita essa sub-rede) e na `observabilidade` para o
+  # chegar ao Postgres (o pg_hba só aceita essa sub-rede) e na `metricas_alvos` para o
   # Prometheus; o Prometheus não está na `interna`.
   postgres-exporter:
     image: quay.io/prometheuscommunity/postgres-exporter:v0.21.1@sha256:a88794758ad461c75f3825b51cde4bde730bdff04b3b24d00efe14217e41f615
@@ -384,9 +414,12 @@ services:
     read_only: true
     security_opt: [no-new-privileges:true]
     cap_drop: [ALL]
+    mem_limit: 128m
+    cpus: 0.25
+    pids_limit: 64
     depends_on:
       postgres: {condition: service_healthy}
-    networks: [interna, observabilidade]
+    networks: [interna, metricas_alvos]
     logging: *logs
 
   # Sondas HTTPS aos domínios públicos (/health, validade dos certificados); alvos em
@@ -403,7 +436,177 @@ services:
     read_only: true
     security_opt: [no-new-privileges:true]
     cap_drop: [ALL]
-    networks: [observabilidade, saida_sondas]
+    mem_limit: 64m
+    cpus: 0.25
+    pids_limit: 64
+    networks: [metricas_alvos, saida_sondas]
+    logging: *logs
+
+  # Métricas do host (CPU, memória, carga, PSI, discos) e o textfile do `backup`. Mínimo de
+  # privilégios: NENHUMA montagem do host (nem /, nem /proc, nem /sys, nem o socket do Docker):
+  #   - CPU, memória, carga, PSI e diskstats vêm do /proc e /sys do próprio contentor, que no
+  #     Linux mostram os valores do host inteiro (não são isolados por namespace);
+  #   - o disco medido é o do volume `metricas_textfile`, montado só de leitura em
+  #     /disco-docker: um volume nomeado vive no sistema de ficheiros dos volumes do Docker
+  #     (/var/lib/docker), que é onde estão o pgdata, o WAL por arquivar, o Loki e o
+  #     Prometheus. Se a VPS tiver o /var/lib/docker noutro disco que não o da raiz, a raiz
+  #     não aparece (ver vps.md);
+  #   - a rede do host não é medida (o /proc/net do contentor é o da sua rede).
+  # Coletores ligados um a um (--collector.disable-defaults). Utilizador 65532 da imagem.
+  node-exporter:
+    image: prom/node-exporter:v1.13.1-distroless@sha256:eff07245bb583af003f21fb238cea72480a0df30856f0d75337d8ca7ded1f9af
+    profiles: [observabilidade]
+    restart: unless-stopped
+    command:
+      - --web.listen-address=:9100
+      - --collector.disable-defaults
+      - --collector.cpu
+      - --collector.meminfo
+      - --collector.loadavg
+      - --collector.pressure
+      - --collector.diskstats
+      - --collector.filesystem
+      - --collector.filesystem.mount-points-exclude=^/(dev|proc|sys|etc|run|tmp)($$|/)
+      - --collector.textfile
+      - --collector.textfile.directory=/disco-docker
+    volumes:
+      - metricas_textfile:/disco-docker:ro
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    mem_limit: 64m
+    cpus: 0.2
+    pids_limit: 32
+    networks: [metricas_alvos]
+    logging: *logs
+
+  # Logs (um só binário, TSDB no volume loki_dados; retenção KIXI_LOKI_RETENCAO, 31 dias por
+  # omissão; ver observabilidade/loki.yml). Utilizador 10001 da imagem. Sem autenticação:
+  # está só na rede `observabilidade_nucleo`, onde estão apenas o Alloy (escreve), o Grafana
+  # (lê), o Prometheus (/metrics) e o Alertmanager; os alvos (Caddy, worker) não lhe chegam.
+  loki:
+    image: grafana/loki:3.7.11@sha256:4c86f2ad5003304c8da84d29da2279b04eb999d716f8089c88e4fa4a44b0781e
+    profiles: [observabilidade]
+    restart: unless-stopped
+    command: ["-config.file=/etc/loki/loki.yml", "-config.expand-env=true"]
+    environment:
+      KIXI_LOKI_RETENCAO: ${KIXI_LOKI_RETENCAO:-744h}
+      GOMEMLIMIT: 400MiB
+    volumes:
+      - ./observabilidade/loki.yml:/etc/loki/loki.yml:ro
+      - loki_dados:/loki
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    mem_limit: 512m
+    cpus: 0.5
+    pids_limit: 128
+    networks: [observabilidade_nucleo]
+    logging: *logs
+
+  # Recolha dos logs dos contentores para o Loki (observabilidade/config.alloy). Lê SÓ o
+  # journal do host (/var/log/journal, só de leitura), onde o driver journald põe os logs dos
+  # contentores, e só as entradas do projeto `kixi` (filtro no próprio journal). Não lê
+  # /var/lib/docker/containers (os config.v2.json têm o ambiente dos contentores, incluindo o
+  # worker.env com a chave do selo da auditoria) nem monta o socket do Docker. Corre como o
+  # utilizador `alloy` da imagem (473), não root, com o grupo systemd-journal do host
+  # (KIXI_GID_SYSTEMD_JOURNAL, `getent group systemd-journal`), sem capabilities. O journal
+  # inteiro fica legível pelo Alloy (também sshd e sudo); o filtro é na configuração, por isso
+  # o risco de um Alloy comprometido é ler os logs do sistema, não segredos (vps.md).
+  alloy:
+    image: grafana/alloy:v1.22.0-distroless@sha256:93f42f50ac0552efa385a73554584944f1d78c7f7a4fd6d0790b13834e031e8e
+    profiles: [observabilidade]
+    restart: unless-stopped
+    command:
+      - run
+      - --server.http.listen-addr=0.0.0.0:12345
+      - --storage.path=/var/lib/alloy/data
+      - --disable-reporting
+      - /etc/alloy/config.alloy
+    user: "473:473"
+    group_add: ["${KIXI_GID_SYSTEMD_JOURNAL:?definir KIXI_GID_SYSTEMD_JOURNAL (getent group systemd-journal)}"]
+    environment:
+      KIXI_AMBIENTE: ${KIXI_AMBIENTE}  # etiqueta externa `ambiente` (config.alloy)
+      GOMEMLIMIT: 200MiB
+    volumes:
+      - ./observabilidade/config.alloy:/etc/alloy/config.alloy:ro
+      # Journal persistente do host (Storage=persistent; vps.md) e o machine-id, com que o
+      # journal identifica os ficheiros deste host. Não se monta /run/log/journal: com o
+      # journal persistente só tem o arranque antes do flush, e o Docker ainda não corre.
+      - /var/log/journal:/var/log/journal:ro
+      - /etc/machine-id:/etc/machine-id:ro
+      # Cursor de leitura do journal. A pasta da imagem é do 473 (o volume herda o dono).
+      - alloy_dados:/var/lib/alloy/data
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    mem_limit: 256m
+    cpus: 0.5
+    pids_limit: 128
+    depends_on: [loki]
+    networks: [observabilidade_nucleo]
+    logging: *logs
+
+  # Grafana (imagem kixi-grafana: infra/grafana/Dockerfile). Fontes de dados e dashboards
+  # provisionados por ficheiro (observabilidade/grafana). Só na rede `observabilidade_nucleo`, com IP
+  # fixo para o túnel SSH (vps.md), como o Prometheus. Sem acesso anónimo, sem registo, sem
+  # alertas próprios (estão no Prometheus), sem telemetria nem verificação de versões, sem
+  # instalar plugins. Palavra-passe do admin por docker secret (o /run.sh da imagem lê os
+  # GF_*__FILE); só vale na primeira inicialização do volume grafana_dados (depois:
+  # `grafana cli admin reset-admin-password`, vps.md).
+  grafana:
+    image: ${KIXI_IMAGEM_GRAFANA:?definir KIXI_IMAGEM_GRAFANA com digest}
+    profiles: [observabilidade]
+    restart: unless-stopped
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_admin_senha
+      GF_SECURITY_COOKIE_SECURE: "true"  # o browser aceita-os em http://localhost (túnel)
+      GF_SECURITY_COOKIE_SAMESITE: strict
+      GF_SECURITY_DISABLE_GRAVATAR: "true"
+      GF_SECURITY_CONTENT_SECURITY_POLICY: "true"
+      GF_SECURITY_X_XSS_PROTECTION: "false"  # obsoleto nos browsers; a CSP substitui-o
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      # Só sessão por login (sem Basic na API) e sessões curtas (revisão B6).
+      GF_AUTH_BASIC_ENABLED: "false"
+      GF_AUTH_LOGIN_MAXIMUM_LIFETIME_DURATION: 12h
+      GF_AUTH_LOGIN_MAXIMUM_INACTIVE_LIFETIME_DURATION: 1h
+      # Autorização com o OpenFGA embutido (zanzana) desligada de forma explícita: é aí que
+      # está o CVE-2026-137181 do openfga (Trivy).
+      GF_FEATURE_TOGGLES_ZANZANA: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_USERS_ALLOW_ORG_CREATE: "false"
+      GF_SNAPSHOTS_EXTERNAL_ENABLED: "false"
+      GF_PUBLIC_DASHBOARDS_ENABLED: "false"
+      GF_UNIFIED_ALERTING_ENABLED: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_ANALYTICS_FEEDBACK_LINKS_ENABLED: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GF_PLUGINS_PUBLIC_KEY_RETRIEVAL_DISABLED: "true"
+      GF_SERVER_ROOT_URL: http://localhost:3000/
+      GF_LOG_MODE: console
+      GF_LOG_LEVEL: warn
+      GOMEMLIMIT: 350MiB
+    secrets: [grafana_admin_senha]
+    volumes:
+      - ./observabilidade/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observabilidade/grafana/dashboards:/etc/grafana/dashboards:ro
+      - grafana_dados:/var/lib/grafana
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    mem_limit: 384m
+    cpus: 0.5
+    pids_limit: 128
+    depends_on: [prometheus, loki]
+    networks:
+      observabilidade_nucleo: {ipv4_address: 172.30.31.12}  # fixo para o túnel SSH (vps.md)
     logging: *logs
 
 networks:
@@ -421,11 +624,17 @@ networks:
   gateway:
     internal: true
   banco: {}
-  observabilidade:
+  # Núcleo da observabilidade: Prometheus (.10), Alertmanager (.11), Grafana (.12), Loki e
+  # Alloy. Nenhum alvo de métricas aqui.
+  observabilidade_nucleo:
     internal: true
     ipam:
-      # = remote_ip do sítio :9180 do Caddyfile. IPs dinâmicos só na metade de cima: os fixos
-      # (.10 Prometheus, .11 Alertmanager, .20 worker) ficam de fora.
+      config: [{subnet: 172.30.31.0/24, ip_range: 172.30.31.128/25}]
+  # Alvos das métricas: o Prometheus (.10, = remote_ip do :9180 do Caddyfile) e o que ele lê,
+  # incluindo o worker (.20 = KIXI_METRICAS_ENDERECO). IPs dinâmicos só na metade de cima.
+  metricas_alvos:
+    internal: true
+    ipam:
       config: [{subnet: 172.30.30.0/24, ip_range: 172.30.30.128/25}]
   saida_alertas: {}
   saida_sondas: {}
@@ -440,6 +649,11 @@ volumes:
   caddy_config:
   prometheus_dados:
   alertmanager_dados:
+  loki_dados:
+  alloy_dados:
+  grafana_dados:
+  # Partilhado só entre o `backup` (escreve) e o node_exporter (lê): ficheiros .prom.
+  metricas_textfile:
 
 # Todos os segredos vêm de ficheiros que o Vault Agent escreve em ${KIXI_DIR_SEGREDOS}
 # (tmpfs, dono root, 0400). Nada disto entra no git nem na CI.
@@ -456,6 +670,8 @@ secrets:
   pgbackrest_repo1_cipher_pass: {file: "${KIXI_DIR_SEGREDOS:-/run/kixi/segredos}/pgbackrest_repo1_cipher_pass"}
   alerta_webhook_url: {file: "${KIXI_DIR_SEGREDOS:-/run/kixi/segredos}/alerta_webhook_url"}
   alertmanager_webhook_url: {file: "${KIXI_DIR_SEGREDOS:-/run/kixi/segredos}/alertmanager_webhook_url"}
+  alertmanager_heartbeat_url: {file: "${KIXI_DIR_SEGREDOS:-/run/kixi/segredos}/alertmanager_heartbeat_url"}
+  grafana_admin_senha: {file: "${KIXI_DIR_SEGREDOS:-/run/kixi/segredos}/grafana_admin_senha"}
   pg_senha_kixi_monitor: {file: "${KIXI_DIR_SEGREDOS:-/run/kixi/segredos}/pg_senha_kixi_monitor"}
   pg_senha_kixi_selador: {file: "${KIXI_DIR_SEGREDOS:-/run/kixi/segredos}/pg_senha_kixi_selador"}
   pg_senha_kixi_monitor_exporter: {file: "${KIXI_DIR_SEGREDOS:-/run/kixi/segredos}/pg_senha_kixi_monitor_exporter"}

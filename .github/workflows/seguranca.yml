@@ -2,14 +2,16 @@
 # Três jobs em paralelo, para não atrasar o PR:
 #   - seguranca-codigo:  Semgrep (Python, Dart, Dockerfile, Actions, compose, segredos) e gitleaks
 #                        (histórico completo);
-#   - seguranca-imagens: Trivy nas imagens app, gateway, postgres e caddy construídas dos
-#                        Dockerfiles + Trivy fs/config ao repositório. Falha em HIGH/CRITICAL
-#                        com correção disponível;
+#   - seguranca-imagens: Trivy nas imagens app, gateway, postgres, caddy, redis e grafana
+#                        construídas dos Dockerfiles, nas imagens de terceiros do perfil
+#                        `observabilidade` (por digest, as do infra/docker-compose.yml) + Trivy
+#                        fs/config ao repositório. Falha em HIGH/CRITICAL com correção disponível;
 #   - seguranca-dast:    a API real (modo staging, papéis da BD, atrás do Caddy de produção) e o
 #                        build web do kixi_app; OWASP ZAP (baseline no PR, scan ativo à
 #                        semana) e a CSP verificada num Chromium.
-# Supressões com motivo por linha: .semgrepignore, .trivyignore, .gitleaks.toml,
-# infra/seguranca/zap-*.conf.
+# Supressões com motivo por linha: .semgrepignore, .trivyignore (global: só o que vale para
+# todas as imagens), infra/seguranca/trivy/<imagem>.trivyignore (por imagem),
+# .gitleaks.toml, infra/seguranca/zap-*.conf.
 # A análise da app móvel (MobSF, MASVS-L1) está à parte em mobsf.yml: só corre à semana e em PR
 # que mexa no Android/iOS ou nas dependências do Flutter (o build do APK demora).
 #
@@ -40,6 +42,16 @@ env:
   TRIVY_IMAGEM: aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
   ZAP_IMAGEM: ghcr.io/zaproxy/zaproxy:2.17.1@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c
   PLAYWRIGHT_IMAGEM: mcr.microsoft.com/playwright:v1.65.2-noble@sha256:d25b33f3d4d72b7cdc149823ebe8ced8df5d9cd2ceb543cfc92e1bfac071d2e5
+  # Imagens de terceiros do perfil `observabilidade` (iguais às do infra/docker-compose.yml e
+  # do job `observabilidade` da ci.yml; ao mudar uma, mudar as três).
+  IMAGENS_OBSERVABILIDADE: >-
+    prom/prometheus:v3.13.6-distroless@sha256:87693aa00ec4c4460b9ee0d24ae687a456c6c05a3969a6ef094e5252789fd1e7
+    prom/alertmanager:v0.35.1-distroless@sha256:7c19e38c427d0106cb556435547e2802bec1188b0193efadbf20424358f46b3c
+    prom/blackbox-exporter:v0.29.1-distroless@sha256:4d6d2d50ecabf3a0b10e8f6f5c4b14fc0c2326dcc2f7fe161668de722d5bf61e
+    quay.io/prometheuscommunity/postgres-exporter:v0.21.1@sha256:a88794758ad461c75f3825b51cde4bde730bdff04b3b24d00efe14217e41f615
+    prom/node-exporter:v1.13.1-distroless@sha256:eff07245bb583af003f21fb238cea72480a0df30856f0d75337d8ca7ded1f9af
+    grafana/loki:3.7.11@sha256:4c86f2ad5003304c8da84d29da2279b04eb999d716f8089c88e4fa4a44b0781e
+    grafana/alloy:v1.22.0-distroless@sha256:93f42f50ac0552efa385a73554584944f1d78c7f7a4fd6d0790b13834e031e8e
 
 jobs:
   seguranca-codigo:
@@ -90,12 +102,26 @@ jobs:
           docker build -t kixi-postgres:ci infra/postgres
           docker build -t kixi-caddy:ci infra/caddy
           docker build -t kixi-redis:ci infra/redis
+          docker build -t kixi-grafana:ci infra/grafana
+      # As de terceiros não estão no Docker local: o Trivy vai buscá-las ao registo pelo digest.
+      # Exceções POR IMAGEM: o .trivyignore global (só para o que vale para todas) mais
+      # infra/seguranca/trivy/<nome>.trivyignore, em que <nome> é o nome da imagem sem
+      # registo, tag nem digest (kixi-caddy, grafana -> kixi-grafana, alloy, prometheus, ...).
+      # Assim uma exceção dada a uma imagem interna nunca esconde o mesmo CVE no kixi-caddy
+      # ou na kixi-app, que estão expostos.
       - name: Trivy nas imagens (HIGH/CRITICAL corrigíveis)
         run: |
-          for img in kixi-app:ci kixi-gateway:ci kixi-postgres:ci kixi-caddy:ci kixi-redis:ci; do
-            echo "::group::$img"
+          for img in kixi-app:ci kixi-gateway:ci kixi-postgres:ci kixi-caddy:ci kixi-redis:ci \
+              kixi-grafana:ci $IMAGENS_OBSERVABILIDADE; do
+            nome="${img%%@*}"; nome="${nome%:*}"; nome="${nome##*/}"
+            ignorar="$RUNNER_TEMP/trivyignore-$nome"
+            cp .trivyignore "$ignorar"
+            if [ -f "infra/seguranca/trivy/$nome.trivyignore" ]; then
+              cat "infra/seguranca/trivy/$nome.trivyignore" >>"$ignorar"
+            fi
+            echo "::group::$img (exceções: .trivyignore + infra/seguranca/trivy/$nome.trivyignore)"
             docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
-              -v "$HOME/.cache/trivy:/root/.cache/trivy" -v "$PWD/.trivyignore:/.trivyignore:ro" \
+              -v "$HOME/.cache/trivy:/root/.cache/trivy" -v "$ignorar:/.trivyignore:ro" \
               "$TRIVY_IMAGEM" image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed \
               --ignorefile /.trivyignore --exit-code 1 "$img"
             echo "::endgroup::"

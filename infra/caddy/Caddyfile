@@ -31,9 +31,21 @@
 	log {
 		output stdout
 		# Logs de acesso em JSON, sem query string nem cabeçalhos de autenticação (RNF-13).
+		# IP do cliente truncado (/24 em IPv4, /48 em IPv6; revisão M3) até ao parecer do
+		# jurista/DPO: o IP completo fica na auditoria da app. O X-Forwarded-For que o cliente
+		# mande também sai (podia trazer o IP de origem).
 		format filter {
 			wrap json
 			fields {
+				request>remote_ip ip_mask {
+					ipv4 24
+					ipv6 48
+				}
+				request>client_ip ip_mask {
+					ipv4 24
+					ipv6 48
+				}
+				request>headers>X-Forwarded-For delete
 				request>uri regexp \?.*$ ?[omitido]
 				request>headers>Authorization delete
 				request>headers>Cookie delete
@@ -191,13 +203,13 @@
 }
 
 # Métricas para o Prometheus (perfil `observabilidade` do infra/docker-compose.yml). Porta
-# interna, nunca publicada (só 80/443 têm `ports:`), e mesmo assim só responde a pedidos da
-# rede `observabilidade` do compose (sub-rede fixa; a API, na `borda`, recebe 404). Sem TLS:
-# o tráfego não sai do host.
+# interna, nunca publicada (só 80/443 têm `ports:`), e mesmo assim só responde ao IP fixo do
+# Prometheus na rede `metricas_alvos` do compose (172.30.30.10; os outros alvos dessa rede e a
+# API, na `borda`, recebem 404). Sem TLS: o tráfego não sai do host.
 http://:9180 {
 	@prometheus {
 		path /metrics
-		remote_ip 172.30.30.0/24
+		remote_ip 172.30.30.10/32
 	}
 	handle @prometheus {
 		metrics

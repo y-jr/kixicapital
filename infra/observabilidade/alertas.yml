@@ -9,8 +9,16 @@
 #   kixi_*                     worker Celery, 172.30.30.20:9101 (back/src/kixi/core/metricas.py); a
 #                              as kixi_job_* trazem a etiqueta `tarefa` (core/metricas.py)
 #   probe_*                    blackbox_exporter (alvos em alvos/blackbox.yml)
-#   kixi_backup_*              ainda não existe (textfile do node_exporter, por fazer); até lá o
-#                              serviço `backup` alerta por webhook (kixi-backup.sh)
+#   node_*                     node_exporter (job `node`): CPU, memória, disco do volume de dados
+#                              do Docker (mountpoint /disco-docker; docs/operacao/vps.md)
+#   kixi_backup_*              ficheiros .prom do serviço `backup` (kixi-backup.sh e
+#                              kixi-arquivo-wal.sh), lidos pelo textfile collector do
+#                              node_exporter (volume `metricas_textfile`). O serviço `backup`
+#                              continua também a alertar por webhook (kixi-comum.sh), para o
+#                              caso de o perfil `observabilidade` não estar a correr
+#   loki_*                     Loki (job `loki`) e Alloy (job `alloy`; loki_process_custom_* são
+#                              métricas derivadas dos logs no config.alloy)
+#   up, Watchdog               o próprio Prometheus; o Watchdog vai para o monitor externo
 #
 # Contadores que aparecem pela primeira vez (uma etiqueta nova depois de um arranque) não
 # têm `increase()`: por isso os alertas de contadores juntam o caso `x > 0 unless x offset`.
@@ -36,17 +44,45 @@ groups:
           resumo: "Nenhum segmento de WAL arquivado há mais de 10 minutos"
           guiao: docs/operacao/restauro.md
       - alert: BackupCompletoEmFalta
-        # Métrica textfile escrita pelo serviço backup (a acrescentar com o node_exporter).
+        # Fim do backup completo mais recente NO REPOSITÓRIO (pgbackrest info; 0 se nenhum).
+        # Diário às 02:30: 26 h dão margem para um backup demorado.
         expr: (time() - kixi_backup_ultimo_completo_timestamp_seconds) > 26 * 3600
         labels: {severidade: alta}
         annotations:
           resumo: "Sem backup completo nas últimas 26 h"
+          guiao: docs/operacao/restauro.md
+      - alert: BackupFalhou
+        # O último backup completo tentado pelo serviço `backup` acabou em erro.
+        expr: kixi_backup_ultimo_resultado == 0
+        labels: {severidade: alta}
+        annotations:
+          resumo: "O último backup completo (pgbackrest backup) falhou: ver os logs do serviço backup"
+          guiao: docs/operacao/restauro.md
+      - alert: VerificacaoArquivoWalFalhou
+        # `pgbackrest check` de hora a hora (kixi-arquivo-wal.sh --completo): o WAL não chega ao
+        # repositório ou o repositório não responde.
+        expr: kixi_backup_arquivo_wal_check_ok == 0
+        labels: {severidade: critica}
+        annotations:
+          resumo: "pgbackrest check falhou: o WAL não está a chegar ao repositório (RPO em risco)"
+          guiao: docs/operacao/restauro.md
+      - alert: ServicoBackupParado
+        # O serviço `backup` reescreve as métricas a cada minuto; paradas há mais de 10 min (ou
+        # nunca escritas) querem dizer que o agendador do backup e a vigilância do WAL pararam.
+        expr: |
+          (time() - kixi_backup_metricas_timestamp_seconds) > 600
+            or absent(kixi_backup_metricas_timestamp_seconds)
+        for: 10m
+        labels: {severidade: alta}
+        annotations:
+          resumo: "O serviço backup não escreve métricas há mais de 10 minutos (parado ou sem o volume metricas_textfile)"
 
   - name: kixi-disponibilidade
     rules:
       - alert: AlvoEmBaixo
-        # Worker, Caddy, postgres_exporter, Alertmanager... sem responder ao Prometheus.
-        expr: up == 0
+        # Worker, Caddy, postgres_exporter, Alertmanager, Loki... sem responder ao Prometheus.
+        # O node_exporter tem o seu (HostEmBaixo).
+        expr: up{job!="node"} == 0
         for: 5m
         labels: {severidade: alta}
         annotations:
@@ -159,3 +195,81 @@ groups:
         labels: {severidade: alta}
         annotations:
           resumo: "Ficheiro do banco {{ $labels.banco }} rejeitado ({{ $labels.motivo }})"
+
+  - name: kixi-host
+    rules:
+      - alert: HostEmBaixo
+        # O node_exporter não responde: sem métricas do host nem do backup. Se a VPS inteira
+        # cair, o Prometheus cai com ela: quem avisa é o monitor externo (Watchdog abaixo).
+        expr: up{job="node"} == 0
+        for: 2m
+        labels: {severidade: alta}
+        annotations:
+          resumo: "Sem métricas do host: o node_exporter ({{ $labels.instance }}) não responde"
+      - alert: DiscoQuaseCheio
+        # Volume de dados do Docker (pgdata e o WAL por arquivar, Loki, Prometheus, logs) e
+        # qualquer outro sistema de ficheiros real que o node_exporter veja.
+        expr: |
+          (1 - node_filesystem_avail_bytes{fstype!~"tmpfs|ramfs|overlay"}
+                 / node_filesystem_size_bytes{fstype!~"tmpfs|ramfs|overlay"}) > 0.85
+            and node_filesystem_readonly == 0
+        for: 10m
+        labels: {severidade: alta}
+        annotations:
+          resumo: "Disco {{ $labels.mountpoint }} ({{ $labels.device }}) com {{ $value | humanizePercentage }} ocupado"
+          guiao: docs/operacao/vps.md
+      - alert: DiscoVaiEncherEm24h
+        # Ao ritmo das últimas 6 h, enche em menos de 24 h (p.ex. WAL a acumular porque o
+        # arquivo falha). Só abaixo de 40% livre, para não alertar com o disco quase vazio.
+        expr: |
+          predict_linear(node_filesystem_avail_bytes{fstype!~"tmpfs|ramfs|overlay"}[6h], 24 * 3600) < 0
+            and node_filesystem_avail_bytes / node_filesystem_size_bytes < 0.40
+            and node_filesystem_readonly == 0
+        for: 1h
+        labels: {severidade: alta}
+        annotations:
+          resumo: "O disco {{ $labels.mountpoint }} ({{ $labels.device }}) enche em menos de 24 h ao ritmo atual"
+          guiao: docs/operacao/vps.md
+      - alert: MemoriaDisponivelBaixa
+        expr: node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes < 0.10
+        for: 10m
+        labels: {severidade: alta}
+        annotations:
+          resumo: "Memória disponível no host abaixo de 10% ({{ $value | humanizePercentage }})"
+
+  - name: kixi-logs
+    rules:
+      - alert: LogsSemRecolha
+        # Numa VPS a correr há sempre linhas (o Caddy regista cada sonda do blackbox). Nada no
+        # Loki em 30 min: o Alloy não lê o journal (grupo KIXI_GID_SYSTEMD_JOURNAL errado,
+        # journal não persistente, contentores sem o driver journald) ou não chega ao Loki.
+        expr: sum(increase(loki_distributor_lines_received_total[30m])) == 0
+        for: 15m
+        labels: {severidade: alta}
+        annotations:
+          resumo: "O Loki não recebe logs há 30 minutos: ver os logs do alloy"
+          guiao: docs/operacao/vps.md
+      - alert: JournaldDescartouLogs
+        # O journald cortou linhas pelo limite de ritmo ("Suppressed N messages from ..."):
+        # métrica do Alloy (config.alloy, fonte `journald`). Linhas perdidas no journal, no
+        # `docker logs` e no Loki. Subir RateLimitBurst ou encontrar o serviço que inunda.
+        expr: |
+          increase(loki_process_custom_journald_linhas_suprimidas_total[15m]) > 0
+            or (loki_process_custom_journald_linhas_suprimidas_total > 0
+                  unless loki_process_custom_journald_linhas_suprimidas_total offset 15m)
+        labels: {severidade: alta}
+        annotations:
+          resumo: "O journald descartou linhas de log por excesso de ritmo"
+          guiao: "docs/operacao/vps.md (Logs: limite de ritmo); {servico=\"journald\"} no Loki diz de que unidade"
+
+  # Prova de vida para o monitor externo (dead man's switch): está SEMPRE a disparar e o
+  # Alertmanager envia-o de minuto a minuto para o heartbeat (alertmanager.yml). Se o monitor
+  # externo deixar de o receber, a VPS, o Prometheus, o Alertmanager ou a saída para a
+  # internet caiu. Não silenciar.
+  - name: kixi-watchdog
+    rules:
+      - alert: Watchdog
+        expr: vector(1)
+        labels: {severidade: nenhuma}
+        annotations:
+          resumo: "Prova de vida do Prometheus e do Alertmanager (sempre a disparar)"

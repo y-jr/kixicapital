@@ -246,3 +246,230 @@ tests:
             exp_annotations:
               resumo: "A selagem da auditoria (RNF-12) está parada: linhas por selar há mais de 30 minutos"
               guiao: "python -m kixi.cli verificar-auditoria (no worker); papel kixi_selador e KIXI_CHAVE_SELO_AUDITORIA no worker.env"
+
+  # --- Backup (textfile do node_exporter, escrito pelo serviço backup) ---------------------
+  # Último completo no instante 0: calado às 25 h, dispara às 27 h.
+  - interval: 1h
+    input_series:
+      - series: kixi_backup_ultimo_completo_timestamp_seconds{job="node",instance="node-exporter:9100"}
+        values: 0x30
+    alert_rule_test:
+      - eval_time: 25h
+        alertname: BackupCompletoEmFalta
+        exp_alerts: []
+      - eval_time: 27h
+        alertname: BackupCompletoEmFalta
+        exp_alerts:
+          - exp_labels: {severidade: alta, job: node, instance: "node-exporter:9100"}
+            exp_annotations:
+              resumo: "Sem backup completo nas últimas 26 h"
+              guiao: docs/operacao/restauro.md
+  - interval: 1m
+    input_series:
+      - series: kixi_backup_ultimo_resultado{job="node",instance="node-exporter:9100"}
+        values: 1x5 0x10
+      - series: kixi_backup_arquivo_wal_check_ok{job="node",instance="node-exporter:9100"}
+        values: 1x5 0x10
+      # Escritas de minuto a minuto até aos 10 min (instante 600 s); depois param.
+      - series: kixi_backup_metricas_timestamp_seconds{job="node",instance="node-exporter:9100"}
+        values: 0+60x10 600x30
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: BackupFalhou
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: BackupFalhou
+        exp_alerts:
+          - exp_labels: {severidade: alta, job: node, instance: "node-exporter:9100"}
+            exp_annotations:
+              resumo: "O último backup completo (pgbackrest backup) falhou: ver os logs do serviço backup"
+              guiao: docs/operacao/restauro.md
+      - eval_time: 3m
+        alertname: VerificacaoArquivoWalFalhou
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: VerificacaoArquivoWalFalhou
+        exp_alerts:
+          - exp_labels: {severidade: critica, job: node, instance: "node-exporter:9100"}
+            exp_annotations:
+              resumo: "pgbackrest check falhou: o WAL não está a chegar ao repositório (RPO em risco)"
+              guiao: docs/operacao/restauro.md
+      # Parado desde os 10 min: > 600 s a partir dos 20 min, mais os 10 min do `for`.
+      - eval_time: 25m
+        alertname: ServicoBackupParado
+        exp_alerts: []
+      - eval_time: 32m
+        alertname: ServicoBackupParado
+        exp_alerts:
+          - exp_labels: {severidade: alta, job: node, instance: "node-exporter:9100"}
+            exp_annotations:
+              resumo: "O serviço backup não escreve métricas há mais de 10 minutos (parado ou sem o volume metricas_textfile)"
+  # Métricas do backup nunca escritas (o serviço nunca arrancou ou o volume não está montado).
+  - interval: 1m
+    input_series:
+      - series: up{job="node",instance="node-exporter:9100"}
+        values: 1x20
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ServicoBackupParado
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: ServicoBackupParado
+        exp_alerts:
+          - exp_labels: {severidade: alta}
+            exp_annotations:
+              resumo: "O serviço backup não escreve métricas há mais de 10 minutos (parado ou sem o volume metricas_textfile)"
+
+  # --- Host (node_exporter) ----------------------------------------------------------------
+  - interval: 1m
+    input_series:
+      - series: up{job="node",instance="node-exporter:9100"}
+        values: 1x5 0x10
+      # Disco do Docker a 90% (dispara) e outro a 50% (calado).
+      - series: node_filesystem_avail_bytes{job="node",instance="node-exporter:9100",device="/dev/sda1",fstype="ext4",mountpoint="/disco-docker"}
+        values: 10000000000x20
+      - series: node_filesystem_size_bytes{job="node",instance="node-exporter:9100",device="/dev/sda1",fstype="ext4",mountpoint="/disco-docker"}
+        values: 100000000000x20
+      - series: node_filesystem_readonly{job="node",instance="node-exporter:9100",device="/dev/sda1",fstype="ext4",mountpoint="/disco-docker"}
+        values: 0x20
+      - series: node_filesystem_avail_bytes{job="node",instance="node-exporter:9100",device="/dev/sdb1",fstype="ext4",mountpoint="/outro"}
+        values: 50000000000x20
+      - series: node_filesystem_size_bytes{job="node",instance="node-exporter:9100",device="/dev/sdb1",fstype="ext4",mountpoint="/outro"}
+        values: 100000000000x20
+      - series: node_filesystem_readonly{job="node",instance="node-exporter:9100",device="/dev/sdb1",fstype="ext4",mountpoint="/outro"}
+        values: 0x20
+      # tmpfs cheio (p.ex. /run/kixi/segredos) não conta.
+      - series: node_filesystem_avail_bytes{job="node",instance="node-exporter:9100",device="tmpfs",fstype="tmpfs",mountpoint="/run"}
+        values: 0x20
+      - series: node_filesystem_size_bytes{job="node",instance="node-exporter:9100",device="tmpfs",fstype="tmpfs",mountpoint="/run"}
+        values: 1000000x20
+      - series: node_filesystem_readonly{job="node",instance="node-exporter:9100",device="tmpfs",fstype="tmpfs",mountpoint="/run"}
+        values: 0x20
+      # 0,5 GB disponíveis em 8 GB (6,25%).
+      - series: node_memory_MemAvailable_bytes{job="node",instance="node-exporter:9100"}
+        values: 4000000000x5 500000000x15
+      - series: node_memory_MemTotal_bytes{job="node",instance="node-exporter:9100"}
+        values: 8000000000x20
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: HostEmBaixo
+        exp_alerts: []
+      - eval_time: 9m
+        alertname: HostEmBaixo
+        exp_alerts:
+          - exp_labels: {severidade: alta, job: node, instance: "node-exporter:9100"}
+            exp_annotations:
+              resumo: "Sem métricas do host: o node_exporter (node-exporter:9100) não responde"
+      # O AlvoEmBaixo não repete o HostEmBaixo.
+      - eval_time: 15m
+        alertname: AlvoEmBaixo
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: DiscoQuaseCheio
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: DiscoQuaseCheio
+        exp_alerts:
+          - exp_labels: {severidade: alta, job: node, instance: "node-exporter:9100", device: /dev/sda1, fstype: ext4, mountpoint: /disco-docker}
+            exp_annotations:
+              resumo: "Disco /disco-docker (/dev/sda1) com 90% ocupado"
+              guiao: docs/operacao/vps.md
+      - eval_time: 12m
+        alertname: MemoriaDisponivelBaixa
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: MemoriaDisponivelBaixa
+        exp_alerts:
+          - exp_labels: {severidade: alta, job: node, instance: "node-exporter:9100"}
+            exp_annotations:
+              resumo: "Memória disponível no host abaixo de 10% (6.25%)"
+
+  # Disco a encher 2 GB/h com 40 GB livres em 100 GB: às 8 h tem 24 GB e, ao ritmo das
+  # últimas 6 h, acaba antes de 24 h. Um disco estável a 70% livre fica calado (às 8 h só há
+  # o alerta do primeiro).
+  # (Amostras de 2 em 2 min: com mais de 5 min entre amostras a série some entre elas.)
+  - interval: 2m
+    input_series:
+      - series: node_filesystem_avail_bytes{job="node",instance="n",device="/dev/sda1",fstype="ext4",mountpoint="/disco-docker"}
+        values: 40000000000-66666667x300
+      - series: node_filesystem_size_bytes{job="node",instance="n",device="/dev/sda1",fstype="ext4",mountpoint="/disco-docker"}
+        values: 100000000000x300
+      - series: node_filesystem_readonly{job="node",instance="n",device="/dev/sda1",fstype="ext4",mountpoint="/disco-docker"}
+        values: 0x300
+      - series: node_filesystem_avail_bytes{job="node",instance="n",device="/dev/sdb1",fstype="ext4",mountpoint="/estavel"}
+        values: 70000000000x300
+      - series: node_filesystem_size_bytes{job="node",instance="n",device="/dev/sdb1",fstype="ext4",mountpoint="/estavel"}
+        values: 100000000000x300
+      - series: node_filesystem_readonly{job="node",instance="n",device="/dev/sdb1",fstype="ext4",mountpoint="/estavel"}
+        values: 0x300
+    alert_rule_test:
+      # Ainda dentro da 1 h do `for`.
+      - eval_time: 40m
+        alertname: DiscoVaiEncherEm24h
+        exp_alerts: []
+      - eval_time: 8h
+        alertname: DiscoVaiEncherEm24h
+        exp_alerts:
+          - exp_labels: {severidade: alta, job: node, instance: "n", device: /dev/sda1, fstype: ext4, mountpoint: /disco-docker}
+            exp_annotations:
+              resumo: "O disco /disco-docker (/dev/sda1) enche em menos de 24 h ao ritmo atual"
+              guiao: docs/operacao/vps.md
+      - eval_time: 8h
+        alertname: DiscoQuaseCheio
+        exp_alerts: []
+
+  # --- Recolha de logs ----------------------------------------------------------------------
+  # Linhas a chegar até aos 30 min; depois param.
+  - interval: 1m
+    input_series:
+      - series: loki_distributor_lines_received_total{job="loki",instance="loki:3100",tenant="fake"}
+        values: 0+50x30 1500x60
+    alert_rule_test:
+      - eval_time: 50m
+        alertname: LogsSemRecolha
+        exp_alerts: []
+      - eval_time: 80m
+        alertname: LogsSemRecolha
+        exp_alerts:
+          - exp_labels: {severidade: alta}
+            exp_annotations:
+              resumo: "O Loki não recebe logs há 30 minutos: ver os logs do alloy"
+              guiao: docs/operacao/vps.md
+
+  # O contador nasce na primeira supressão (sem increase()); depois sobe outra vez.
+  - interval: 1m
+    input_series:
+      - series: loki_process_custom_journald_linhas_suprimidas_total{job="alloy",instance="alloy:12345",servico="journald"}
+        values: _x10 1200x30 3400x30
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: JournaldDescartouLogs
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: JournaldDescartouLogs
+        exp_alerts:
+          - exp_labels: {severidade: alta, job: alloy, instance: "alloy:12345", servico: journald}
+            exp_annotations:
+              resumo: "O journald descartou linhas de log por excesso de ritmo"
+              guiao: "docs/operacao/vps.md (Logs: limite de ritmo); {servico=\"journald\"} no Loki diz de que unidade"
+      - eval_time: 35m
+        alertname: JournaldDescartouLogs
+        exp_alerts: []
+      - eval_time: 45m
+        alertname: JournaldDescartouLogs
+        exp_alerts:
+          - exp_labels: {severidade: alta, job: alloy, instance: "alloy:12345", servico: journald}
+            exp_annotations:
+              resumo: "O journald descartou linhas de log por excesso de ritmo"
+              guiao: "docs/operacao/vps.md (Logs: limite de ritmo); {servico=\"journald\"} no Loki diz de que unidade"
+
+  # --- Watchdog (monitor externo) ----------------------------------------------------------
+  - interval: 1m
+    input_series: []
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: Watchdog
+        exp_alerts:
+          - exp_labels: {severidade: nenhuma}
+            exp_annotations:
+              resumo: "Prova de vida do Prometheus e do Alertmanager (sempre a disparar)"

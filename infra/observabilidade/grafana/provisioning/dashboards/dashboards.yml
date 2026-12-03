@@ -1,0 +1,16 @@
+# Dashboards do Grafana provisionados a partir dos JSON do repositório
+# (infra/observabilidade/grafana/dashboards, montado só de leitura). Mudanças na interface não
+# ficam: exportar o JSON, pô-lo no repositório e voltar a subir o Grafana.
+apiVersion: 1
+
+providers:
+  - name: kixi
+    orgId: 1
+    folder: Kixi
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    updateIntervalSeconds: 60
+    options:
+      path: /etc/grafana/dashboards
+      foldersFromFilesStructure: false
