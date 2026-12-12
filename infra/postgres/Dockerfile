@@ -18,6 +18,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* /usr/local/bin/gosu \
     && install -d -o postgres -g postgres -m 0750 /var/log/pgbackrest /var/spool/pgbackrest \
         /var/lib/pgbackrest /tmp/pgbackrest \
+    && install -d -o postgres -g postgres -m 0755 /var/lib/kixi-metricas \
     && rm -f /etc/pgbackrest.conf \
     && install -d -m 0755 /etc/pgbackrest /etc/pgbackrest/conf.d
 
@@ -31,6 +32,10 @@ USER postgres
 # O pgBackRest lê aqui o ficheiro de opções com os segredos (escrito pelo kixi-entrypoint.sh,
 # 0600); fixo para também valer em `docker exec ... pgbackrest`.
 ENV PGBACKREST_CONFIG_INCLUDE_PATH=/tmp/kixi-pg
+# Métricas do serviço `backup` para o textfile collector do node_exporter (kixi-comum.sh). No
+# compose é o volume `metricas_textfile`: vazio na primeira montagem, o Docker copia esta pasta
+# com o dono (postgres) e o modo (0755: o node_exporter, 65532, só lê).
+ENV KIXI_DIR_METRICAS=/var/lib/kixi-metricas
 
 ENTRYPOINT ["kixi-entrypoint.sh"]
 # - wal_level=replica: arquivo e réplica (secção 9.1);
@@ -38,7 +43,9 @@ ENTRYPOINT ["kixi-entrypoint.sh"]
 #   máxima por falta de arquivo é ~1 min (RPO ≤ 5 min com margem para o envio);
 # - archive_command síncrono: menos peças; o volume é baixo (secção 7). Se o envio falhar, o
 #   WAL acumula-se em pg_wal (nunca se perde) e o `kixi-arquivo-wal.sh` alerta;
-# - log_line_prefix sem dados de clientes; log_statement=none (nada de parâmetros nos logs).
+# - log_line_prefix sem dados de clientes; log_statement=none (nada de parâmetros nos logs);
+#   log_error_verbosity=terse: sem DETAIL/HINT/CONTEXT, porque o DETAIL das violações de
+#   unicidade e de CHECK traz os valores (e-mail, telefone, a linha inteira; revisão M2.1).
 CMD ["postgres", \
      "-c", "wal_level=replica", \
      "-c", "archive_mode=on", \
@@ -49,4 +56,5 @@ CMD ["postgres", \
      "-c", "password_encryption=scram-sha-256", \
      "-c", "log_line_prefix=%m [%p] %q%u@%d ", \
      "-c", "log_statement=none", \
+     "-c", "log_error_verbosity=terse", \
      "-c", "log_min_error_statement=panic"]

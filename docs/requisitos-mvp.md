@@ -485,12 +485,12 @@ A API é REST em `/api/v1`, com JSON e contrato OpenAPI 3.1 gerado pelo FastAPI.
 | POST | /auth/registo | Criar conta de participante | Público |
 | POST | /auth/otp/verificar | Verificar telefone ou e-mail | Público |
 | POST | /auth/login | Login (devolve desafio 2FA) | Público |
-| POST | /auth/2fa | Concluir login; devolve tokens | Público |
-| POST | /auth/refresh | Renovar token | Autenticado |
+| POST | /auth/2fa | Concluir login; devolve tokens (na web, o refresh token vai em cookie; ver 11.2) | Público |
+| POST | /auth/refresh | Renovar a sessão com rotação do refresh token; não exige o token de acesso (na web, pelo cookie; ver 11.2) | Autenticado (refresh token) |
 | POST | /auth/recuperar | Recuperar palavra-passe | Público |
 | GET | /me | Perfil, banco, estado da validação | Participante |
 | GET | /me/capacidade | Compromisso global e capacidade por nível | Participante |
-| GET | /kixikilas | Mercado (filtros: nível, compatíveis, banco) | Participante |
+| GET | /kixikilas | Mercado (filtros: nível, compatíveis, banco), por páginas: `limite` (30 por omissão, máx. 100) e `cursor`; resposta `{itens, proximo_cursor}`, com `proximo_cursor` a null na última página (RNF-16) | Participante |
 | GET | /kixikilas/{id} | Detalhe e calendário | Participante |
 | POST | /kixikilas/{id}/candidaturas | Candidatar-se com preferências | Participante |
 | DELETE | /candidaturas/{id} | Desistir (antes da ordem) | Participante |
@@ -512,9 +512,53 @@ A API é REST em `/api/v1`, com JSON e contrato OpenAPI 3.1 gerado pelo FastAPI.
 | GET | /admin/razao/balancete | Balancete numa data | Financeiro, Compliance |
 | GET/PUT | /admin/parametros | Consultar e criar nova versão de parâmetros | Operador Kixi (com aprovação) |
 | GET | /admin/auditoria | Pesquisa na auditoria | Compliance |
-| GET | /admin/relatorios/{tipo} | Relatórios e exportação CSV | Operador, Financeiro |
+| GET | /admin/relatorios/{tipo} | Relatórios (`tipo`: `volume`, `comissao-banco`, `kixikilas-ativas`, `participantes`, `excecoes`; filtros `de`, `ate`, `banco`), em JSON ou CSV (`?formato=csv` ou `Accept: text/csv`) | Operador, Financeiro |
 
 O gateway bancário não expõe API pública: recebe tarefas pela fila e reporta resultados pela fila e por um endpoint interno autenticado com mTLS.
+
+### 11.1 Caminhos acrescentados durante a implementação
+
+Caminhos que o backend expõe e que não estavam na tabela acima (lista tirada de `back/src/kixi/modules/*/api.py`; o contrato OpenAPI é gerado pela app e verificado por `tests/integration/test_contrato_openapi.py`). Todos com o prefixo `/api/v1`, exceto `/health`. Onde a coluna RF diz "a confirmar", o caminho não tem um requisito claro na secção 5 e a equipa Kixi deve indicar a que requisito pertence.
+
+| Método | Caminho | Descrição | Módulo | RF | Perfil |
+| --- | --- | --- | --- | --- | --- |
+| POST | /auth/otp/reenviar | Reenviar o código SMS de um desafio (ecrã 03), limitado por desafio e por hora | identidade | RF-AUT-02 | Público |
+| POST | /auth/email/verificar | Verificar o e-mail com o token da ligação enviada | identidade | RF-AUT-02 | Público |
+| POST | /auth/recuperar/concluir | Código + nova palavra-passe; termina todas as sessões | identidade | RF-AUT-04 | Público |
+| POST | /auth/operador/login | Login dos operadores do banco e da Kixi: e-mail, palavra-passe e TOTP (B01, TC-19); na web, o refresh token vai em cookie | identidade | RF-BKO-07 | Público (operadores) |
+| POST | /auth/sair | Terminar sessão (ecrã 16): invalida a sessão e os tokens de acesso dela; na web, lê e apaga o cookie | identidade | a confirmar (RNF-08) | Autenticado (refresh token) |
+| GET | /bancos | Bancos ativos (id, código, nome) para o registo (ecrã 05); só dados públicos, em cache 5 min, limitado por IP | onboarding | RF-AUT-01 | Público |
+| GET | /banco/validacoes/{id} | Detalhe do pedido de validação com os dados completos, só enquanto está pendente; consulta auditada e limitada (B04) | onboarding | RF-BKO-01, RF-ONB-02 | Banco |
+| POST | /banco/validacoes/{id}/revalidar | O banco pede uma nova validação do salário | onboarding | RF-ONB-04 | Banco |
+| GET | /admin/kixikilas | Lista das kixikilas para gestão, filtro `estado` (O02) | mercado | RF-MKT-01, RF-MKT-02, RF-ORD-04 | Operador Kixi |
+| GET | /admin/kixikilas/simulacao | Pré-visualização do ciclo (cabeça, comissão, IVA, líquido) com os parâmetros em vigor (O03, regra 6.1) | mercado | RF-MKT-01 | Operador Kixi |
+| POST | /admin/kixikilas/{id}/adiar | Adiar a kixikila que não encheu (nova data de início e de fim das candidaturas, com motivo) | mercado | RF-ORD-04 | Operador Kixi |
+| GET | /admin/kixikilas/{id}/ordem | Posições, datas, preferências, mandatos e dados do sorteio (O04) | mercado | RF-ORD-01, RF-ORD-02 | Operador Kixi |
+| GET | /admin/kixikilas/{id}/ordem/reproducao | Reproduzir o sorteio a partir da semente revelada (regra 6.4.4) | mercado | RF-ORD-01 | Operador Kixi |
+| GET | /candidaturas/{id}/mandato | Texto do mandato e calendário do próprio participante (ecrãs 13 e 14) | candidaturas | RF-CAN-07, RF-ORD-02 | Participante |
+| POST | /candidaturas/{id}/mandato/codigo | Pedir o código SMS para assinar o mandato (step-up) | candidaturas | RF-CAN-07 | Participante |
+| GET | /banco/painel | Painel do banco: filas, prazos, contribuições do mês e próximo ciclo, só com os clientes do banco (B02) | candidaturas | RF-BKO-01, RF-BKO-02 | Banco |
+| GET | /banco/ciclos/{id} | Contribuições dos clientes do banco num ciclo (B08); ciclo sem clientes do banco dá 404 | liquidacao | RF-BKO-02 | Banco |
+| POST | /banco/contribuicoes/{id}/incumprimento | O banco reporta o incumprimento do cliente; bloqueia novas candidaturas do participante até a exceção ser resolvida (regra 6.5). Exige `Idempotency-Key` | liquidacao | RF-LIQ-05 | Banco (supervisor) |
+| GET | /admin/lotes/{id} | Detalhe do lote: instruções com contas mascaradas e comparação com o razão (O05) | liquidacao | RF-LIQ-04, RF-BKO-04 | Financeiro |
+| POST | /admin/lotes/{id}/recusar | Recusar o lote com motivo; as instruções são revogadas e o job seguinte gera outro. Exige `Idempotency-Key` | liquidacao | RF-LIQ-04 | Financeiro |
+| GET | /admin/excecoes/{id} | Detalhe da exceção com a cronologia (O07) | liquidacao | RF-LIQ-05, RF-BKO-04 | Financeiro |
+| POST | /admin/excecoes/{id}/escalar | Escalar a exceção, com nota (`Idempotency-Key` opcional) | liquidacao | RF-LIQ-05 | Financeiro |
+| GET | /admin/painel | Painel do backoffice: lotes por aprovar, exceções, balancete, cabeças pagas e receitas com o IVA à parte (O01) | liquidacao | RF-BKO-04, RF-BKO-05 | Operador Kixi, Financeiro, Compliance |
+| GET | /me/carteira | Carteira: compromisso mensal, capacidade, total contribuído e recebido, próximo débito e próximo recebimento (ecrãs 11 e 20) | carteira | RF-CAR-01, RF-CAR-03 | Participante |
+| GET | /me/taxas | Taxas anuais do próprio participante e o comprovativo | faturacao | RF-FAT-02 | Participante |
+| GET | /me/notificacoes | Caixa de notificações, com cursor (ecrã 15) | notificacoes | a confirmar | Participante |
+| GET | /me/notificacoes/nao-lidas | Número de não lidas (sino da app) | notificacoes | a confirmar | Participante |
+| POST | /me/notificacoes/{id}/lida | Marcar uma notificação como lida | notificacoes | a confirmar | Participante |
+| POST | /me/notificacoes/lidas | Marcar todas como lidas (ecrã 15) | notificacoes | a confirmar | Participante |
+| GET/PUT | /me/notificacoes/preferencias | Consultar e guardar as preferências (os avisos obrigatórios não se desligam) | notificacoes | RF-NOT-03 | Participante |
+| POST | /me/dispositivos | Registar o token de push do telemóvel, ligado à sessão | notificacoes | RF-NOT-02 | Participante |
+| DELETE | /me/dispositivos/{id} | Remover o token de push ao terminar sessão | notificacoes | RF-NOT-02 | Participante |
+| GET | /health | Estado do serviço (fora de `/api/v1`) | sistema (`main.py`) | a confirmar | Público |
+
+### 11.2 Sessão nas apps web
+
+Nas três apps web, o pedido leva o cabeçalho `X-Kixi-Cliente: web`. Nesse caso, `POST /auth/2fa`, `POST /auth/operador/login` e `POST /auth/refresh` devolvem o refresh token no cookie `__Host-kixi_refresh` (`HttpOnly`, `Secure`, `SameSite=Strict`, `Path=/`) e não no JSON; `POST /auth/refresh` e `POST /auth/sair` leem-no do cookie e ignoram o corpo, e `POST /auth/sair` apaga-o. O `Origin` é obrigatório e tem de ser a própria origem da app; uma sessão de outra app é recusada com 403 `origem_invalida`. A app móvel não envia o cabeçalho e continua a mandar o refresh token no corpo (RNF-08).
 
 ## 12. Integração bancária — ciclo mensal
 

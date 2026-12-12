@@ -2,8 +2,10 @@
 # Validado na CI com `promtool check config` (job `observabilidade` da ci.yml), que também
 # verifica as regras de alertas.yml; os alertas têm testes em alertas.test.yml.
 #
-# Tudo pela rede `observabilidade` (internal: true, sem portas publicadas). Sem segredos:
-# nenhum alvo pede autenticação (as portas de métricas só existem na rede interna).
+# Duas redes internas, sem portas publicadas: `observabilidade_nucleo` (Alertmanager, Loki,
+# Alloy, Grafana; só aí o Prometheus escuta, em 172.30.31.10:9090) e `metricas_alvos` (Caddy,
+# worker, exporters; aí o Prometheus só faz pedidos). Sem segredos: nenhum alvo pede
+# autenticação (as portas de métricas só existem nessas redes).
 global:
   scrape_interval: 15s
   scrape_timeout: 10s
@@ -24,7 +26,7 @@ alerting:
 scrape_configs:
   - job_name: prometheus
     static_configs:
-      - targets: ["localhost:9090"]
+      - targets: ["172.30.31.10:9090"]  # = --web.listen-address (só no IP do núcleo)
 
   - job_name: alertmanager
     static_configs:
@@ -32,7 +34,7 @@ scrape_configs:
 
   # Worker Celery: métricas de negócio (kixi_job_*, kixi_razao_*, kixi_flg_*, kixi_ficheiro_*,
   # kixi_excecoes_*, kixi_auditoria_*; back/src/kixi/core/metricas.py) em 9101, só no IP fixo
-  # do worker na rede `observabilidade` (KIXI_METRICAS_ENDERECO; o worker não escala).
+  # do worker na rede `metricas_alvos` (KIXI_METRICAS_ENDERECO; o worker não escala).
   - job_name: worker
     static_configs:
       - targets: ["172.30.30.20:9101"]
@@ -68,3 +70,22 @@ scrape_configs:
   - job_name: blackbox-exporter
     static_configs:
       - targets: ["blackbox:9115"]
+
+  # node_exporter: CPU, memória, carga e o disco do volume de dados do Docker (mountpoint
+  # /disco-docker), mais as métricas kixi_backup_* do serviço `backup` (textfile collector).
+  - job_name: node
+    static_configs:
+      - targets: ["node-exporter:9100"]
+
+  # Logs: Loki (ingestão) e Alloy (recolha), para saber se os logs estão a chegar.
+  - job_name: loki
+    static_configs:
+      - targets: ["loki:3100"]
+
+  - job_name: alloy
+    static_configs:
+      - targets: ["alloy:12345"]
+
+  - job_name: grafana
+    static_configs:
+      - targets: ["grafana:3000"]

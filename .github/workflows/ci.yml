@@ -55,16 +55,19 @@ jobs:
       - run: pip-audit --require-hashes --disable-pip -r requirements/app.txt
       - run: pip-audit --require-hashes --disable-pip -r requirements/gateway.txt
 
-  # Configuração do Prometheus e do Alertmanager (perfil `observabilidade` do
-  # infra/docker-compose.yml): sintaxe, regras e testes das regras (alertas.test.yml), com as
-  # mesmas imagens (por digest) da VPS.
+  # Configuração do perfil `observabilidade` do infra/docker-compose.yml: Prometheus (sintaxe,
+  # regras e testes das regras, alertas.test.yml), Alertmanager (e as rotas), blackbox, Loki,
+  # Alloy, dashboards e provisionamento do Grafana, e o formato das métricas do backup. Com as
+  # mesmas imagens (por digest) da VPS: ao mudar uma imagem no compose, mudar aqui também.
   observabilidade:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     env:
-      PROMETHEUS_IMAGEM: prom/prometheus:v3.16.0-distroless@sha256:e8b8fb0e336fe0affce6f9ea347b11d24975465fd3ba8119420186679c3efd5f
+      PROMETHEUS_IMAGEM: prom/prometheus:v3.17.0-distroless@sha256:da69494562e9fa47571082e3f58f1441f39c5056095f374105ba71480a32245e
       ALERTMANAGER_IMAGEM: prom/alertmanager:v0.35.1-distroless@sha256:7c19e38c427d0106cb556435547e2802bec1188b0193efadbf20424358f46b3c
-      BLACKBOX_IMAGEM: prom/blackbox-exporter:v0.29.1-distroless@sha256:4d6d2d50ecabf3a0b10e8f6f5c4b14fc0c2326dcc2f7fe161668de722d5bf61e
+      BLACKBOX_IMAGEM: prom/blackbox-exporter:v0.30.0-distroless@sha256:61f75cc47f11a58f7bdc988f37a00cfff787bcf4a2ccd34c4d87ca49f170398e
+      LOKI_IMAGEM: grafana/loki:3.7.11@sha256:4c86f2ad5003304c8da84d29da2279b04eb999d716f8089c88e4fa4a44b0781e
+      ALLOY_IMAGEM: grafana/alloy:v1.22.1-distroless@sha256:4c3615f23c8dd0de91ba7bac5498f1303cd1c118d6105a7b68ea6038d8df1a90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -79,14 +82,90 @@ jobs:
           docker run --rm --entrypoint promtool -w /etc/prometheus \
             -v "$PWD/infra/observabilidade:/etc/prometheus:ro" "$PROMETHEUS_IMAGEM" \
             test rules alertas.test.yml
-      - name: amtool check-config
+      - name: amtool check-config e rotas (Watchdog só para o heartbeat)
         run: |
-          docker run --rm --entrypoint amtool -v "$PWD/infra/observabilidade:/cfg:ro" \
-            "$ALERTMANAGER_IMAGEM" check-config /cfg/alertmanager.yml
+          am() { docker run --rm --entrypoint amtool -v "$PWD/infra/observabilidade:/cfg:ro" \
+            "$ALERTMANAGER_IMAGEM" "$@"; }
+          am check-config /cfg/alertmanager.yml
+          rota() {  # rota <recetor esperado> <etiquetas...>
+            esperado="$1"; shift
+            obtido="$(am config routes test --config.file=/cfg/alertmanager.yml "$@")"
+            echo "$* -> $obtido"
+            [ "$obtido" = "$esperado" ]
+          }
+          rota heartbeat alertname=Watchdog severidade=nenhuma
+          rota equipa alertname=RazaoDesequilibrado severidade=critica
+          rota equipa alertname=DiscoQuaseCheio severidade=alta
       - name: blackbox --config.check
         run: |
           docker run --rm -v "$PWD/infra/observabilidade:/cfg:ro" "$BLACKBOX_IMAGEM" \
             --config.check --config.file=/cfg/blackbox.yml
+      - name: loki -verify-config
+        run: |
+          docker run --rm -v "$PWD/infra/observabilidade:/cfg:ro" "$LOKI_IMAGEM" \
+            -verify-config -config.expand-env=true -config.file=/cfg/loki.yml
+      - name: alloy fmt (formatado) e alloy validate
+        run: |
+          docker run --rm -v "$PWD/infra/observabilidade:/cfg:ro" "$ALLOY_IMAGEM" \
+            fmt /cfg/config.alloy | diff -u infra/observabilidade/config.alloy -
+          docker run --rm -e KIXI_AMBIENTE=ci -v "$PWD/infra/observabilidade:/cfg:ro" \
+            "$ALLOY_IMAGEM" validate /cfg/config.alloy
+      # O Trivy acusa um CVE nos receivers OTLP do OpenTelemetry Collector embutido no Alloy;
+      # a avaliação desse achado parte de o Alloy não ter nenhum componente otelcol.*.
+      - name: config.alloy sem componentes otelcol.* (receivers OTLP)
+        run: |
+          if grep -nE '^\s*otelcol\.' infra/observabilidade/config.alloy; then
+            echo "::error::config.alloy usa otelcol.*: rever o achado do Trivy ao Alloy"; exit 1
+          fi
+      - name: Dashboards do Grafana (JSON, uid e fontes de dados provisionadas)
+        run: python3 -I infra/ci/verificar-dashboards.py
+      # A mesma imagem kixi-grafana da VPS (infra/grafana), com o provisionamento do
+      # repositório e as definições de autenticação do compose: as 2 fontes de dados e todos
+      # os dashboards têm de aparecer depois do login; sem login e com Basic o Grafana
+      # responde 401; o zanzana (OpenFGA) fica desligado. Palavra-passe aleatória, deitada fora.
+      - name: Grafana arranca com o provisionamento
+        run: |
+          docker build -q -t kixi-grafana:ci infra/grafana
+          d="$RUNNER_TEMP/grafana" && mkdir -p "$d"
+          openssl rand -hex 16 | tr -d '\n' >"$d/senha" && chmod 0444 "$d/senha"
+          docker run -d --name grafana-ci -p 127.0.0.1:3000:3000 \
+            -e GF_SECURITY_ADMIN_PASSWORD__FILE=/run/secrets/senha \
+            -e GF_AUTH_ANONYMOUS_ENABLED=false -e GF_AUTH_BASIC_ENABLED=false \
+            -e GF_FEATURE_TOGGLES_ZANZANA=false -e GF_SECURITY_COOKIE_SECURE=true \
+            -e GF_PLUGINS_PREINSTALL_DISABLED=true \
+            -e GF_ANALYTICS_REPORTING_ENABLED=false -e GF_ANALYTICS_CHECK_FOR_UPDATES=false \
+            -v "$d/senha:/run/secrets/senha:ro" \
+            -v "$PWD/infra/observabilidade/grafana/provisioning:/etc/grafana/provisioning:ro" \
+            -v "$PWD/infra/observabilidade/grafana/dashboards:/etc/grafana/dashboards:ro" \
+            kixi-grafana:ci
+          g=http://localhost:3000  # localhost: o curl manda os cookies Secure por http aqui
+          for _ in $(seq 1 60); do curl -fsS "$g/api/health" >/dev/null && break; sleep 2; done
+          test "$(curl -s -o /dev/null -w '%{http_code}' "$g/api/search")" = 401
+          test "$(curl -s -o /dev/null -w '%{http_code}' -u "admin:$(cat "$d/senha")" \
+            "$g/api/datasources")" = 401
+          curl -fsS -c "$d/cookies" -H 'Content-Type: application/json' \
+            --data "{\"user\":\"admin\",\"password\":\"$(cat "$d/senha")\"}" "$g/login" >/dev/null
+          api() { curl -fsS -b "$d/cookies" "$g$1"; }
+          fontes="$(api /api/datasources \
+            | python3 -c 'import json,sys; print(" ".join(sorted(d["uid"] for d in json.load(sys.stdin))))')"
+          echo "fontes: $fontes"; test "$fontes" = "loki prometheus"
+          n="$(api '/api/search?type=dash-db' | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))')"
+          esperados="$(ls infra/observabilidade/grafana/dashboards/*.json | wc -l)"
+          echo "dashboards: $n de $esperados"; test "$n" = "$esperados"
+          api /api/frontend/settings | python3 -c \
+            'import json,sys; t=json.load(sys.stdin).get("featureToggles",{}); print("zanzana:", t.get("zanzana")); assert not t.get("zanzana")'
+          if docker logs grafana-ci 2>&1 | grep -E 'level=error' ; then exit 1; fi
+      - name: Métricas do backup (escrita atómica e formato do textfile)
+        run: |
+          d="$RUNNER_TEMP/metricas" && mkdir -p "$d"
+          KIXI_DIR_METRICAS="$d" bash -c 'source infra/postgres/kixi-comum.sh
+            printf "# HELP kixi_backup_teste t\n# TYPE kixi_backup_teste gauge\nkixi_backup_teste 1\n" \
+              | escrever_metricas kixi_backup_teste
+            test "$(metrica_anterior kixi_backup_teste kixi_backup_teste 0)" = 1'
+          test "$(stat -c %a "$d/kixi_backup_teste.prom")" = 644  # o node_exporter é outro uid
+          test -z "$(find "$d" -name '.*' -type f)"                # nenhum temporário deixado
+          docker run --rm -i --entrypoint promtool "$PROMETHEUS_IMAGEM" check metrics \
+            <"$d/kixi_backup_teste.prom"
       - name: docker compose config (todos os perfis, segredos vazios e imagens fictícias)
         run: |
           d="$RUNNER_TEMP/segredos" && mkdir -p "$d"
@@ -94,7 +173,8 @@ jobs:
           grep -oE 'KIXI_DIR_SEGREDOS:-[^}]*}/[^"]+' infra/docker-compose.yml \
             | sed 's#.*/##' | sort -u | while read -r f; do touch "$d/$f"; done
           KIXI_DIR_SEGREDOS="$d" KIXI_AMBIENTE=ci KIXI_IMAGEM_APP=a KIXI_IMAGEM_CADDY=c \
-            KIXI_IMAGEM_POSTGRES=p KIXI_IMAGEM_REDIS=r KIXI_DOMINIO_API=api.kixi.test \
+            KIXI_IMAGEM_POSTGRES=p KIXI_IMAGEM_REDIS=r KIXI_IMAGEM_GRAFANA=g KIXI_GID_SYSTEMD_JOURNAL=999 \
+            KIXI_DOMINIO_API=api.kixi.test \
             KIXI_DOMINIO_APP=app.kixi.test KIXI_DOMINIO_BANCO=banco.kixi.test \
             KIXI_DOMINIO_BACKOFFICE=backoffice.kixi.test \
             docker compose -f infra/docker-compose.yml --profile observabilidade \

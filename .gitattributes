@@ -1,0 +1,5 @@
+# Scripts que correm em contentores Linux: sempre LF, também em checkouts no Windows
+# (core.autocrlf=true punha CRLF e o initdb do Postgres falhava com "bash\r").
+*.sh      text eol=lf
+*.alloy   text eol=lf
+Dockerfile text eol=lf

@@ -1,0 +1,28 @@
+# Fontes de dados do Grafana (perfil `observabilidade`), provisionadas por ficheiro: não se
+# editam na interface (editable: false). Os uid são os que os dashboards usam
+# (infra/observabilidade/grafana/dashboards/*.json; verificado na CI).
+apiVersion: 1
+
+# Apaga as fontes provisionadas que deixem de estar neste ficheiro.
+prune: true
+
+datasources:
+  - name: Prometheus
+    uid: prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: false
+    jsonData:
+      httpMethod: POST
+      timeInterval: 15s  # = scrape_interval do prometheus.yml
+
+  - name: Loki
+    uid: loki
+    type: loki
+    access: proxy
+    url: http://loki:3100
+    editable: false
+    jsonData:
+      maxLines: 1000

@@ -1,0 +1,3 @@
+# Sem alertas no Grafana: as regras estão no Prometheus (infra/observabilidade/alertas.yml) e
+# saem pelo Alertmanager. O Grafana lê esta pasta no arranque; vazia daria erro no log.
+apiVersion: 1

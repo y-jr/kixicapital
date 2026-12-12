@@ -1,0 +1,153 @@
+// Grafana Alloy (perfil `observabilidade` do infra/docker-compose.yml; RNF-14): lê os logs dos
+// contentores do projeto no journal do host e envia-os para o Loki. Validado na CI com
+// `alloy fmt` e `alloy validate` (job `observabilidade` da ci.yml). Sem componentes
+// `otelcol.*` (a CI falha se aparecerem; premissa da análise do Trivy ao Alloy).
+//
+// Como lê (mínimo de privilégios; ver docs/operacao/vps.md):
+//   - os contentores escrevem pelo driver `journald` do Docker (âncora `logging: &logs` do
+//     compose), que põe em cada entrada CONTAINER_NAME, PRIORITY e as etiquetas do compose
+//     (COM_DOCKER_COMPOSE_PROJECT, COM_DOCKER_COMPOSE_SERVICE);
+//   - o Alloy lê /var/log/journal só de leitura, como membro do grupo systemd-journal, sem
+//     root, sem capabilities e sem o socket do Docker. NÃO lê /var/lib/docker/containers
+//     (os config.v2.json têm o ambiente dos contentores, incluindo a chave do selo da
+//     auditoria do worker.env);
+//   - `matches` filtra no próprio journal (vários termos = E): só entradas do projeto `kixi`
+//     E escritas pelo docker.service (_SYSTEMD_UNIT é um campo de confiança, posto pelo
+//     journald: um processo do host não o consegue falsificar). Os logs do sistema (sshd com
+//     IPs, sudo, kernel...) nunca saem do host;
+//   - à parte, só as mensagens do próprio journald a dizer que descartou linhas por excesso
+//     de ritmo (_TRANSPORT=driver + MESSAGE_ID de "journal dropped"), contadas numa métrica
+//     para o alerta JournaldDescartouLogs.
+//
+// Etiquetas (baixa cardinalidade): servico (serviço do compose, ou "journald"), fluxo
+// (stdout/stderr, da PRIORITY que o Docker põe: 6/3), nivel (só valores conhecidos, das
+// linhas JSON) e as externas sistema/ambiente. Nada de ids de contentor, de pedido ou de
+// utilizador em etiquetas: ficam no corpo da linha, se lá estiverem. Endereços IPv4 no corpo
+// ficam com o último octeto a 0 (p.ex. o access log do Uvicorn; revisão M3).
+
+// --- Contentores do projeto ---------------------------------------------------------------
+
+loki.relabel "journal" {
+	forward_to = []
+
+	rule {
+		source_labels = ["__journal_com_docker_compose_service"]
+		target_label  = "servico"
+	}
+
+	// Sem serviço do compose (não devia acontecer com o `matches` abaixo): fora.
+	rule {
+		source_labels = ["__journal_com_docker_compose_service"]
+		regex         = ""
+		action        = "drop"
+	}
+
+	rule {
+		source_labels = ["__journal_priority"]
+		regex         = "6"
+		target_label  = "fluxo"
+		replacement   = "stdout"
+	}
+
+	rule {
+		source_labels = ["__journal_priority"]
+		regex         = "3"
+		target_label  = "fluxo"
+		replacement   = "stderr"
+	}
+}
+
+loki.source.journal "contentores" {
+	path           = "/var/log/journal"
+	matches        = "COM_DOCKER_COMPOSE_PROJECT=kixi _SYSTEMD_UNIT=docker.service"
+	max_age        = "12h"
+	relabel_rules  = loki.relabel.journal.rules
+	format_as_json = false
+	forward_to     = [loki.process.contentores.receiver]
+}
+
+loki.process "contentores" {
+	// O `job` que o loki.source.journal põe sozinho (constante) não acrescenta nada.
+	stage.label_drop {
+		values = ["job"]
+	}
+
+	// IPv4 no corpo com o último octeto a 0 (/24, como o Caddy). O IP completo fica só na
+	// auditoria da app e no journal do host (MaxRetentionSec; vps.md).
+	stage.replace {
+		expression = "\\b(?:\\d{1,3}\\.){3}(\\d{1,3})\\b"
+		replace    = "0"
+	}
+
+	// Nível, se a linha for JSON: `nivel` na app (kixi/core/registos.py) e no backup
+	// (kixi-comum.sh), `level` no Caddy. Em minúsculas e só valores conhecidos (cardinalidade
+	// baixa); o id de correlação e o resto ficam no corpo da linha, nunca em etiquetas.
+	stage.json {
+		expressions = {nivel = "nivel || level"}
+	}
+
+	stage.template {
+		source   = "nivel"
+		template = "{{ ToLower .Value }}"
+	}
+
+	stage.labels {
+		values = {nivel = ""}
+	}
+
+	stage.match {
+		selector = "{servico=~\".+\", nivel!~\"debug|info|warn|warning|aviso|error|erro|critical|fatal|panic\"}"
+
+		stage.label_drop {
+			values = ["nivel"]
+		}
+	}
+
+	forward_to = [loki.write.local.receiver]
+}
+
+// --- Linhas descartadas pelo journald ------------------------------------------------------
+// "Suppressed N messages from <unidade>": o limite de ritmo do journald (vps.md) cortou
+// linhas. Contadas em loki_process_custom_journald_linhas_suprimidas_total (alerta
+// JournaldDescartouLogs) e enviadas ao Loki com servico="journald".
+
+loki.source.journal "journald" {
+	path       = "/var/log/journal"
+	matches    = "_TRANSPORT=driver MESSAGE_ID=a596d6fe7bfa4994828e72309e95d61e"
+	max_age    = "12h"
+	labels     = {servico = "journald"}
+	forward_to = [loki.process.journald.receiver]
+}
+
+loki.process "journald" {
+	stage.label_drop {
+		values = ["job"]
+	}
+
+	stage.regex {
+		expression = "Suppressed (?P<suprimidas>[0-9]+) messages from (?P<unidade>\\S+)"
+	}
+
+	stage.metrics {
+		metric.counter {
+			name              = "journald_linhas_suprimidas_total"
+			description       = "Linhas descartadas pelo limite de ritmo do journald (todas as unidades; os contentores entram pelo docker.service)."
+			source            = "suprimidas"
+			action            = "add"
+			max_idle_duration = "24h"
+		}
+	}
+
+	forward_to = [loki.write.local.receiver]
+}
+
+loki.write "local" {
+	endpoint {
+		url = "http://loki:3100/loki/api/v1/push"
+	}
+
+	external_labels = {
+		sistema  = "kixi",
+		ambiente = sys.env("KIXI_AMBIENTE"),
+	}
+}

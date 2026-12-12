@@ -15,6 +15,7 @@
 | `0011_revisao_notificacoes` | S5 | revisão de segurança: a auditoria da `notificacao` omite os `parametros` (M1: a retenção apaga de facto); `dispositivo.sessao_familia_id` (B1: o logout apaga o telemóvel) |
 | `0012_auditoria_particionada_e_selada` | pós-S6 | `auditoria` particionada por mês (RANGE de `em`, UTC) com DEFAULT de segurança; `kixi_auditoria_garantir_particoes`; `auditoria_selo` (cadeia de selos HMAC, só de acrescento) (RNF-12; revisão de segurança S0) |
 | `0014_selo_auditoria_endurecido` | pós-S6 | revisão de segurança da selagem: o trigger dos selos valida contra os dados reais (M2); `kixi_auditoria_transacoes_abertas()` para o papel `kixi_selador` (I1) |
+| `0015_dono_imutavel` | pós-S6 | revisão de segurança (B9): `conta_bancaria` (`id`, `utilizador_id`, `banco_id`, `numero_hash`) e `dispositivo` (`id`, `utilizador_id`, `token_hash`) imutáveis por trigger (ENABLE ALWAYS): o cifrado, preso à linha pelo AAD, fica também preso ao dono |
 
 ## Auditoria particionada e selada (0012)
 
@@ -204,6 +205,47 @@ O dono das tabelas ou um superutilizador anula tudo isto (`ALTER TABLE ... DISAB
 - não publicar as portas do Postgres, Redis e MinIO na VPS (o Docker contorna o UFW): sem `ports:`
   ou só `127.0.0.1:`. O `docker-compose.yml` atual é só para desenvolvimento.
 
+### Recifragem das colunas cifradas (RNF-07, pendente de segurança pós-S6)
+
+Desde o pendente "AES-GCM com o id da linha", o dado associado da cifra por campo leva o id da
+linha (`core/cifra.py`, formato 2). **O formato 1 (AAD só com o campo) só existe em bases de
+dev**: não houve staging nem produção antes desta mudança. Só se lê com `KIXI_AMBIENTE=dev`;
+fora de dev é recusado (`ChaveInvalida`) e, por desenho, o `recifrar-campos` também não o
+converte (conta essas linhas como falhadas e sai com 1). `KIXI_AMBIENTE=dev` é **proibido em
+staging e produção** (além disto, desliga as verificações de segredos do `config.py`). A
+leitura do formato 1 (`_decifrar_legado`) é para remover antes de produção.
+
+Para passar os cifrados ao formato atual (e, numa rotação, à versão de chave atual), sem
+migração de esquema, com o serviço `migracao` do `infra/docker-compose.yml` (recebe a
+`KIXI_DATABASE_URL` do `kixi_migracao` por `migracao.env`; nada de palavras-passe na linha de
+comando nem no histórico da shell):
+
+```bash
+docker compose run --rm migracao python -m kixi.cli recifrar-campos [--lote 500]
+```
+
+Em dev, com o `docker-compose.yml` da raiz, basta `python -m kixi.cli recifrar-campos` (o
+utilizador `kixi` de dev é o dono).
+
+- **Papel: `kixi_migracao`** (entra como `kixi_owner`, o dono), como as migrações. O
+  `kixi_app` tem `UPDATE` em `utilizador`, `conta_bancaria`, `operador` e `dispositivo`
+  (`infra/postgres/permissoes.sql`) e recifra essas colunas, mas o segredo do sorteio está
+  protegido pelo trigger `trg_kixikila_sorteio` (0006/0007, ENABLE ALWAYS). O comando
+  desliga-o com `ALTER TABLE kixikila DISABLE TRIGGER` dentro da transação de cada lote e
+  repõe o estado lido de `pg_trigger` antes do COMMIT (DDL transacional: nenhuma outra sessão
+  o vê desligado); só o dono o pode fazer. O compromisso (SHA-256 do segredo) não muda e
+  continua a ser verificado no sorteio.
+- Se o trigger já estiver desligado (ou não existir) antes de começar, o comando recusa e
+  regista um aviso: alguém o desligou fora daqui, e isso investiga-se. O `ALTER TABLE` espera
+  no máximo 5 s pelo trinco da tabela (`lock_timeout`), em 3 tentativas; depois desiste com
+  uma mensagem sem SQL. Correr fora das horas dos jobs da CLKC.
+- Auditado: cada UPDATE (ator `cli:recifrar-campos`, ação `recifrar_campos`; a coluna bytea
+  sai `[omitido]`) e cada lote com o trigger suspenso (evento
+  `recifrar_campos_trigger_suspenso`). Os triggers de auditoria não são tocados.
+- Idempotente e reexecutável: só toca nas linhas cujo cabeçalho não é o atual. Sai com 1 se
+  alguma linha não se decifrar (fica como está) ou se uma tabela for recusada. Os logs e a
+  saída só têm contagens por tabela.
+
 ## Auditoria (0002)
 
 Cada tabela de negócio tem dois triggers que escrevem em `auditoria` na mesma transação. Numa
@@ -211,10 +253,14 @@ tabela nova, a migração tem de os criar (o teste `test_todas_as_tabelas_tem_tr
 falha se faltarem):
 
 ```python
-op.execute("CREATE TRIGGER trg_<t>_auditoria AFTER INSERT OR UPDATE OR DELETE ON <t> "
-           "FOR EACH ROW EXECUTE FUNCTION kixi_auditar('<campo pessoal extra>', ...)")
-op.execute("CREATE TRIGGER trg_<t>_auditoria_truncate AFTER TRUNCATE ON <t> "
-           "FOR EACH STATEMENT EXECUTE FUNCTION kixi_auditar()")
+op.execute(
+    "CREATE TRIGGER trg_<t>_auditoria AFTER INSERT OR UPDATE OR DELETE ON <t> "
+    "FOR EACH ROW EXECUTE FUNCTION kixi_auditar('<campo pessoal extra>', ...)"
+)
+op.execute(
+    "CREATE TRIGGER trg_<t>_auditoria_truncate AFTER TRUNCATE ON <t> "
+    "FOR EACH STATEMENT EXECUTE FUNCTION kixi_auditar()"
+)
 ```
 
 Depois de os criar: `ALTER TABLE <t> ENABLE ALWAYS TRIGGER trg_<t>_auditoria` (e o `_truncate`),

@@ -1,0 +1,92 @@
+# Loki (perfil `observabilidade` do infra/docker-compose.yml; RNF-14). Um só binário, índice
+# TSDB e blocos no sistema de ficheiros do volume `loki_dados`. Validado na CI com
+# `loki -verify-config -config.expand-env=true` (job `observabilidade` da ci.yml).
+#
+# Retenção: KIXI_LOKI_RETENCAO (infra/.env; 744h = 31 dias por omissão), aplicada pelo
+# compactor. São logs de operação (sem dados pessoais, RNF-13): NÃO substituem a auditoria
+# (tabela `auditoria`, 10 anos, selada; RNF-12) nem o arquivo dos ficheiros bancários (MinIO
+# com object lock). Não há limite por tamanho: o alerta DiscoQuaseCheio vigia o volume.
+#
+# Sem autenticação (auth_enabled: false): o Loki só existe na rede `observabilidade_nucleo`
+# (internal, sem `ports:`), onde estão apenas o Alloy (escreve), o Grafana (lê), o
+# Prometheus (/metrics) e o Alertmanager. Os alvos das métricas (Caddy, worker, exporters)
+# estão noutra rede e não lhe chegam. Sem API de apagamento (deletion_mode: disabled).
+auth_enabled: false
+
+server:
+  http_listen_port: 3100
+  grpc_listen_port: 9095
+  log_level: warn
+
+common:
+  instance_addr: 127.0.0.1
+  path_prefix: /loki
+  storage:
+    filesystem:
+      chunks_directory: /loki/chunks
+      rules_directory: /loki/rules
+  replication_factor: 1
+  ring:
+    kvstore:
+      store: inmemory
+
+schema_config:
+  configs:
+    - from: 2026-01-01
+      store: tsdb
+      object_store: filesystem
+      schema: v13
+      index:
+        prefix: index_
+        period: 24h
+
+limits_config:
+  retention_period: ${KIXI_LOKI_RETENCAO:-744h}
+  # Linhas com mais de 7 dias (p.ex. logs antigos de um contentor) não entram.
+  reject_old_samples: true
+  reject_old_samples_max_age: 168h
+  # Uma VPS pequena: poucos serviços e etiquetas de baixa cardinalidade (servico, fluxo,
+  # nivel). Tetos de ingestão para um serviço a escrever em ciclo não encher o disco: 256 KB/s
+  # no total e 128 KB/s por stream (o volume normal é de poucos KB/s). Acima disso o Loki
+  # recusa (429) e o Alloy tenta de novo e acaba por descartar; o journal do host guarda
+  # tudo. Pior caso a 256 KB/s: ~21 GB/dia antes da compressão (~5-10x); o alerta
+  # DiscoQuaseCheio avisa antes de encher.
+  ingestion_rate_mb: 0.25
+  ingestion_burst_size_mb: 2
+  per_stream_rate_limit: 128KB
+  per_stream_rate_limit_burst: 1MB
+  max_line_size: 16KB
+  max_line_size_truncate: true
+  max_label_names_per_series: 10
+  max_global_streams_per_user: 1000
+  max_query_series: 500
+  max_query_lookback: ${KIXI_LOKI_RETENCAO:-744h}
+  # Só as etiquetas que o Alloy põe (servico, fluxo, nivel, sistema, ambiente): sem o
+  # `service_name` nem o `detected_level` que o Loki deduziria sozinho.
+  discover_service_name: []
+  discover_log_levels: false
+  # Sem API de apagamento (a retenção continua pelo compactor): quem chegar ao Loki não apaga
+  # logs (revisão M1).
+  deletion_mode: disabled
+
+compactor:
+  working_directory: /loki/compactor
+  compaction_interval: 10m
+  retention_enabled: true
+  retention_delete_delay: 2h
+  delete_request_store: filesystem
+
+query_range:
+  results_cache:
+    cache:
+      embedded_cache:
+        enabled: true
+        max_size_mb: 64
+
+ruler:
+  # Sem regras no Loki: os alertas estão no Prometheus (alertas.yml).
+  enable_api: false
+
+# Sem envio de estatísticas de uso para a Grafana Labs (e sem saída para a internet).
+analytics:
+  reporting_enabled: false

@@ -25,12 +25,12 @@ from datetime import UTC, datetime
 from typing import Any
 
 from prometheus_client import Counter, Gauge
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.pool import NullPool
 
 from kixi.config import get_settings
 from kixi.core.contexto import em_contexto
-from kixi.core.db import SessaoKixi
+from kixi.core.db import SessaoKixi, criar_motor
 from kixi.modules.auditoria import service as auditoria
 from kixi.workers.celery_app import celery_app
 from kixi.workers.tarefas import _correr
@@ -60,7 +60,7 @@ ANCORA_FALHAS = Counter(
 
 async def _correr_selo[T](job: str, caso: Callable[[AsyncSession], Awaitable[T]]) -> T:
     """Como `tarefas._correr`, mas com a ligação do kixi_selador."""
-    engine = create_async_engine(auditoria.url_bd_selo(), poolclass=NullPool)
+    engine = criar_motor(auditoria.url_bd_selo(), poolclass=NullPool)
     try:
         fabrica = async_sessionmaker(engine, expire_on_commit=False, sync_session_class=SessaoKixi)
         with em_contexto(f"job:{job}"):

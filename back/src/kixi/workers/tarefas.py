@@ -12,12 +12,12 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from sqlalchemy.exc import DBAPIError, InterfaceError, OperationalError
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.pool import NullPool
 
 from kixi.config import get_settings
 from kixi.core.contexto import em_contexto
-from kixi.core.db import SessaoKixi
+from kixi.core.db import SessaoKixi, criar_motor
 from kixi.core.envelope import EnvelopeInvalido
 from kixi.core.fila import FilaCelery
 from kixi.modules.candidaturas import service as candidaturas
@@ -73,7 +73,7 @@ def transitorio(erro: BaseException) -> bool:
 
 
 async def _correr[T](job: str, caso: Callable[[AsyncSession], Awaitable[T]]) -> T:
-    engine = create_async_engine(get_settings().database_url, poolclass=NullPool)
+    engine = criar_motor(get_settings().database_url, poolclass=NullPool)
     try:
         fabrica = async_sessionmaker(engine, expire_on_commit=False, sync_session_class=SessaoKixi)
         with em_contexto(f"job:{job}"):

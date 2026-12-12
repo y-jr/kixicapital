@@ -139,7 +139,7 @@ async def _entregar_push(
         try:
             await push.enviar(
                 MensagemPush(
-                    token=decifrar(d.token_cifrado, CAMPO_CIFRA),
+                    token=decifrar(d.token_cifrado, CAMPO_CIFRA, id_linha=d.id),
                     titulo=texto.titulo,
                     corpo=texto.corpo,
                     dados={"evento": n.evento, **ids},

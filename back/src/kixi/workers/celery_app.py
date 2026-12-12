@@ -8,13 +8,16 @@ mensagens do gateway (`kixi.liquidacao.registar_envio`, `kixi.liquidacao.importa
 docs/contrato-fila-gateway.md). O gateway consome a fila `gateway`.
 """
 
+import logging
 from datetime import timedelta
+from typing import Any
 
-from celery import Celery
+from celery import Celery, signals
 from celery.schedules import crontab
 
 from kixi.config import get_settings
 from kixi.core.fila import FILA_KIXI
+from kixi.core.registos import configurar_registos
 
 settings = get_settings()
 
@@ -37,6 +40,15 @@ celery_app.conf.update(
     task_default_queue=FILA_KIXI,
     task_routes={"kixi.*": {"queue": FILA_KIXI}},
 )
+
+
+@signals.after_setup_logger.connect
+def _registos_json(**_: Any) -> None:
+    """Logs do logger `kixi` no worker em JSON, como na API (`core/registos.py`), para o
+    Loki. Sem propagar ao root do Celery, para não sair cada linha duas vezes."""
+    configurar_registos()
+    logging.getLogger("kixi").propagate = False
+
 
 # Disparos do calendário. As tarefas verificam elas próprias quais ciclos estão em D−5/D0.
 celery_app.conf.beat_schedule = {

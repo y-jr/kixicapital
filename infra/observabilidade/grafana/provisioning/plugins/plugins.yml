@@ -1,0 +1,3 @@
+# Sem apps de plugins (o Grafana lê esta pasta no arranque; vazia daria erro no log).
+apiVersion: 1
+apps: []

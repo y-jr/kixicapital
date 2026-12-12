@@ -7,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from kixi.config import get_settings
 from kixi.core.contexto import CABECALHO_CORRELACAO, MiddlewareContexto
 from kixi.core.errors import registar_handlers
+from kixi.core.registos import configurar_registos
 from kixi.modules.auditoria import api as auditoria
 from kixi.modules.candidaturas import api as candidaturas
 from kixi.modules.carteira import api as carteira
@@ -47,6 +48,7 @@ async def _arranque(app: FastAPI) -> AsyncIterator[None]:
 
 def create_app() -> FastAPI:
     settings = get_settings()
+    configurar_registos()  # logs JSON com o id de correlação (RNF-14)
     app = FastAPI(
         title="Kixi Capital API",
         version="0.1.0",

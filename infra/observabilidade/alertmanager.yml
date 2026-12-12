@@ -6,6 +6,12 @@
 # por isso é um segredo e vem do Vault, como os outros, num ficheiro lido com `url_file`
 # (o Alertmanager não expande variáveis de ambiente na configuração). Ficheiro:
 # ${KIXI_DIR_SEGREDOS}/alertmanager_webhook_url, dono 65532 (utilizador da imagem), 0400.
+#
+# Monitor externo (dead man's switch): o alerta Watchdog (alertas.yml) está sempre a disparar
+# e vai, sozinho, para o recetor `heartbeat`, um URL de ping de um serviço FORA da VPS
+# (healthchecks.io ou um Uptime Kuma noutra máquina; destino a confirmar). Se os pings
+# pararem, esse serviço avisa a equipa: VPS, Prometheus, Alertmanager ou saída em baixo.
+# URL (também com token) em ${KIXI_DIR_SEGREDOS}/alertmanager_heartbeat_url, dono 65532, 0400.
 route:
   receiver: equipa
   group_by: [alertname, severidade]
@@ -13,6 +19,13 @@ route:
   group_interval: 5m
   repeat_interval: 4h
   routes:
+    # Prova de vida para o monitor externo: de minuto a minuto, nunca para a equipa.
+    - matchers: ['alertname="Watchdog"']
+      receiver: heartbeat
+      group_by: [alertname]
+      group_wait: 0s
+      group_interval: 1m
+      repeat_interval: 1m
     # Críticos (razão desequilibrado, FLG divergente, arquivo de WAL): saem logo e repetem
     # de hora a hora. TC-14 pede o alerta do razão em menos de 5 minutos.
     - matchers: ['severidade="critica"']
@@ -26,6 +39,9 @@ inhibit_rules:
     target_matchers: ['alertname="VerificacaoRazaoParada"']
   - source_matchers: ['alertname="AlvoEmBaixo"', 'job="postgres"']
     target_matchers: ['alertname=~"ArquivoWal.*"']
+  # Sem node_exporter, as métricas do host e do backup desaparecem: só o HostEmBaixo.
+  - source_matchers: ['alertname="HostEmBaixo"']
+    target_matchers: ['alertname=~"ServicoBackupParado|BackupCompletoEmFalta"']
 
 receivers:
   - name: equipa
@@ -33,4 +49,14 @@ receivers:
       - url_file: /run/secrets/alertmanager_webhook_url
         send_resolved: true
         max_alerts: 20
+        timeout: 10s
+  # Só o Watchdog. Sem send_resolved (nunca resolve) e só um alerta por envio: o corpo não
+  # interessa, o serviço externo só conta os pings. healthchecks.io aceita POST no URL de
+  # ping; um Uptime Kuma (monitor "Push") tem de aceitar POST (confirmar a versão) ou levar
+  # um relé.
+  - name: heartbeat
+    webhook_configs:
+      - url_file: /run/secrets/alertmanager_heartbeat_url
+        send_resolved: false
+        max_alerts: 1
         timeout: 10s
