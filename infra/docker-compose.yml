@@ -336,10 +336,10 @@ services:
   # sem `ports:` e com limites de memória/CPU para uma VPS pequena (~2,5 GB e 3,5 vCPU no
   # total do perfil). Configuração em infra/observabilidade/ (validada na CI: promtool,
   # amtool, loki -verify-config, alloy validate, dashboards). Consulta: túnel SSH (vps.md).
-  # Linha LTS 3.13 (3.13.6): a 3.16.0 traz golang.org/x/net com o CVE-2026-78661 (Trivy,
-  # 03/12/2026) e a 3.13.6 já não. Voltar à linha corrente quando sair uma versão corrigida.
+  # 3.17.0 (12/12/2026): a LTS 3.13.7 traz go-openapi/swag com o CVE-2026-85280 e a 3.17.0
+  # já não (Trivy). Fixada por digest; atualizar de propósito e voltar a correr o Trivy.
   prometheus:
-    image: prom/prometheus:v3.13.6-distroless@sha256:87693aa00ec4c4460b9ee0d24ae687a456c6c05a3969a6ef094e5252789fd1e7
+    image: prom/prometheus:v3.17.0-distroless@sha256:da69494562e9fa47571082e3f58f1441f39c5056095f374105ba71480a32245e
     profiles: [observabilidade]
     restart: unless-stopped
     command:
@@ -515,7 +515,7 @@ services:
   # inteiro fica legível pelo Alloy (também sshd e sudo); o filtro é na configuração, por isso
   # o risco de um Alloy comprometido é ler os logs do sistema, não segredos (vps.md).
   alloy:
-    image: grafana/alloy:v1.22.0-distroless@sha256:93f42f50ac0552efa385a73554584944f1d78c7f7a4fd6d0790b13834e031e8e
+    image: grafana/alloy:v1.22.1-distroless@sha256:4c3615f23c8dd0de91ba7bac5498f1303cd1c118d6105a7b68ea6038d8df1a90
     profiles: [observabilidade]
     restart: unless-stopped
     command:

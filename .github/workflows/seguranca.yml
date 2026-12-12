@@ -45,13 +45,13 @@ env:
   # Imagens de terceiros do perfil `observabilidade` (iguais às do infra/docker-compose.yml e
   # do job `observabilidade` da ci.yml; ao mudar uma, mudar as três).
   IMAGENS_OBSERVABILIDADE: >-
-    prom/prometheus:v3.13.6-distroless@sha256:87693aa00ec4c4460b9ee0d24ae687a456c6c05a3969a6ef094e5252789fd1e7
+    prom/prometheus:v3.17.0-distroless@sha256:da69494562e9fa47571082e3f58f1441f39c5056095f374105ba71480a32245e
     prom/alertmanager:v0.35.1-distroless@sha256:7c19e38c427d0106cb556435547e2802bec1188b0193efadbf20424358f46b3c
     prom/blackbox-exporter:v0.30.0-distroless@sha256:61f75cc47f11a58f7bdc988f37a00cfff787bcf4a2ccd34c4d87ca49f170398e
     quay.io/prometheuscommunity/postgres-exporter:v0.21.1@sha256:a88794758ad461c75f3825b51cde4bde730bdff04b3b24d00efe14217e41f615
     prom/node-exporter:v1.13.1-distroless@sha256:eff07245bb583af003f21fb238cea72480a0df30856f0d75337d8ca7ded1f9af
     grafana/loki:3.7.11@sha256:4c86f2ad5003304c8da84d29da2279b04eb999d716f8089c88e4fa4a44b0781e
-    grafana/alloy:v1.22.0-distroless@sha256:93f42f50ac0552efa385a73554584944f1d78c7f7a4fd6d0790b13834e031e8e
+    grafana/alloy:v1.22.1-distroless@sha256:4c3615f23c8dd0de91ba7bac5498f1303cd1c118d6105a7b68ea6038d8df1a90
 
 jobs:
   seguranca-codigo:

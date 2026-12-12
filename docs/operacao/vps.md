@@ -85,11 +85,11 @@ docker compose --env-file .env --profile observabilidade up -d
 
 | Serviço | Imagem (por digest) | Redes | O quê |
 | --- | --- | --- | --- |
-| `prometheus` | `prom/prometheus:v3.13.6-distroless` (LTS; a 3.16.0 tinha o CVE-2026-78661) | `observabilidade_nucleo` (172.30.31.10, onde escuta), `metricas_alvos` (172.30.30.10, só pedidos) | lê as métricas de 15 em 15 s, avalia `alertas.yml`, retém 30 dias / 5 GB (`KIXI_PROMETHEUS_RETENCAO`) |
+| `prometheus` | `prom/prometheus:v3.17.0-distroless` (a LTS 3.13.7 tinha o CVE-2026-85280) | `observabilidade_nucleo` (172.30.31.10, onde escuta), `metricas_alvos` (172.30.30.10, só pedidos) | lê as métricas de 15 em 15 s, avalia `alertas.yml`, retém 30 dias / 5 GB (`KIXI_PROMETHEUS_RETENCAO`) |
 | `alertmanager` | `prom/alertmanager:v0.35.1-distroless` | `observabilidade_nucleo` (172.30.31.11), `saida_alertas` | agrupa e envia por webhook; uma instância, sem gossip; envia o Watchdog para o heartbeat externo |
 | `grafana` | `kixi-grafana` (`infra/grafana`, Grafana 13.3.3) | `observabilidade_nucleo` (172.30.31.12) | dashboards e exploração de logs; só por túnel SSH |
 | `loki` | `grafana/loki:3.7.11` | `observabilidade_nucleo` | logs dos contentores, um só binário, retenção `KIXI_LOKI_RETENCAO` (744h = 31 dias) |
-| `alloy` | `grafana/alloy:v1.22.0-distroless` | `observabilidade_nucleo` | lê do journal do host os logs dos contentores do projeto (driver journald) e envia-os para o Loki |
+| `alloy` | `grafana/alloy:v1.22.1-distroless` | `observabilidade_nucleo` | lê do journal do host os logs dos contentores do projeto (driver journald) e envia-os para o Loki |
 | `node-exporter` | `prom/node-exporter:v1.13.1-distroless` | `metricas_alvos` | CPU, memória, carga, PSI, discos e o textfile do `backup` |
 | `postgres-exporter` | `postgres-exporter:v0.21.1` | `interna`, `metricas_alvos` | papel `kixi_monitor`; coletor `stat_archiver` ligado (arquivo de WAL) |
 | `blackbox` | `prom/blackbox-exporter:v0.30.0-distroless` | `metricas_alvos`, `saida_sondas` | sondas HTTPS aos domínios públicos (`/health`, validade dos certificados) |

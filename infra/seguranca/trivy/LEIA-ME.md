@@ -19,6 +19,10 @@ Não há nenhuma exceção aprovada. Reavaliado a 12/12/2026 com as versões mai
 | --- | --- | --- |
 | CVE-2026-78661 (x/net/html) | `blackbox-exporter` | Resolvido: v0.30.0 |
 | CVE-2026-78661 (x/net/html) | `kixi-grafana` (plugin loki) | Resolvido: Grafana 13.3.3 |
+| CVE-2026-116591 (klauspost/compress) | `kixi-caddy` | Resolvido: `--replace` v1.20.2 no `infra/caddy/Dockerfile` (o Caddy 2.11.9 ainda não o traz) |
+| CVE-2026-85280 (go-openapi/swag) | `prometheus` | Resolvido: v3.17.0 (a LTS 3.13.7 ainda o traz) |
+| CVE-2026-136270 (glibc) | `alloy` | Resolvido: v1.22.1 |
+| CVE-2026-136270 (glibc), CVE-2026-107494 (openssl) | `kixi-app`, `kixi-gateway`, `kixi-postgres` | Resolvido pelo `apt-get upgrade` dos Dockerfiles (build sem cache) |
 | CVE-2026-137181 (openfga) | `kixi-grafana` | Por corrigir na 13.3.3; pendente de decisão |
 | CVE-2026-78661 (x/net/html) | `alertmanager` (alertmanager e amtool) | Por corrigir na v0.35.1 (a mais recente); pendente de decisão |
 | GHSA-vf52-ppm4-c35w (OTLP gRPC zstd) | `alloy` | Por corrigir na v1.22.1 (a mais recente); pendente de decisão |
