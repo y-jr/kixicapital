@@ -13,7 +13,15 @@ O job `seguranca-imagens` (`.github/workflows/seguranca.yml`) analisa cada image
   ainda não há correção; a data obriga a voltar a avaliar).
 - Cada exceção precisa da aprovação do utilizador e da revisão do `revisor-seguranca`.
 
-A 03/12/2026 não há nenhuma exceção aprovada. Os achados pendentes de decisão estão no
-relatório da observabilidade: CVE-2026-137181 (openfga no Grafana), CVE-2026-78661
-(x/net/html no plugin loki do Grafana, no Alertmanager e no blackbox) e GHSA-vf52-ppm4-c35w
-(receivers OTLP no Alloy).
+Não há nenhuma exceção aprovada. Reavaliado a 12/12/2026 com as versões mais recentes:
+
+| Achado | Imagem | Estado |
+| --- | --- | --- |
+| CVE-2026-78661 (x/net/html) | `blackbox-exporter` | Resolvido: v0.30.0 |
+| CVE-2026-78661 (x/net/html) | `kixi-grafana` (plugin loki) | Resolvido: Grafana 13.3.3 |
+| CVE-2026-137181 (openfga) | `kixi-grafana` | Por corrigir na 13.3.3; pendente de decisão |
+| CVE-2026-78661 (x/net/html) | `alertmanager` (alertmanager e amtool) | Por corrigir na v0.35.1 (a mais recente); pendente de decisão |
+| GHSA-vf52-ppm4-c35w (OTLP gRPC zstd) | `alloy` | Por corrigir na v1.22.1 (a mais recente); pendente de decisão |
+
+A 13.3.3 oficial também traz o CVE-2026-21728 (Tempo), que não chega à `kixi-grafana`
+porque o plugin tempo é removido no `infra/grafana/Dockerfile`.

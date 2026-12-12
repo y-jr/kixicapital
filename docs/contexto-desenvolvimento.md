@@ -445,7 +445,7 @@ O plano tem 7 sprints de 2 semanas (secção 15). O **S0** (infraestrutura, CI/C
      - migração 0015: dono imutável em `conta_bancaria` (`utilizador_id`, `banco_id`, `numero_hash`) e `dispositivo` (`utilizador_id`, `token_hash`);
      - Alloy só com entradas do `docker.service`; alerta `JournaldDescartouLogs`; Grafana sem Basic, sessão de 12 h (1 h inativa), `zanzana` desligado;
      - Trivy com exceções por imagem (`infra/seguranca/trivy/`), sem entradas; Prometheus na linha LTS 3.13.6.
-   - **A confirmar:** as exceções do Trivy (CVE-2026-137181 no Grafana, CVE-2026-78661 no Grafana, Alertmanager e blackbox, GHSA-vf52-ppm4-c35w no Alloy; até lá o job `seguranca-imagens` falha); o destino do heartbeat e das sondas externas; a máscara de IP nos logs e o IP completo na auditoria (10 anos) com o jurista/DPO; o GID do `systemd-journal` na VPS; remover a leitura do formato 1 da cifra antes de produção.
+   - **A confirmar:** as exceções do Trivy. A 12/12/2026 o Grafana 13.3.3 e o blackbox v0.30.0 resolveram o CVE-2026-78661 nessas imagens; faltam o CVE-2026-137181 no Grafana, o CVE-2026-78661 no Alertmanager e o GHSA-vf52-ppm4-c35w no Alloy, sem versão corrigida (ver `infra/seguranca/trivy/LEIA-ME.md`). Até lá o job `seguranca-imagens` falha; o destino do heartbeat e das sondas externas; a máscara de IP nos logs e o IP completo na auditoria (10 anos) com o jurista/DPO; o GID do `systemd-journal` na VPS; remover a leitura do formato 1 da cifra antes de produção.
 
 **Em cada RF:**
 1. Usa o agente `produto-requisitos` para confirmar o âmbito.

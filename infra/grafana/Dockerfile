@@ -1,7 +1,7 @@
 # Grafana (perfil `observabilidade` do infra/docker-compose.yml; RNF-14). Imagem própria, como
 # a do Redis e a do Caddy, construída e publicada pela CI com digest (KIXI_IMAGEM_GRAFANA):
-#   - apk upgrade: a 13.3.2 oficial traz busybox e openssl com CVEs HIGH corrigíveis (Trivy,
-#     03/12/2026);
+#   - apk upgrade: a 13.3.3 oficial traz busybox e openssl com CVEs HIGH corrigíveis (Trivy,
+#     12/12/2026);
 #   - dos plugins incluídos, só as fontes de dados que usamos (prometheus, loki) e o painel
 #     canvas (sem binário, e o Grafana espera-o): os outros (mysql, tempo, jaeger, ...) trazem
 #     bibliotecas Go com CVEs HIGH e seriam superfície sem uso. Nenhum plugin é instalado em
@@ -9,7 +9,7 @@
 #   - pastas de dados sem 0777 (a imagem oficial abre /var/lib/grafana a todos).
 # Base Alpine e não a distroless: o /run.sh lê os GF_*__FILE (palavra-passe do admin por
 # docker secret). Fixada por versão e digest; atualizar de propósito e voltar a correr o Trivy.
-FROM grafana/grafana:13.3.2@sha256:81556409ba48b2b922e0adb69a2511337d8ba7578f11962eefa6149a2d815101
+FROM grafana/grafana:13.3.3@sha256:0446304a3080a17bd1a795e37471547791d04ca3a72f40279013202e04a61e64
 
 USER root
 RUN apk upgrade --no-cache \
