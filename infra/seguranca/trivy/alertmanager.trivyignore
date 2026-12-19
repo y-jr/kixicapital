@@ -1,0 +1,3 @@
+# Exceções só para a imagem alertmanager (infra/seguranca/trivy/LEIA-ME.md).
+# Aprovada pelo utilizador e revista pelo revisor-seguranca a 19/12/2026.
+CVE-2026-78661 exp:2027-01-11   # golang.org/x/net/html (negação de serviço no tokenizador HTML); sem correção na v0.35.1 (a mais recente). Válida enquanto não houver telegram_configs: é o único notificador que passa texto pelo tokenizador (a CI falha se aparecer). Hoje só webhook em JSON, sem modelos; sem ports:, a API escuta só no IP do núcleo (172.30.31.11).

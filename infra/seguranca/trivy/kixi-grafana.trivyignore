@@ -1,0 +1,3 @@
+# Exceções só para a imagem kixi-grafana (infra/seguranca/trivy/LEIA-ME.md).
+# Aprovada pelo utilizador e revista pelo revisor-seguranca a 19/12/2026.
+CVE-2026-137181 exp:2027-01-11   # openfga embutido no binário do Grafana; sem correção na 13.3.3 (a mais recente). Válida enquanto o zanzana estiver desligado: é o único que usa o OpenFGA (GF_FEATURE_TOGGLES_zanzana=false no compose; a CI verifica o log, o featureToggles e a ausência do zanzana.db). Grafana só por túnel SSH, sem anónimo nem Basic.

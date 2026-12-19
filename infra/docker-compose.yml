@@ -377,7 +377,9 @@ services:
       - --config.file=/etc/alertmanager/alertmanager.yml
       - --storage.path=/alertmanager
       - --cluster.listen-address=  # uma só instância: sem gossip (porta 9094 fechada)
-      - --web.listen-address=:9093
+      # Só no IP do núcleo: na `saida_alertas` só faz pedidos (o webhook), e a API v2 sem
+      # autenticação não fica alcançável por essa rede.
+      - --web.listen-address=172.30.31.11:9093
     volumes:
       - ./observabilidade/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
       - alertmanager_dados:/alertmanager
@@ -515,7 +517,7 @@ services:
   # inteiro fica legível pelo Alloy (também sshd e sudo); o filtro é na configuração, por isso
   # o risco de um Alloy comprometido é ler os logs do sistema, não segredos (vps.md).
   alloy:
-    image: grafana/alloy:v1.22.1-distroless@sha256:4c3615f23c8dd0de91ba7bac5498f1303cd1c118d6105a7b68ea6038d8df1a90
+    image: grafana/alloy:v1.23.0-distroless@sha256:f32c54112419f9e6e101052b0e2b3f2ef12e2ccd072a7d54e3fe0cfdbb58c08a
     profiles: [observabilidade]
     restart: unless-stopped
     command:
@@ -574,8 +576,9 @@ services:
       GF_AUTH_LOGIN_MAXIMUM_LIFETIME_DURATION: 12h
       GF_AUTH_LOGIN_MAXIMUM_INACTIVE_LIFETIME_DURATION: 1h
       # Autorização com o OpenFGA embutido (zanzana) desligada de forma explícita: é aí que
-      # está o CVE-2026-137181 do openfga (Trivy).
-      GF_FEATURE_TOGGLES_ZANZANA: "false"
+      # está o CVE-2026-137181 do openfga (Trivy). A chave tem de estar em minúsculas: o
+      # Grafana distingue maiúsculas nos nomes das flags (`ZANZANA` não tinha efeito).
+      GF_FEATURE_TOGGLES_zanzana: "false"
       GF_USERS_ALLOW_SIGN_UP: "false"
       GF_USERS_ALLOW_ORG_CREATE: "false"
       GF_SNAPSHOTS_EXTERNAL_ENABLED: "false"

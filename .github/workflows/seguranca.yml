@@ -51,7 +51,7 @@ env:
     quay.io/prometheuscommunity/postgres-exporter:v0.21.1@sha256:a88794758ad461c75f3825b51cde4bde730bdff04b3b24d00efe14217e41f615
     prom/node-exporter:v1.13.1-distroless@sha256:eff07245bb583af003f21fb238cea72480a0df30856f0d75337d8ca7ded1f9af
     grafana/loki:3.7.11@sha256:4c86f2ad5003304c8da84d29da2279b04eb999d716f8089c88e4fa4a44b0781e
-    grafana/alloy:v1.22.1-distroless@sha256:4c3615f23c8dd0de91ba7bac5498f1303cd1c118d6105a7b68ea6038d8df1a90
+    grafana/alloy:v1.23.0-distroless@sha256:f32c54112419f9e6e101052b0e2b3f2ef12e2ccd072a7d54e3fe0cfdbb58c08a
 
 jobs:
   seguranca-codigo:
@@ -117,6 +117,7 @@ jobs:
             ignorar="$RUNNER_TEMP/trivyignore-$nome"
             cp .trivyignore "$ignorar"
             if [ -f "infra/seguranca/trivy/$nome.trivyignore" ]; then
+              printf '\n' >>"$ignorar"  # o global pode não acabar em \n
               cat "infra/seguranca/trivy/$nome.trivyignore" >>"$ignorar"
             fi
             echo "::group::$img (exceções: .trivyignore + infra/seguranca/trivy/$nome.trivyignore)"
