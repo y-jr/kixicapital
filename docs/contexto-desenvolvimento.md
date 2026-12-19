@@ -113,7 +113,7 @@ Os mockups estão em `docs/mockups/src/`. Cada ecrã novo deve seguir o mockup c
 
 ## 5. Próximos passos
 
-O plano tem 7 sprints de 2 semanas (secção 15). O **S0** (infraestrutura, CI/CD e login), o **S1** (validação bancária), o **S2** (mercado, candidaturas e limites), o **S3** (portal do banco e ordem de recebimento), o **S4** (razão, CLKC e gateway), o **S5** (carteira, notificações e taxa anual) e o **S6** (desempenho e segurança) estão feitos. Enquanto a VPS não existe, fez-se uma fase **pós-S6 de endurecimento local** (item 10); segue-se o **code freeze** e a **homologação (UAT) com o banco**, que precisa da VPS de staging.
+O plano tem 7 sprints de 2 semanas (secção 15). O **S0** (infraestrutura, CI/CD e login), o **S1** (validação bancária), o **S2** (mercado, candidaturas e limites), o **S3** (portal do banco e ordem de recebimento), o **S4** (razão, CLKC e gateway), o **S5** (carteira, notificações e taxa anual) e o **S6** (desempenho e segurança) estão feitos. Enquanto a VPS não existe, fez-se uma fase **pós-S6 de endurecimento local** (item 10); segue-se o **code freeze** e a **homologação (UAT) com o banco**, que precisa da VPS de staging. Os guiões, os critérios de entrada, os dados de teste e a ata estão em [`docs/operacao/homologacao-uat.md`](operacao/homologacao-uat.md) (19/12/2026); a secção 10 desse documento lista o que tem de ser confirmado com o banco antes do arranque.
 
 1. ~~**Persistência base**~~ — **feito a 29/11/2026**:
    - migração `0001_esquema_inicial` com `identidade`, `parametros`, `auditoria`, `razao` e `banco` (dependência de FK);
