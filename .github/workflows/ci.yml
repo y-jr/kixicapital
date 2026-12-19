@@ -67,7 +67,7 @@ jobs:
       ALERTMANAGER_IMAGEM: prom/alertmanager:v0.35.1-distroless@sha256:7c19e38c427d0106cb556435547e2802bec1188b0193efadbf20424358f46b3c
       BLACKBOX_IMAGEM: prom/blackbox-exporter:v0.30.0-distroless@sha256:61f75cc47f11a58f7bdc988f37a00cfff787bcf4a2ccd34c4d87ca49f170398e
       LOKI_IMAGEM: grafana/loki:3.7.11@sha256:4c86f2ad5003304c8da84d29da2279b04eb999d716f8089c88e4fa4a44b0781e
-      ALLOY_IMAGEM: grafana/alloy:v1.22.1-distroless@sha256:4c3615f23c8dd0de91ba7bac5498f1303cd1c118d6105a7b68ea6038d8df1a90
+      ALLOY_IMAGEM: grafana/alloy:v1.23.0-distroless@sha256:f32c54112419f9e6e101052b0e2b3f2ef12e2ccd072a7d54e3fe0cfdbb58c08a
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -117,6 +117,13 @@ jobs:
           if grep -nE '^\s*otelcol\.' infra/observabilidade/config.alloy; then
             echo "::error::config.alloy usa otelcol.*: rever o achado do Trivy ao Alloy"; exit 1
           fi
+      # A exceção do CVE-2026-78661 (x/net/html) no Alertmanager parte de não haver recetores
+      # Telegram: é o único notificador que passa o texto pelo tokenizador HTML.
+      - name: alertmanager.yml sem telegram_configs
+        run: |
+          if grep -nE 'telegram_configs' infra/observabilidade/alertmanager.yml; then
+            echo "::error::alertmanager.yml usa telegram_configs: rever a exceção do Trivy"; exit 1
+          fi
       - name: Dashboards do Grafana (JSON, uid e fontes de dados provisionadas)
         run: python3 -I infra/ci/verificar-dashboards.py
       # A mesma imagem kixi-grafana da VPS (infra/grafana), com o provisionamento do
@@ -131,7 +138,7 @@ jobs:
           docker run -d --name grafana-ci -p 127.0.0.1:3000:3000 \
             -e GF_SECURITY_ADMIN_PASSWORD__FILE=/run/secrets/senha \
             -e GF_AUTH_ANONYMOUS_ENABLED=false -e GF_AUTH_BASIC_ENABLED=false \
-            -e GF_FEATURE_TOGGLES_ZANZANA=false -e GF_SECURITY_COOKIE_SECURE=true \
+            -e GF_FEATURE_TOGGLES_zanzana=false -e GF_SECURITY_COOKIE_SECURE=true \
             -e GF_PLUGINS_PREINSTALL_DISABLED=true \
             -e GF_ANALYTICS_REPORTING_ENABLED=false -e GF_ANALYTICS_CHECK_FOR_UPDATES=false \
             -v "$d/senha:/run/secrets/senha:ro" \
@@ -154,6 +161,8 @@ jobs:
           echo "dashboards: $n de $esperados"; test "$n" = "$esperados"
           api /api/frontend/settings | python3 -c \
             'import json,sys; t=json.load(sys.stdin).get("featureToggles",{}); print("zanzana:", t.get("zanzana")); assert not t.get("zanzana")'
+          docker logs grafana-ci 2>&1 | grep -q 'Zanzana is not enabled'
+          docker exec grafana-ci test ! -e /var/lib/grafana/zanzana.db
           if docker logs grafana-ci 2>&1 | grep -E 'level=error' ; then exit 1; fi
       - name: Métricas do backup (escrita atómica e formato do textfile)
         run: |

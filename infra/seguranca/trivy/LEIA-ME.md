@@ -13,7 +13,20 @@ O job `seguranca-imagens` (`.github/workflows/seguranca.yml`) analisa cada image
   ainda não há correção; a data obriga a voltar a avaliar).
 - Cada exceção precisa da aprovação do utilizador e da revisão do `revisor-seguranca`.
 
-Não há nenhuma exceção aprovada. Reavaliado a 12/12/2026 com as versões mais recentes:
+## Exceções em vigor
+
+| Ficheiro | Achado | Expira | Condição (verificada na CI) |
+| --- | --- | --- | --- |
+| `kixi-grafana.trivyignore` | CVE-2026-137181 (openfga) | 2027-01-11 | Zanzana desligado (`GF_FEATURE_TOGGLES_zanzana=false`, em minúsculas); acesso só por túnel SSH |
+| `alertmanager.trivyignore` | CVE-2026-78661 (x/net/html) | 2027-01-11 | Sem `telegram_configs` no `alertmanager.yml`; API só no IP do núcleo |
+
+Aprovadas pelo utilizador a 19/12/2026 e revistas pelo `revisor-seguranca` (com as correções
+aplicadas: a flag do zanzana estava em maiúsculas e não tinha efeito; o Alertmanager escutava
+em todas as interfaces).
+
+## Histórico
+
+Reavaliado a 12/12/2026 e a 19/12/2026:
 
 | Achado | Imagem | Estado |
 | --- | --- | --- |
@@ -23,9 +36,9 @@ Não há nenhuma exceção aprovada. Reavaliado a 12/12/2026 com as versões mai
 | CVE-2026-85280 (go-openapi/swag) | `prometheus` | Resolvido: v3.17.0 (a LTS 3.13.7 ainda o traz) |
 | CVE-2026-136270 (glibc) | `alloy` | Resolvido: v1.22.1 |
 | CVE-2026-136270 (glibc), CVE-2026-107494 (openssl) | `kixi-app`, `kixi-gateway`, `kixi-postgres` | Resolvido pelo `apt-get upgrade` dos Dockerfiles (build sem cache) |
-| CVE-2026-137181 (openfga) | `kixi-grafana` | Por corrigir na 13.3.3; pendente de decisão |
-| CVE-2026-78661 (x/net/html) | `alertmanager` (alertmanager e amtool) | Por corrigir na v0.35.1 (a mais recente); pendente de decisão |
-| GHSA-vf52-ppm4-c35w (OTLP gRPC zstd) | `alloy` | Por corrigir na v1.22.1 (a mais recente); pendente de decisão |
+| GHSA-vf52-ppm4-c35w (OTLP gRPC zstd) | `alloy` | Resolvido: v1.23.0 (19/12) |
+| CVE-2026-97044 a 97053 (Go 1.27.5: `net/http` e `x/net`) | `kixi-caddy` | Resolvido: compilado com o Go 1.27.5 e o `x/net` v0.64.0 (19/12) |
+| CVE-2026-97044 a 97053 (Go 1.27.5) | `kixi-grafana`, `prometheus`, `alertmanager`, `blackbox-exporter`, `node-exporter`, `postgres-exporter`, `alloy` | Por corrigir: à espera de versões compiladas com o Go 1.27.5 (19/12) |
 
 A 13.3.3 oficial também traz o CVE-2026-21728 (Tempo), que não chega à `kixi-grafana`
 porque o plugin tempo é removido no `infra/grafana/Dockerfile`.

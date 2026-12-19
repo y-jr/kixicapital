@@ -89,7 +89,7 @@ docker compose --env-file .env --profile observabilidade up -d
 | `alertmanager` | `prom/alertmanager:v0.35.1-distroless` | `observabilidade_nucleo` (172.30.31.11), `saida_alertas` | agrupa e envia por webhook; uma instância, sem gossip; envia o Watchdog para o heartbeat externo |
 | `grafana` | `kixi-grafana` (`infra/grafana`, Grafana 13.3.3) | `observabilidade_nucleo` (172.30.31.12) | dashboards e exploração de logs; só por túnel SSH |
 | `loki` | `grafana/loki:3.7.11` | `observabilidade_nucleo` | logs dos contentores, um só binário, retenção `KIXI_LOKI_RETENCAO` (744h = 31 dias) |
-| `alloy` | `grafana/alloy:v1.22.1-distroless` | `observabilidade_nucleo` | lê do journal do host os logs dos contentores do projeto (driver journald) e envia-os para o Loki |
+| `alloy` | `grafana/alloy:v1.23.0-distroless` | `observabilidade_nucleo` | lê do journal do host os logs dos contentores do projeto (driver journald) e envia-os para o Loki |
 | `node-exporter` | `prom/node-exporter:v1.13.1-distroless` | `metricas_alvos` | CPU, memória, carga, PSI, discos e o textfile do `backup` |
 | `postgres-exporter` | `postgres-exporter:v0.21.1` | `interna`, `metricas_alvos` | papel `kixi_monitor`; coletor `stat_archiver` ligado (arquivo de WAL) |
 | `blackbox` | `prom/blackbox-exporter:v0.30.0-distroless` | `metricas_alvos`, `saida_sondas` | sondas HTTPS aos domínios públicos (`/health`, validade dos certificados) |
@@ -154,7 +154,8 @@ Alvos lidos pelo Prometheus:
   `blackbox --config.check`, `loki -verify-config`, `alloy fmt` e `alloy validate`,
   `infra/ci/verificar-dashboards.py`, o arranque do `kixi-grafana` com o provisionamento
   (2 fontes e todos os dashboards depois do login; 401 sem login e com Basic; zanzana
-  desligado), o formato das métricas do backup, a ausência de `otelcol.*` no `config.alloy`
+  desligado), o formato das métricas do backup, a ausência de `otelcol.*` no `config.alloy`,
+  a ausência de `telegram_configs` no `alertmanager.yml`
   e `docker compose config`. O `seguranca.yml` passa o Trivy a todas as imagens do perfil,
   cada uma com as suas exceções (`.trivyignore` global + `infra/seguranca/trivy/<imagem>.trivyignore`;
   ver o LEIA-ME dessa pasta).
@@ -196,9 +197,11 @@ temporário em `127.0.0.1` ligado à rede `kixi_observabilidade_nucleo`.
   `SameSite=Strict`. A proteção contra força bruta no login fica ligada (por omissão).
 - Autenticação (revisão B6): só por sessão de login, **sem Basic auth na API**
   (`GF_AUTH_BASIC_ENABLED=false`); sessão com no máximo 12 h e 1 h de inatividade.
-  `GF_FEATURE_TOGGLES_ZANZANA=false`: a autorização com o OpenFGA embutido fica desligada
-  (onde está o CVE-2026-137181); verificado a 03/12/2026: o log diz "Zanzana is not
-  enabled", o `featureToggles` não o tem e só a porta 3000 escuta.
+  `GF_FEATURE_TOGGLES_zanzana=false` (em minúsculas: o Grafana distingue maiúsculas nos nomes
+  das flags, e a `GF_FEATURE_TOGGLES_ZANZANA` usada até 19/12/2026 não tinha efeito; o zanzana
+  só estava desligado por omissão): a autorização com o OpenFGA embutido fica desligada (onde
+  está o CVE-2026-137181). A CI verifica o log "Zanzana is not enabled", o `featureToggles` e
+  que não existe `/var/lib/grafana/zanzana.db`.
 - **Contas**: cada pessoa da equipa tem uma conta nominal com o papel **Viewer** (criada pelo
   admin em Administration → Users, palavra-passe entregue por canal seguro e trocada no
   primeiro login). O `admin` serve só para administrar (criar/desativar contas, rodar a
