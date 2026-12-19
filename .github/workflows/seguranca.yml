@@ -110,7 +110,10 @@ jobs:
       # Assim uma exceção dada a uma imagem interna nunca esconde o mesmo CVE no kixi-caddy
       # ou na kixi-app, que estão expostos.
       - name: Trivy nas imagens (HIGH/CRITICAL corrigíveis)
+        # Analisa todas as imagens antes de falhar, para o relatório mostrar todas as que têm
+        # achados (e não só a primeira).
         run: |
+          falharam=""
           for img in kixi-app:ci kixi-gateway:ci kixi-postgres:ci kixi-caddy:ci kixi-redis:ci \
               kixi-grafana:ci $IMAGENS_OBSERVABILIDADE; do
             nome="${img%%@*}"; nome="${nome%:*}"; nome="${nome##*/}"
@@ -121,12 +124,17 @@ jobs:
               cat "infra/seguranca/trivy/$nome.trivyignore" >>"$ignorar"
             fi
             echo "::group::$img (exceções: .trivyignore + infra/seguranca/trivy/$nome.trivyignore)"
-            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+            if ! docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
               -v "$HOME/.cache/trivy:/root/.cache/trivy" -v "$ignorar:/.trivyignore:ro" \
               "$TRIVY_IMAGEM" image --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed \
-              --ignorefile /.trivyignore --exit-code 1 "$img"
+              --ignorefile /.trivyignore --exit-code 1 "$img"; then
+              falharam="$falharam $nome"
+            fi
             echo "::endgroup::"
           done
+          if [ -n "$falharam" ]; then
+            echo "::error::Imagens com achados HIGH/CRITICAL corrigíveis:$falharam"; exit 1
+          fi
       - name: Trivy no repositório (dependências, segredos e configuração)
         run: |
           docker run --rm -v "$HOME/.cache/trivy:/root/.cache/trivy" -v "$PWD:/repo:ro" \
