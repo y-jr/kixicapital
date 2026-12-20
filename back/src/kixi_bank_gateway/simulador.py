@@ -35,23 +35,46 @@ import tempfile
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import date
 from pathlib import Path
+from typing import Protocol, runtime_checkable
 
 from .adaptadores import AdaptadorBanco, AdaptadorSftp, texto_de_chave_host
-from .config import ErroConfiguracao, config_banco
+from .config import ConfigBanco, ErroConfiguracao, config_banco
 from .formato import (
     CSV_V1,
     RE_REFERENCIA,
     Extrato,
     FicheiroInvalido,
-    FormatoCsvV1,
+    Lote,
     Movimento,
     RegistoRetorno,
     Retorno,
+    criar_formato,
 )
 from .pgp import CofrePgp, Pgp
 
 if os.environ.get("GATEWAY_IMAGEM") == "producao":
     raise ImportError("o simulador do banco não corre na imagem de produção do gateway")
+
+
+@runtime_checkable
+class FormatoBanco(Protocol):
+    """O lado do banco de um formato (csv-v1 e iso20022-v1): só o simulador e os testes."""
+
+    extensao: str
+
+    def ler_lote(self, conteudo: bytes, banco_esperado: str) -> Lote: ...
+
+    def gerar_retorno(self, retorno: Retorno) -> bytes: ...
+
+    def gerar_extrato(self, extrato: Extrato) -> bytes: ...
+
+
+def formato_do_banco(config: ConfigBanco) -> FormatoBanco:
+    formato = criar_formato(config.formato, conta_flg=config.conta_flg, bic=config.bic)
+    if not isinstance(formato, FormatoBanco):  # todos os formatos têm o lado do banco
+        raise ErroConfiguracao(f"o formato {config.formato} não tem lado do banco")
+    return formato
+
 
 MOTIVO_POR_OMISSAO = "SALDO"
 
@@ -68,7 +91,7 @@ def responder_lote(
     banco: str,
     recusar: Iterable[str] = (),
     motivo: str = MOTIVO_POR_OMISSAO,
-    formato: FormatoCsvV1 = CSV_V1,
+    formato: FormatoBanco = CSV_V1,
 ) -> bytes:
     """Lote cifrado da Kixi → retorno cifrado e assinado pelo banco."""
     claro = pgp_banco.decifrar_e_verificar(conteudo, fingerprint_kixi)
@@ -96,6 +119,7 @@ def simular(
     fingerprint_kixi: str,
     recusar: Iterable[str] = (),
     motivo: str = MOTIVO_POR_OMISSAO,
+    formato: FormatoBanco = CSV_V1,
 ) -> list[str]:
     """`adaptador_banco` com a visão do banco: lista os lotes, escreve os retornos."""
     escritos = []
@@ -110,6 +134,7 @@ def simular(
                 banco=adaptador_banco.codigo_banco,
                 recusar=recusar,
                 motivo=motivo,
+                formato=formato,
             )
         except FicheiroInvalido as exc:
             print(f"{nome}: lote rejeitado pelo banco simulado ({exc})", file=sys.stderr)
@@ -128,7 +153,7 @@ def movimentos_de_lotes(
     banco: str,
     data: date,
     excluir: Iterable[str] = (),
-    formato: FormatoCsvV1 = CSV_V1,
+    formato: FormatoBanco = CSV_V1,
 ) -> list[Movimento]:
     """Movimentos na conta FLG dos lotes já tratados com essa data-valor.
 
@@ -162,7 +187,7 @@ def gerar_extrato(
     data: date,
     saldo_inicial: int,
     movimentos: Sequence[Movimento],
-    formato: FormatoCsvV1 = CSV_V1,
+    formato: FormatoBanco = CSV_V1,
 ) -> tuple[str, bytes]:
     """Extrato da conta FLG assinado pelo banco de custódia e cifrado para a Kixi."""
     extrato = Extrato(
@@ -172,7 +197,7 @@ def gerar_extrato(
         saldo_inicial + sum(m.valor for m in movimentos),
         tuple(movimentos),
     )
-    nome = f"EXT_{banco}_{data:%Y%m%d}_{secrets.token_hex(3)}.csv.pgp"
+    nome = f"EXT_{banco}_{data:%Y%m%d}_{secrets.token_hex(3)}{formato.extensao}.pgp"
     return nome, pgp_banco.assinar_e_cifrar(formato.gerar_extrato(extrato), fingerprint_kixi)
 
 
@@ -296,7 +321,12 @@ def _responder(env: Mapping[str, str], banco: str, recusar: Sequence[str], motiv
         cofre.importar_propria(_ler(env, "SIMULADOR_PGP_CHAVE_BANCO"))
         cofre.importar(_ler(env, "SIMULADOR_PGP_CHAVE_KIXI_PUBLICA"), fp_kixi)
         escritos = simular(
-            adaptador, pgp_banco=cofre, fingerprint_kixi=fp_kixi, recusar=recusar, motivo=motivo
+            adaptador,
+            pgp_banco=cofre,
+            fingerprint_kixi=fp_kixi,
+            recusar=recusar,
+            motivo=motivo,
+            formato=formato_do_banco(config),
         )
     finally:
         adaptador.fechar()
@@ -334,6 +364,7 @@ def _extrato(env: Mapping[str, str], args: argparse.Namespace) -> None:
                 banco=args.banco,
                 data=args.data,
                 excluir=args.excluir,
+                formato=formato_do_banco(config),
             )
         movimentos += [_movimento(m) for m in args.movimento]
         nome, conteudo = gerar_extrato(
@@ -343,6 +374,7 @@ def _extrato(env: Mapping[str, str], args: argparse.Namespace) -> None:
             data=args.data,
             saldo_inicial=args.saldo_inicial,
             movimentos=movimentos,
+            formato=formato_do_banco(config),
         )
         adaptador.enviar(nome, conteudo)
     finally:

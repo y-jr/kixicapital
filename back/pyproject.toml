@@ -30,6 +30,8 @@ gateway = [
     "paramiko>=3.4",  # SFTP com verificação da chave de host (RF-BAN-01)
     "python-gnupg>=0.5.4",  # assinatura e cifragem PGP dos ficheiros (precisa do binário gpg)
     "minio>=7.2",  # arquivo de 10 anos com object lock (RF-BAN-04)
+    "defusedxml>=0.7.1",  # leitura dos XML do banco sem DTD nem entidades (ISO 20022)
+    "xmlschema>=4.3",  # validação contra os XSD oficiais da ISO 20022 (RF-BAN-03)
 ]
 dev = [
     "pytest>=8.3",

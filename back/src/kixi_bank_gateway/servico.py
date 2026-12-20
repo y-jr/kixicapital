@@ -332,6 +332,7 @@ def _arquivar_recebido(
         ctx.arquivo.guardar(caminho, conteudo)
     except ObjetoJaExiste:
         # O banco repetiu o nome com outro conteúdo: guarda-se ao lado, nunca por cima.
+        # (O mesmo conteúdo outra vez não levanta: o arquivo ignora-o.)
         caminho = chave_objeto("retorno", banco, recebido.date(), f"{resumo[:16]}_{nome}")
         ctx.arquivo.guardar(caminho, conteudo)
     # Índice pelo sha256, para o `reprocessar`. O primeiro ganha (escrita única).
@@ -347,6 +348,35 @@ def _arquivar_recebido(
 
 
 def avaliar_recebido(
+    ctx: Contexto,
+    ligacao: LigacaoBanco,
+    nome: str,
+    conteudo: bytes,
+    caminho: str,
+    recebido_em: str,
+) -> tuple[str, str, dict[str, Any]]:
+    """Como `_avaliar`, mas uma falha inesperada a ler o ficheiro também o rejeita inteiro
+    (`erro_leitura`), em vez de parar a recolha do banco sem aviso (revisão ISO 20022, A1)."""
+    try:
+        return _avaliar(ctx, ligacao, nome, conteudo, caminho, recebido_em)
+    except (ErroArquivo, ErroTransporte):
+        raise
+    except Exception as exc:
+        log.error(
+            "leitura_falhou",
+            extra={"banco": ligacao.codigo, "sha256": sha256(conteudo), "tipo": type(exc).__name__},
+        )
+        base: dict[str, Any] = {
+            "banco": ligacao.codigo,
+            "nome": nome,
+            "sha256": sha256(conteudo),
+            "caminho_objeto": caminho,
+            "recebido_em": recebido_em,
+        }
+        return _retorno_invalido(ligacao, base, FicheiroInvalido(CodigoErro.ERRO_LEITURA), None)
+
+
+def _avaliar(
     ctx: Contexto,
     ligacao: LigacaoBanco,
     nome: str,
@@ -416,7 +446,10 @@ def avaliar_recebido(
     try:
         retorno = ligacao.formato.ler_retorno(claro, ligacao.codigo)
     except FicheiroInvalido as exc:
-        return _retorno_invalido(ligacao, base, exc, ligacao.formato.lote_do_retorno(claro))
+        lote_id = None
+        with contextlib.suppress(Exception):  # melhor esforço, mesmo num ficheiro estranho
+            lote_id = ligacao.formato.lote_do_retorno(claro)
+        return _retorno_invalido(ligacao, base, exc, lote_id)
     log.info(
         "retorno_valido",
         extra={
@@ -495,7 +528,14 @@ def recolher_retornos(ctx: Contexto, banco: str) -> list[dict[str, Any]]:
                     # Fica no servidor para tratamento manual; não se descarrega nem arquiva.
                     log.error("retorno_demasiado_grande", extra={"banco": banco})
                     continue
-                tarefa, aad, mensagem = processar_retorno(ctx, ligacao, nome, conteudo)
+                try:
+                    tarefa, aad, mensagem = processar_retorno(ctx, ligacao, nome, conteudo)
+                except (ErroArquivo, ErroTransporte):
+                    raise  # a tarefa repete com recuo (M1)
+                except Exception as exc:
+                    # Um ficheiro não pára a recolha dos seguintes; fica no servidor.
+                    log.error("retorno_falhou", extra={"banco": banco, "tipo": type(exc).__name__})
+                    continue
                 _publicar(ctx, tarefa, aad, str(mensagem["sha256"]), mensagem)
                 # Só depois de arquivado e publicado: se cair antes, volta a ser trazido e o
                 # backend ignora-o pelo sha256 (TC-09).

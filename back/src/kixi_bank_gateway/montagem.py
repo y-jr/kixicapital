@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 from .adaptadores import AdaptadorSftp, chave_host_de_texto
 from .arquivo import ArquivoS3
 from .config import ConfigGateway, ErroConfiguracao
-from .formato import obter_formato
+from .formato import criar_formato
 from .pgp import CofrePgp, ErroPgp
 from .servico import Contexto, EnviarTarefa, LigacaoBanco, Trinco, sem_trinco
 
@@ -78,7 +78,7 @@ def montar_contexto(
     ligacoes = {
         codigo: LigacaoBanco(
             codigo=codigo,
-            formato=obter_formato(banco.formato),
+            formato=criar_formato(banco.formato, conta_flg=banco.conta_flg, bic=banco.bic),
             fingerprint_pgp=banco.pgp_fingerprint,
             abrir_adaptador=functools.partial(
                 AdaptadorSftp, banco, tamanho_max=config.tamanho_max_retorno

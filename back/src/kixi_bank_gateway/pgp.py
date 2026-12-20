@@ -52,6 +52,11 @@ def ambiente_gpg(home: str, binario: str) -> dict[str, str]:
     return env
 
 
+# Teto do conteúdo em claro: uma mensagem OpenPGP comprimida de poucos MiB pode expandir-se para
+# GB antes de a assinatura ser verificada (revisão ISO 20022, M2). O gpg pára em `--max-output`.
+TAMANHO_MAX_CLARO = 64 * 1024 * 1024  # a confirmar com o volume do banco piloto
+
+
 class CofrePgp:
     """Um porta-chaves com a chave própria (privada) e as chaves públicas dos parceiros."""
 
@@ -62,8 +67,10 @@ class CofrePgp:
         *,
         gnupghome: str | None = None,
         binario: str = "gpg",
+        max_claro: int = TAMANHO_MAX_CLARO,
     ) -> None:
         self.proprio = proprio.replace(" ", "").upper()
+        self.max_claro = max_claro
         self._senha = senha
         self._temporaria = gnupghome is None
         self.home = gnupghome or tempfile.mkdtemp(prefix="kixi-gnupg-")
@@ -113,7 +120,9 @@ class CofrePgp:
 
     def decifrar_e_verificar(self, conteudo: bytes, assinante: str) -> bytes:
         esperado = assinante.replace(" ", "").upper()
-        resultado = self._gpg.decrypt(conteudo, passphrase=self._senha)
+        resultado = self._gpg.decrypt(
+            conteudo, passphrase=self._senha, extra_args=["--max-output", str(self.max_claro)]
+        )
         if not resultado.ok:
             raise FicheiroInvalido(CodigoErro.DECIFRAGEM_FALHOU)
         assinaturas = list(getattr(resultado, "sig_info", {}).values())

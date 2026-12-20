@@ -26,7 +26,9 @@ Por banco (`<B>` = código em GATEWAY_BANCOS):
     GATEWAY_BANCO_<B>_CHAVE_HOST       "ssh-ed25519 AAAA…" (obrigatória; sem confiança cega)
     GATEWAY_BANCO_<B>_PASTA_ENVIO / _PASTA_RETORNO / _PASTA_PROCESSADOS
     GATEWAY_BANCO_<B>_PGP_CHAVE_PUBLICA [ou _FICHEIRO] e _PGP_FINGERPRINT
-    GATEWAY_BANCO_<B>_FORMATO          "csv-v1" por omissão
+    GATEWAY_BANCO_<B>_FORMATO          "csv-v1" por omissão, ou "iso20022-v1"
+    GATEWAY_BANCO_<B>_CONTA_FLG        conta FLG no banco (IBAN ou n.º); obrigatória no iso20022-v1
+    GATEWAY_BANCO_<B>_BIC              opcional (iso20022-v1); sem ele, o agente vai pelo código
 """
 
 from __future__ import annotations
@@ -41,7 +43,7 @@ from typing import Literal
 from urllib.parse import urlsplit
 
 from .envelope import AnelChaves
-from .formato import FORMATOS, RE_BANCO
+from .formato import FORMATOS, ISO20022_V1, RE_BANCO, RE_CONTA
 
 Ambiente = Literal["dev", "staging", "producao"]
 AMBIENTES: tuple[Ambiente, ...] = ("dev", "staging", "producao")
@@ -54,6 +56,7 @@ _S3_DE_EXEMPLO = ("kixi", "minioadmin", "minio", "admin", "kixi-dev-123", "passw
 _PALAVRAS_S3_DE_EXEMPLO = (*_PALAVRAS_DE_EXEMPLO, "dev", "teste", "minioadmin", "password")
 
 RE_FINGERPRINT = re.compile(r"[0-9A-F]{40}|[0-9A-F]{64}")
+RE_BIC = re.compile(r"[A-Z0-9]{4}[A-Z]{2}[A-Z0-9]{2}([A-Z0-9]{3})?")  # ISO 9362
 RETORNOS_SEGUNDOS = 300  # a confirmar: de 5 em 5 minutos, por banco
 TAMANHO_MAX_RETORNO = 64 * 1024 * 1024
 
@@ -78,6 +81,9 @@ class ConfigBanco:
     pasta_retorno: str = "/saida"
     pasta_processados: str = "/saida/processados"
     formato: str = "csv-v1"
+    # Só no iso20022-v1 (credor dos débitos, devedor dos créditos); fora dos repr e dos logs.
+    conta_flg: str | None = field(default=None, repr=False)
+    bic: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -243,6 +249,14 @@ def config_banco(env: Mapping[str, str], codigo: str, ambiente: Ambiente) -> Con
     formato = env.get(p + "FORMATO") or "csv-v1"
     if formato not in FORMATOS:
         raise ErroConfiguracao(f"{p}FORMATO desconhecido")
+    conta_flg = (env.get(p + "CONTA_FLG") or "").replace(" ", "").upper() or None
+    bic = (env.get(p + "BIC") or "").strip().upper() or None
+    if formato == ISO20022_V1 and conta_flg is None:
+        raise ErroConfiguracao(f"{p}CONTA_FLG é obrigatória no formato {ISO20022_V1}")
+    if conta_flg is not None and not RE_CONTA.fullmatch(conta_flg):
+        raise ErroConfiguracao(f"{p}CONTA_FLG inválida")
+    if bic is not None and not RE_BIC.fullmatch(bic):
+        raise ErroConfiguracao(f"{p}BIC inválido")
     return ConfigBanco(
         codigo=codigo,
         host=_obrigatorio(env, p + "HOST"),
@@ -258,6 +272,8 @@ def config_banco(env: Mapping[str, str], codigo: str, ambiente: Ambiente) -> Con
         pasta_retorno=_pasta(env, p + "PASTA_RETORNO", "/saida"),
         pasta_processados=_pasta(env, p + "PASTA_PROCESSADOS", "/saida/processados"),
         formato=formato,
+        conta_flg=conta_flg,
+        bic=bic,
     )
 
 

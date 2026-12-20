@@ -1,7 +1,7 @@
 """Formato dos ficheiros trocados com o banco (RF-BAN-01/03).
 
 O resto do gateway só conhece `Lote`/`Retorno` e a interface `Formato`. Mudar de formato é
-acrescentar outra implementação (por exemplo, ISO 20022 em `formato_iso20022.py`) e indicá-la na
+acrescentar outra implementação (como o ISO 20022 em `formato_iso20022.py`) e indicá-la na
 configuração do banco (`GATEWAY_BANCO_<B>_FORMATO`); nada mais muda.
 
 Formato `csv-v1` (alternativa da questão 2 da secção 16: CSV com cabeçalho e trailer).
@@ -107,6 +107,13 @@ class CodigoErro(StrEnum):
     REGISTOS_DIVERGENTE = "registos_divergente"
     TOTAL_DIVERGENTE = "total_divergente"
     SALDO_DIVERGENTE = "saldo_divergente"
+    # ISO 20022 (formato_iso20022.py)
+    XML_MAL_FORMADO = "xml_mal_formado"  # não é XML, ou traz DTD/entidades
+    MENSAGEM_DESCONHECIDA = "mensagem_desconhecida"  # outra mensagem ou outra versão
+    ESQUEMA_INVALIDO = "esquema_invalido"  # não cumpre o XSD oficial
+    MOEDA_INVALIDA = "moeda_invalida"
+    CONTA_DIVERGENTE = "conta_divergente"  # extrato de outra conta que não a FLG
+    ERRO_LEITURA = "erro_leitura"  # falha inesperada a ler o ficheiro (servico.avaliar_recebido)
     # Camada PGP e transporte (usados por pgp.py e servico.py)
     DECIFRAGEM_FALHOU = "decifragem_falhou"
     ASSINATURA_INVALIDA = "assinatura_invalida"
@@ -538,16 +545,33 @@ class FormatoCsvV1:
 
 CSV_V1 = FormatoCsvV1()
 
+ISO20022_V1 = "iso20022-v1"
+
 # Formatos disponíveis por identificador (configuração `GATEWAY_BANCO_<B>_FORMATO`).
-# TODO(ISO 20022): registar aqui `formato_iso20022.FormatoIso20022` quando estiver implementado.
-FORMATOS: dict[str, Formato] = {CSV_V1.identificador: CSV_V1}
+# O ISO 20022 precisa da conta FLG do banco, por isso cria-se por banco (`criar_formato`).
+FORMATOS: frozenset[str] = frozenset({CSV_V1.identificador, ISO20022_V1})
+
+
+def criar_formato(
+    identificador: str, *, conta_flg: str | None = None, bic: str | None = None
+) -> Formato:
+    """O formato de um banco. `conta_flg` (e `bic`, opcional) só se usam no ISO 20022."""
+    if identificador == CSV_V1.identificador:
+        return CSV_V1
+    if identificador == ISO20022_V1:
+        from .formato_iso20022 import FormatoIso20022  # import tardio: xmlschema só se usado
+
+        if not conta_flg:
+            raise ValueError("o formato iso20022-v1 precisa da conta FLG")
+        return FormatoIso20022(conta_flg=conta_flg, bic=bic)
+    raise ValueError(f"formato desconhecido: {identificador}")
 
 
 def obter_formato(identificador: str) -> Formato:
-    try:
-        return FORMATOS[identificador]
-    except KeyError:
-        raise ValueError(f"formato desconhecido: {identificador}") from None
+    """Formatos sem configuração por banco (hoje só o csv-v1)."""
+    if identificador != CSV_V1.identificador:
+        raise ValueError(f"formato desconhecido ou com configuração por banco: {identificador}")
+    return CSV_V1
 
 
 def nome_ficheiro_lote(lote: Lote, formato: Formato) -> str:

@@ -11,7 +11,8 @@ Trabalhas no `kixi_bank_gateway`, o ÚNICO componente com acesso à rede do banc
 - O gateway não importa `kixi` e o backend não importa o gateway: comunicam por fila Redis
   (`gateway.*`) e por endpoint interno com mTLS.
 - Formato isolado em `formato.py`, versionado (`VERSAO_FORMATO`). Mudar de formato = nova versão + novo
-  adaptador; o resto do sistema não muda.
+  adaptador; o resto do sistema não muda. Há dois: `csv-v1` e `iso20022-v1` (`formato_iso20022.py`,
+  XSD oficiais em `xsd/`, leitura só com `defusedxml` e validação XSD antes das regras).
 - Cada ficheiro tem linha de controlo (versão, banco, lote, data, n.º de registos, total em cêntimos).
   Qualquer divergência rejeita o ficheiro INTEIRO e gera alerta (RF-BAN-03, TC-10).
 - Cada instrução leva `referencia` única que o banco devolve: é a chave de idempotência da reconciliação.

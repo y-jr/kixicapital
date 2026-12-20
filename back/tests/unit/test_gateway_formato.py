@@ -16,10 +16,10 @@ from kixi_bank_gateway.formato import (
     RegistoInstrucao,
     RegistoRetorno,
     Retorno,
+    criar_formato,
     nome_ficheiro_lote,
     obter_formato,
 )
-from kixi_bank_gateway.formato_iso20022 import FormatoIso20022
 
 LOTE = "0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"
 CONTROLO = f"#KIXI;versao=1;banco=BAI;lote={LOTE};tipo=contribuicoes;data=2026-12-04"
@@ -302,18 +302,14 @@ def test_registo_invalido(registo: RegistoInstrucao, codigo: CodigoErro) -> None
 
 
 def test_formatos_registados() -> None:
+    assert {"csv-v1", "iso20022-v1"} == FORMATOS
     assert obter_formato("csv-v1") is CSV_V1
-    assert "iso20022-v1" not in FORMATOS  # TODO: entra quando estiver implementado
+    assert criar_formato("csv-v1") is CSV_V1
+    for desconhecido in ("posicional", "iso20022-v1"):  # o ISO precisa da conta FLG do banco
+        with pytest.raises(ValueError):
+            obter_formato(desconhecido)
     with pytest.raises(ValueError):
-        obter_formato("posicional")
-
-
-def test_esqueleto_iso20022_ainda_nao_implementado() -> None:
-    formato = FormatoIso20022()
-    with pytest.raises(NotImplementedError):
-        formato.gerar_lote(lote_exemplo())
-    with pytest.raises(NotImplementedError):
-        formato.ler_retorno(b"", "BAI")
+        criar_formato("posicional")
 
 
 # --- extrato da conta FLG (A2) ------------------------------------------------------------------

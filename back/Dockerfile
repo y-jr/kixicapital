@@ -35,6 +35,8 @@ RUN pip wheel --no-deps --no-build-isolation --wheel-dir /wheels .
 FROM base AS gateway
 COPY requirements/gateway.txt ./requirements/
 COPY --from=wheel /wheels /wheels
+# Retira o pacote kixi e o simulador (fonte e .pyc) e confirma que os XSD do ISO 20022 estão na
+# imagem e carregam: se faltarem, falha o build e não o primeiro lote.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends gnupg \
     && rm -rf /var/lib/apt/lists/* \
@@ -42,8 +44,11 @@ RUN apt-get update \
     && pip install --no-deps /wheels/*.whl \
     && python -c "import importlib.util as u, shutil, pathlib; \
 shutil.rmtree(u.find_spec('kixi').submodule_search_locations[0]); \
-pathlib.Path(u.find_spec('kixi_bank_gateway').submodule_search_locations[0], \
-'simulador.py').unlink()" \
+p = pathlib.Path(u.find_spec('kixi_bank_gateway').submodule_search_locations[0]); \
+(p / 'simulador.py').unlink(); \
+[f.unlink() for f in (p / '__pycache__').glob('simulador.*.pyc')]" \
+    && python -c "from kixi_bank_gateway.formato_iso20022 import MENSAGENS, esquema; \
+[esquema(m) for m in MENSAGENS]" \
     && pip uninstall -y -q pip \
     && rm -rf /wheels /app/requirements
 # O simulador recusa importar-se com esta marca (L7), mesmo que alguém o copie para cá.
