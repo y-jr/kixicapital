@@ -8,6 +8,7 @@ from kixi.config import get_settings
 from kixi.core.contexto import CABECALHO_CORRELACAO, MiddlewareContexto
 from kixi.core.errors import registar_handlers
 from kixi.core.registos import configurar_registos
+from kixi.modules.administracao import api as administracao
 from kixi.modules.auditoria import api as auditoria
 from kixi.modules.candidaturas import api as candidaturas
 from kixi.modules.carteira import api as carteira
@@ -94,6 +95,7 @@ def create_app() -> FastAPI:
         relatorios,
         auditoria,
         parametros,
+        administracao,
     ):
         app.include_router(modulo.router, prefix=API_V1)
 

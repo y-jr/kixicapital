@@ -132,6 +132,25 @@ class RecuperarConcluir(BaseModel):
     nova_palavra_passe: SecretStr = Field(max_length=256)
 
 
+class ConviteAbrir(BaseModel):
+    """RF-BKO-07: o token vem do fragmento da ligação do e-mail (nunca no URL do pedido)."""
+
+    token: str = Field(min_length=20, max_length=100)
+
+
+class ConviteInfo(BaseModel):
+    nome: str
+    email: str
+    otpauth_uri: str  # para o QR da aplicação autenticadora
+    expira_em: datetime
+
+
+class ConviteAceitar(BaseModel):
+    token: str = Field(min_length=20, max_length=100)
+    palavra_passe: SecretStr = Field(max_length=256)
+    codigo_totp: str = Field(min_length=6, max_length=8, pattern=r"^\d+$")
+
+
 class ValidacaoDoPerfil(BaseModel):
     """RF-ONB-05, mockups 06 e 16."""
 

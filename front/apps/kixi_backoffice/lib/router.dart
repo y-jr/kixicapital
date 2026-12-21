@@ -4,7 +4,9 @@ import 'package:go_router/go_router.dart';
 import 'package:kixi_core/kixi_core.dart';
 import 'package:kixi_ui/kixi_ui.dart';
 
+import 'features/administracao/administracao_pagina.dart';
 import 'features/auditoria/auditoria_pagina.dart';
+import 'features/auth/convite_pagina.dart';
 import 'features/auth/entrar_pagina.dart';
 import 'features/excecoes/excecoes_pagina.dart';
 import 'features/kixikilas/kixikilas_pagina.dart';
@@ -59,12 +61,23 @@ const destinos = [
     rotulo: 'Parâmetros',
     icone: Icons.tune_outlined,
   ),
+  KixiDestino(
+    caminho: '/administracao',
+    rotulo: 'Operadores e bancos',
+    icone: Icons.manage_accounts_outlined,
+  ),
 ];
 
 /// O menu de cada papel (secção 3). A API recusa o resto de qualquer forma (403); aqui só
 /// se esconde o que o papel não usa.
 const _caminhosPorPapel = {
-  Papel.kixiOperador: {'/painel', '/kixikilas', '/relatorios', '/parametros'},
+  Papel.kixiOperador: {
+    '/painel',
+    '/kixikilas',
+    '/relatorios',
+    '/parametros',
+    '/administracao',
+  },
   Papel.kixiFinanceiro: {
     '/painel',
     '/lotes',
@@ -72,7 +85,8 @@ const _caminhosPorPapel = {
     '/razao',
     '/relatorios',
   },
-  Papel.kixiCompliance: {'/painel', '/razao', '/auditoria'},
+  // RF-BKO-07: o Compliance consulta operadores, bancos e propostas (não propõe).
+  Papel.kixiCompliance: {'/painel', '/razao', '/auditoria', '/administracao'},
 };
 
 /// O primeiro segmento do caminho: "/lotes/abc" → "/lotes".
@@ -95,6 +109,9 @@ List<KixiDestino> destinosDe(Papel? papel) => [
 /// (O01). Um caminho fora do papel volta ao painel.
 String? redirecionar(AsyncValue<Utilizador?> sessao, Uri uri) {
   final caminho = uri.path;
+  // RF-BKO-07: o convite abre-se sem sessão (e sem esperar por ela: o token vai no
+  // fragmento e não deve passar para outro URL).
+  if (caminho == '/convite') return null;
   if (sessao.isLoading && !sessao.hasValue) {
     return caminho == '/a-carregar'
         ? null
@@ -137,6 +154,15 @@ final routerProvider = Provider<GoRouter>((ref) {
             const Scaffold(body: Center(child: KixiLogo(altura: 40))),
       ),
       GoRoute(path: '/entrar', builder: (_, _) => const EntrarPagina()),
+      GoRoute(
+        path: '/convite',
+        builder: (_, state) => ConvitePagina(
+          // Na web, o fragmento (#token=…) também está em Uri.base.
+          fragmento: state.uri.fragment.isNotEmpty
+              ? state.uri.fragment
+              : Uri.base.fragment,
+        ),
+      ),
       ShellRoute(
         builder: (context, state, child) => KixiShell(
           titulo: 'Backoffice Kixi',
@@ -195,6 +221,10 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: '/parametros',
             builder: (_, _) => const ParametrosPagina(),
+          ),
+          GoRoute(
+            path: '/administracao',
+            builder: (_, _) => const AdministracaoPagina(),
           ),
         ],
       ),

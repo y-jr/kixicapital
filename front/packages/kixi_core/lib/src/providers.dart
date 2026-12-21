@@ -1,6 +1,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'administracao/administracao.dart';
 import 'api/cliente_api.dart';
+import 'auditoria/auditoria.dart';
 import 'auth/autenticacao.dart';
 import 'auth/dados_da_sessao.dart';
 import 'auth/sessao.dart';
@@ -69,6 +71,16 @@ final carteiraProvider = Provider<ServicoCarteira>(
 /// Caixa, preferências e dispositivos (ecrãs 15 e 16, RF-NOT).
 final notificacoesProvider = Provider<ServicoNotificacoes>(
   (ref) => ServicoNotificacoes(ref.watch(clienteApiProvider)),
+);
+
+/// Backoffice: parâmetros (O10), operadores, bancos e propostas (RF-BKO-03, RF-BKO-07).
+final administracaoProvider = Provider<ServicoAdministracao>(
+  (ref) => ServicoAdministracao(ref.watch(clienteApiProvider)),
+);
+
+/// Backoffice: auditoria (O09, RF-BKO-06).
+final auditoriaProvider = Provider<ServicoAuditoria>(
+  (ref) => ServicoAuditoria(ref.watch(clienteApiProvider)),
 );
 
 /// Backoffice: relatórios (RF-BKO-05).

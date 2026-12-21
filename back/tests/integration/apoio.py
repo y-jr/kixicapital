@@ -68,12 +68,13 @@ async def operador(engine: Any, papel: Any, banco: uuid.UUID | None = None) -> d
     from kixi.modules.identidade.service import criar_operador
 
     sessoes = async_sessionmaker(engine, expire_on_commit=False, sync_session_class=SessaoKixi)
+    email = f"op.{uuid.uuid4().hex[:8]}@exemplo.ao"
     with em_contexto("cli:criar-operador"):
         async with sessoes() as session:
             operador_id, uri = await criar_operador(
                 session,
                 nome="Operador de teste",
-                email=f"op.{uuid.uuid4().hex[:8]}@exemplo.ao",
+                email=email,
                 papel=papel,
                 palavra_passe=PALAVRA_PASSE,
                 banco_id=banco,
@@ -88,6 +89,7 @@ async def operador(engine: Any, papel: Any, banco: uuid.UUID | None = None) -> d
         "id": str(operador_id),
         "Authorization": f"Bearer {token}",
         "totp": pyotp.parse_uri(uri).secret,
+        "email": email,
     }
 
 

@@ -18,6 +18,7 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy import case, delete, func, select
 from sqlalchemy.dialects.postgresql import distinct_on
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from kixi.config import get_settings
@@ -30,13 +31,16 @@ from kixi.modules.parametros.service import parametros_validacao
 
 __all__ = [
     "Banco",
+    "DadosBanco",
     "EstadoValidacao",
     "ResumoValidacao",
+    "alterar_banco",
     "apagar_pedidos_de",
     "banco_ativo",
     "banco_custodia",
     "banco_por_codigo",
     "bancos_por_ids",
+    "criar_banco",
     "criar_pedido",
     "decidir",
     "estado_do_participante",
@@ -51,6 +55,7 @@ __all__ = [
     "salarios_vigentes",
     "validacao_vigente",
     "validacoes_pendentes",
+    "validar_banco",
 ]
 
 EstadoValidacao = str  # pendente | aprovada | rejeitada | expirada
@@ -467,3 +472,100 @@ async def listar_bancos(session: AsyncSession) -> list[Banco]:
     """Todos os bancos, ativos ou não, por nome (relatórios, RF-BKO-05: um banco desativado
     continua a ter histórico)."""
     return list((await session.scalars(select(Banco).order_by(Banco.nome))).all())
+
+
+# --- RF-BKO-03: gestão dos bancos no backoffice ---------------------------------------------
+#
+# As alterações chegam aqui já aprovadas por um segundo operador Kixi (módulo
+# `administracao`); estas funções não fazem commit.
+
+_RE_CODIGO_BANCO = re.compile(r"^[A-Z0-9]{2,10}$")
+
+
+@dataclass(frozen=True, slots=True)
+class DadosBanco:
+    codigo: str
+    nome: str
+    dia_processamento_salarios: int
+    custodia_flg: bool
+    ativo: bool
+
+
+async def validar_banco(
+    session: AsyncSession, dados: DadosBanco, banco_id: uuid.UUID | None = None
+) -> DadosBanco:
+    """Normaliza e valida os dados de um banco novo (`banco_id` vazio) ou de um existente.
+    Só pode haver um banco de custódia do FLG: para mudar, retira-se primeiro do atual."""
+    codigo = dados.codigo.strip().upper()
+    nome = " ".join(dados.nome.split())
+    if not _RE_CODIGO_BANCO.fullmatch(codigo):
+        raise ErroNegocio("codigo_invalido", "O código tem 2 a 10 letras maiúsculas ou algarismos.")
+    if not 2 <= len(nome) <= 120:
+        raise ErroNegocio("nome_invalido", "Indique o nome do banco (2 a 120 caracteres).")
+    if not 1 <= dados.dia_processamento_salarios <= 31:
+        raise ErroNegocio("dia_invalido", "O dia de processamento de salários vai de 1 a 31.")
+    if dados.custodia_flg and not dados.ativo:
+        raise ErroNegocio("custodia_inativa", "O banco de custódia do FLG tem de estar ativo.")
+    repetido = await session.scalar(
+        select(Banco.id).where(Banco.codigo == codigo, Banco.id != banco_id)
+        if banco_id
+        else select(Banco.id).where(Banco.codigo == codigo)
+    )
+    if repetido is not None:
+        raise ErroNegocio("codigo_em_uso", "Já existe um banco com este código.", status=409)
+    if dados.custodia_flg:
+        outro = await session.scalar(
+            select(Banco.codigo).where(
+                Banco.custodia_flg.is_(True), *(() if banco_id is None else (Banco.id != banco_id,))
+            )
+        )
+        if outro is not None:
+            raise ErroNegocio(
+                "custodia_ocupada",
+                f"O banco {outro} já é o de custódia do FLG: retire-o primeiro.",
+                status=409,
+            )
+    return DadosBanco(
+        codigo, nome, dados.dia_processamento_salarios, dados.custodia_flg, dados.ativo
+    )
+
+
+async def criar_banco(session: AsyncSession, dados: DadosBanco) -> uuid.UUID:
+    dados = await validar_banco(session, dados)
+    banco = Banco(
+        codigo=dados.codigo,
+        nome=dados.nome,
+        dia_processamento_salarios=dados.dia_processamento_salarios,
+        custodia_flg=dados.custodia_flg,
+        ativo=dados.ativo,
+    )
+    session.add(banco)
+    await _gravar_banco(session)
+    return banco.id
+
+
+async def alterar_banco(session: AsyncSession, banco_id: uuid.UUID, dados: DadosBanco) -> None:
+    """O dia de salários novo vale para as kixikilas criadas depois (cada kixikila guarda o
+    seu, regra 6.2). O código não muda: identifica o banco no gateway e nos ficheiros."""
+    banco = await session.scalar(select(Banco).where(Banco.id == banco_id).with_for_update())
+    if banco is None:
+        raise ErroNegocio("nao_encontrado", "Banco não encontrado.", status=404)
+    dados = await validar_banco(session, dados, banco_id)
+    if dados.codigo != banco.codigo:
+        raise ErroNegocio("codigo_imutavel", "O código de um banco não muda.")
+    banco.nome = dados.nome
+    banco.dia_processamento_salarios = dados.dia_processamento_salarios
+    banco.custodia_flg = dados.custodia_flg
+    banco.ativo = dados.ativo
+    await _gravar_banco(session)
+
+
+async def _gravar_banco(session: AsyncSession) -> None:
+    """Duas aprovações em simultâneo passam ambas a validação; o índice único (código, uma só
+    custódia do FLG) recusa a segunda, aqui como 409 e não como 500."""
+    try:
+        await session.flush()
+    except IntegrityError:
+        raise ErroNegocio(
+            "conflito", "Outra alteração ao banco foi aprovada ao mesmo tempo.", status=409
+        ) from None

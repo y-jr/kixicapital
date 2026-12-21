@@ -5,8 +5,8 @@ Em produção são lidos da tabela `parametro`; uma kixikila usa sempre a versã
 na sua ativação. Os itens marcados "a confirmar" estão na secção 16 dos requisitos.
 """
 
-from dataclasses import dataclass, field
-from datetime import date
+from dataclasses import dataclass, field, replace
+from datetime import date, timedelta
 from decimal import Decimal
 from enum import StrEnum
 
@@ -127,6 +127,10 @@ class ParametrosAutenticacao:
     # rotação. Operadores: 12 h (ASVS L2 V3.3.2). A confirmar.
     sessao_operador_segundos: int = 12 * 3600
     email_ligacao_validade_segundos: int = 24 * 3600  # a confirmar
+    # Convite dos operadores (RF-BKO-07): validade da ligação e códigos TOTP errados antes de
+    # o convite ser anulado (é preciso pedir outro). A confirmar.
+    convite_validade_segundos: int = 24 * 3600
+    convite_max_tentativas: int = 5
     # RF-AUT-05, TC-18, RNF-09 (revisão S0 passo 3, S6): as falhas contam-se por (conta, IP).
     # À 5.ª falha do mesmo IP em 15 min, esse par fica bloqueado 15 min; os outros IPs não
     # (quem sabe o e-mail de alguém não lhe bloqueia a conta). Contra ataques distribuídos
@@ -324,6 +328,12 @@ class ParametrosAuditoria:
     margem_selagem_segundos: int = 120
     linhas_por_bloco: int = 10_000
     blocos_por_execucao: int = 50  # 500.000 linhas por execução, no máximo
+    # Consulta no backoffice (O09, RF-BKO-06). Propostas a confirmar com a equipa Kixi.
+    consulta_dias_por_omissao: int = 7  # mockup O09: "Últimos 7 dias"
+    consulta_dias_max: int = 92  # intervalo máximo de um pedido (poucas partições mensais)
+    consulta_por_pagina: int = 50
+    consulta_max_por_pagina: int = 200
+    consultas_por_minuto: int = 30  # por operador (RNF-09)
 
 
 PARAMETROS_AUDITORIA_PADRAO = ParametrosAuditoria()
@@ -352,3 +362,227 @@ def verificar_taxa_e_mandato(
     if formatar_kz(financeiros.taxa_anual) not in ordem.texto_mandato:
         problemas.append("o texto do mandato não diz o valor da taxa anual em vigor")
     return problemas
+
+
+# --- Versões editáveis no backoffice (O10, RF-BKO-03) ---------------------------------------
+#
+# Só os financeiros e os limites de cobrança dos lotes (decisão de 20/12/2026): autenticação,
+# segurança e os outros grupos ficam no código. Cada versão guarda na tabela `parametro`
+# (chave = grupo) os campos editáveis; os outros vêm do valor por omissão. A versão 1 de
+# cada grupo é o valor por omissão do código.
+
+# Tipos dos campos, para ler e validar o JSON sem confiar nele.
+_DECIMAL, _INTEIRO, _BOOLEANO = "decimal", "inteiro", "booleano"
+_DECIMAL_POR_NIVEL, _FAIXA_POR_NIVEL, _CENTIMOS_POR_NIVEL = (
+    "decimal_por_nivel",
+    "faixa_por_nivel",
+    "centimos_por_nivel",
+)
+
+# Revisão de segurança B5: os limites de cobrança sem aprovação não podem crescer sem fim.
+# Cêntimos (100.000.000.000 Kz). A confirmar com a equipa Kixi.
+TETO_COBRANCA_SEM_APROVACAO = 100_000_000_000 * 100
+
+# Revisão B3: aprovar até 10 min antes das 00:00 (Luanda) do dia em que entra em vigor; cada
+# processo relê as versões a cada 30 s, por isso todos a têm antes de ela valer.
+MARGEM_APROVACAO_PARAMETROS = timedelta(minutes=10)
+
+CAMPOS_EDITAVEIS: dict[str, dict[str, str]] = {
+    "financeiros": {
+        "comissao_sobre_cabeca": _DECIMAL,
+        "parte_kixi_da_comissao": _DECIMAL,
+        "max_participantes": _INTEIRO,
+        "min_participantes": _INTEIRO,
+        "taxa_anual": _INTEIRO,
+        "prazo_resposta_banco_dias_uteis": _INTEIRO,
+        "dias_antes_instrucao": _INTEIRO,
+        "candidaturas_por_hora": _INTEIRO,
+        "limite_por_nivel": _DECIMAL_POR_NIVEL,
+        "faixas_contribuicao": _FAIXA_POR_NIVEL,
+        "salario_minimo_por_nivel": _CENTIMOS_POR_NIVEL,
+        "iva_taxa": _DECIMAL,
+        "iva_sobre_parte_bancos": _BOOLEANO,
+        "dias_uteis_apos_salario": _INTEIRO,
+    },
+    "liquidacao": {
+        "cobranca_max_por_lote": _INTEIRO,
+        "cobranca_max_diaria_por_banco": _INTEIRO,
+    },
+}
+
+PADRAO_POR_GRUPO: dict[str, ParametrosFinanceiros | ParametrosLiquidacao] = {
+    "financeiros": PARAMETROS_PADRAO,
+    "liquidacao": PARAMETROS_LIQUIDACAO_PADRAO,
+}
+
+GruposEditaveis = ParametrosFinanceiros | ParametrosLiquidacao
+
+
+class ParametrosInvalidos(ValueError):
+    """Valores de uma proposta que não se aceitam; `problemas` diz porquê, campo a campo."""
+
+    def __init__(self, problemas: list[str]) -> None:
+        super().__init__("; ".join(problemas))
+        self.problemas = problemas
+
+
+def _para_json(tipo: str, valor: object) -> object:
+    if tipo == _DECIMAL:
+        return str(valor)
+    if tipo == _DECIMAL_POR_NIVEL:
+        return {str(n): str(v) for n, v in valor.items()}  # type: ignore[attr-defined]
+    if tipo == _FAIXA_POR_NIVEL:
+        return {str(n): [a, b] for n, (a, b) in valor.items()}  # type: ignore[attr-defined]
+    if tipo == _CENTIMOS_POR_NIVEL:
+        return {str(n): v for n, v in valor.items()}  # type: ignore[attr-defined]
+    return valor
+
+
+def valores_editaveis(grupo: str, parametros: GruposEditaveis) -> dict[str, object]:
+    """Os campos editáveis de um grupo, em JSON (decimais em texto, cêntimos inteiros)."""
+    return {
+        campo: _para_json(tipo, getattr(parametros, campo))
+        for campo, tipo in CAMPOS_EDITAVEIS[grupo].items()
+    }
+
+
+def _inteiro(valor: object, campo: str) -> int:
+    if isinstance(valor, bool) or not isinstance(valor, int):
+        raise ParametrosInvalidos([f"{campo}: tem de ser um número inteiro"])
+    return valor
+
+
+def _decimal(valor: object, campo: str) -> Decimal:
+    if not isinstance(valor, str):
+        raise ParametrosInvalidos([f'{campo}: tem de ser um decimal em texto (ex.: "0.01")'])
+    try:
+        numero = Decimal(valor)
+    except ArithmeticError:
+        raise ParametrosInvalidos([f"{campo}: decimal inválido"]) from None
+    if not numero.is_finite():
+        raise ParametrosInvalidos([f"{campo}: decimal inválido"])
+    return numero
+
+
+def _por_nivel(valor: object, campo: str) -> dict[NivelMercado, object]:
+    if not isinstance(valor, dict):
+        raise ParametrosInvalidos([f"{campo}: tem de ser um objeto por nível"])
+    resultado = {}
+    for chave, v in valor.items():
+        try:
+            resultado[NivelMercado(chave)] = v
+        except ValueError:
+            raise ParametrosInvalidos([f"{campo}: nível desconhecido ({chave})"]) from None
+    return resultado
+
+
+def _de_json(tipo: str, valor: object, campo: str) -> object:
+    if tipo == _DECIMAL:
+        return _decimal(valor, campo)
+    if tipo == _INTEIRO:
+        return _inteiro(valor, campo)
+    if tipo == _BOOLEANO:
+        if not isinstance(valor, bool):
+            raise ParametrosInvalidos([f"{campo}: tem de ser verdadeiro ou falso"])
+        return valor
+    niveis = _por_nivel(valor, campo)
+    if tipo == _DECIMAL_POR_NIVEL:
+        return {n: _decimal(v, f"{campo}.{n}") for n, v in niveis.items()}
+    if tipo == _CENTIMOS_POR_NIVEL:
+        return {n: _inteiro(v, f"{campo}.{n}") for n, v in niveis.items()}
+    faixas = {}
+    for n, v in niveis.items():
+        if not isinstance(v, list) or len(v) != 2:
+            raise ParametrosInvalidos([f"{campo}.{n}: tem de ser [mínimo, máximo]"])
+        faixas[n] = (_inteiro(v[0], f"{campo}.{n}"), _inteiro(v[1], f"{campo}.{n}"))
+    return faixas
+
+
+def aplicar_valores(
+    grupo: str, base: GruposEditaveis, valores: dict[str, object], versao: int
+) -> GruposEditaveis:
+    """`base` com os `valores` (JSON) por cima e a `versao` dada. Campos desconhecidos ou de
+    tipo errado são recusados (ParametrosInvalidos); as regras vêm em `validar`."""
+    campos = CAMPOS_EDITAVEIS[grupo]
+    desconhecidos = sorted(set(valores) - set(campos))
+    if desconhecidos:
+        raise ParametrosInvalidos([f"campo não editável: {c}" for c in desconhecidos])
+    novos = {c: _de_json(campos[c], v, c) for c, v in valores.items()}
+    return replace(base, versao=versao, **novos)  # type: ignore[arg-type]
+
+
+def _entre(
+    problemas: list[str], campo: str, valor: Decimal | int, minimo: object, maximo: object
+) -> None:
+    if not (minimo <= valor <= maximo):  # type: ignore[operator]
+        problemas.append(f"{campo}: tem de estar entre {minimo} e {maximo}")
+
+
+def validar(grupo: str, p: GruposEditaveis) -> list[str]:
+    """As regras de cada campo e entre campos. Vazio se a versão for aceitável."""
+    problemas: list[str] = []
+    if isinstance(p, ParametrosLiquidacao):
+        if p.cobranca_max_por_lote <= 0:
+            problemas.append("cobranca_max_por_lote: tem de ser positivo")
+        if p.cobranca_max_diaria_por_banco > TETO_COBRANCA_SEM_APROVACAO:
+            problemas.append("cobranca_max_diaria_por_banco: acima do teto de 100.000.000.000 Kz")
+        if p.cobranca_max_diaria_por_banco < p.cobranca_max_por_lote:
+            problemas.append("cobranca_max_diaria_por_banco: não pode ser menor do que o do lote")
+        return problemas
+    _entre(
+        problemas,
+        "comissao_sobre_cabeca",
+        p.comissao_sobre_cabeca,
+        Decimal("0.0001"),
+        Decimal("0.10"),
+    )
+    _entre(problemas, "parte_kixi_da_comissao", p.parte_kixi_da_comissao, Decimal(0), Decimal(1))
+    _entre(problemas, "min_participantes", p.min_participantes, 2, 12)
+    _entre(problemas, "max_participantes", p.max_participantes, 2, 12)
+    if p.min_participantes > p.max_participantes:
+        problemas.append("min_participantes: não pode ser maior do que o máximo")
+    _entre(problemas, "taxa_anual", p.taxa_anual, 0, kz(1_000_000))
+    _entre(problemas, "prazo_resposta_banco_dias_uteis", p.prazo_resposta_banco_dias_uteis, 1, 30)
+    _entre(problemas, "dias_antes_instrucao", p.dias_antes_instrucao, 1, 20)
+    _entre(problemas, "candidaturas_por_hora", p.candidaturas_por_hora, 1, 1000)
+    _entre(problemas, "iva_taxa", p.iva_taxa, Decimal(0), Decimal("0.5"))
+    _entre(problemas, "dias_uteis_apos_salario", p.dias_uteis_apos_salario, 0, 10)
+    for campo, valor in (
+        ("comissao_sobre_cabeca", p.comissao_sobre_cabeca),
+        ("parte_kixi_da_comissao", p.parte_kixi_da_comissao),
+        ("iva_taxa", p.iva_taxa),
+    ):
+        if valor.as_tuple().exponent < -6:  # type: ignore[operator]
+            problemas.append(f"{campo}: no máximo 6 casas decimais")
+    if set(p.limite_por_nivel) != set(NivelMercado):
+        problemas.append("limite_por_nivel: tem de ter os três níveis")
+    for nivel, limite in p.limite_por_nivel.items():
+        _entre(problemas, f"limite_por_nivel.{nivel}", limite, Decimal("0.01"), Decimal(1))
+    if set(p.faixas_contribuicao) != set(NivelMercado):
+        problemas.append("faixas_contribuicao: tem de ter os três níveis")
+    else:
+        anterior = 0
+        for nivel in (NivelMercado.TERCIARIO, NivelMercado.SECUNDARIO, NivelMercado.PRIMARIO):
+            minimo, maximo = p.faixas_contribuicao[nivel]
+            if minimo <= 0 or minimo > maximo:
+                problemas.append(f"faixas_contribuicao.{nivel}: mínimo positivo e até ao máximo")
+            if minimo <= anterior:
+                problemas.append(
+                    f"faixas_contribuicao.{nivel}: tem de começar depois do nível anterior"
+                )
+            anterior = maximo
+    # Vazio (sem mínimo) ou os três níveis: um nível esquecido ficava sem mínimo (revisão B5).
+    if p.salario_minimo_por_nivel and set(p.salario_minimo_por_nivel) != set(NivelMercado):
+        problemas.append("salario_minimo_por_nivel: vazio ou com os três níveis")
+    for nivel, salario in p.salario_minimo_por_nivel.items():
+        if salario < 0:
+            problemas.append(f"salario_minimo_por_nivel.{nivel}: não pode ser negativo")
+    return problemas
+
+
+def alteracoes(
+    grupo: str, atual: GruposEditaveis, proposta: GruposEditaveis
+) -> list[tuple[str, object, object]]:
+    """(campo, valor atual, valor proposto), em JSON, só dos campos que mudam."""
+    antes, depois = valores_editaveis(grupo, atual), valores_editaveis(grupo, proposta)
+    return [(c, antes[c], depois[c]) for c in CAMPOS_EDITAVEIS[grupo] if antes[c] != depois[c]]

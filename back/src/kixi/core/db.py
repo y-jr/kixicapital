@@ -1,5 +1,5 @@
 import uuid
-from collections.abc import AsyncIterator, Iterable, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator
 from datetime import datetime
 from typing import Any, ClassVar
 
@@ -109,8 +109,24 @@ engine = criar_motor(
 SessionLocal = async_sessionmaker(engine, expire_on_commit=False, sync_session_class=SessaoKixi)
 
 
+# Preparação de cada sessão de um pedido HTTP, registada pelos módulos sem que o core os
+# importe (ex.: parâmetros versionados, que se releem da BD de 30 em 30 s).
+_GANCHOS_SESSAO: list[Callable[[AsyncSession], Awaitable[None]]] = []
+
+
+def ao_abrir_sessao[F: Callable[[AsyncSession], Awaitable[None]]](gancho: F) -> F:
+    _GANCHOS_SESSAO.append(gancho)
+    return gancho
+
+
+async def preparar_sessao(session: AsyncSession) -> None:
+    for gancho in _GANCHOS_SESSAO:
+        await gancho(session)
+
+
 async def get_session() -> AsyncIterator[AsyncSession]:
     async with SessionLocal() as session:
+        await preparar_sessao(session)
         yield session
 
 

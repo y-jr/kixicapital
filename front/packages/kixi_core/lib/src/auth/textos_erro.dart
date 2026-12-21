@@ -102,6 +102,35 @@ String textoErro(Object erro) {
     'datas_invalidas' ||
     'dia_invalido' ||
     'contribuicao_invalida' => erro.detalhe ?? 'Dados inválidos.',
+    // Backoffice: parâmetros, operadores e bancos (RF-BKO-03, RF-BKO-07).
+    'propria_conta' => 'Ninguém propõe nem aprova alterações à própria conta.',
+    'exige_compliance' => 'Criar, promover ou reativar uma conta da Kixi é aprovado pelo Compliance.',
+    'exige_operador' => 'Esta proposta é decidida por um Operador Kixi.',
+    'proposta_pendente' => 'Já há uma proposta por decidir para isto. Decida-a ou retire-a primeiro.',
+    'proposta_expirada' =>
+      'A data de entrada em vigor já passou. Rejeite a proposta e faça outra.',
+    'sem_alteracoes' => 'A proposta não altera nada.',
+    'proponente_inativo' =>
+      'Quem propôs já não é Operador Kixi ativo. Rejeite a proposta.',
+    'versao_agendada_posterior' =>
+      erro.detalhe ?? 'Já há uma versão aprovada para uma data posterior.',
+    'parametros_invalidos' => erro.detalhe ?? 'Há valores fora dos limites.',
+    'data_invalida' => erro.detalhe ?? 'A data não é válida.',
+    'justificacao_obrigatoria' => 'Escreva a justificação.',
+    'email_em_uso' => 'Já existe um operador com este e-mail.',
+    'nome_invalido' => 'Indique o nome (2 a 120 caracteres).',
+    'papel_invalido' ||
+    'banco_obrigatorio' ||
+    'banco_proibido' => erro.detalhe ?? 'O papel e o banco não combinam.',
+    'ja_ativo' => 'Este operador já está ativo.',
+    'ja_inativo' => 'Este operador já está inativo.',
+    'operador_inativo' => 'O operador está inativo. Reative-o primeiro.',
+    'codigo_em_uso' => 'Já existe um banco com este código.',
+    'codigo_imutavel' => 'O código de um banco não muda.',
+    'custodia_ocupada' =>
+      erro.detalhe ?? 'Outro banco já tem a custódia da conta FLG.',
+    'custodia_inativa' =>
+      'Um banco inativo não pode ter a custódia da conta FLG.',
     'sem_ligacao' => 'Sem ligação à internet. Verifica a rede e tenta de novo.',
     _ => 'Ocorreu um erro. Tenta novamente.',
   };

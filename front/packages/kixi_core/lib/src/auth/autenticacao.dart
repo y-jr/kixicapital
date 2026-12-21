@@ -141,6 +141,27 @@ class ServicoAutenticacao {
   Future<void> verificarEmail(String token) =>
       _api.enviar<void>('/auth/email/verificar', corpo: {'token': token});
 
+  /// Convite de um operador (RF-BKO-07): o nome, o e-mail e o URI otpauth da aplicação
+  /// autenticadora. Não gasta o convite.
+  Future<ConviteOperador> abrirConvite(String token) async =>
+      ConviteOperador.deJson(
+        await _api.enviar('/auth/convite/abrir', corpo: {'token': token}),
+      );
+
+  /// Define a palavra-passe e confirma a aplicação autenticadora. Depois, entra pelo login.
+  Future<void> aceitarConvite(
+    String token,
+    String palavraPasse,
+    String codigoTotp,
+  ) => _api.enviar<void>(
+    '/auth/convite/aceitar',
+    corpo: {
+      'token': token,
+      'palavra_passe': palavraPasse,
+      'codigo_totp': codigoTotp,
+    },
+  );
+
   /// 1.º passo do login: devolve o desafio do código SMS (2FA obrigatório).
   Future<Desafio> entrar(String identificador, String palavraPasse) async =>
       Desafio.deJson(
@@ -227,4 +248,29 @@ class ServicoAutenticacao {
     );
     return Utilizador.doToken(acesso)!;
   }
+}
+
+/// POST /auth/convite/abrir (RF-BKO-07).
+class ConviteOperador {
+  const ConviteOperador({
+    required this.nome,
+    required this.email,
+    required this.otpauthUri,
+    required this.expiraEm,
+  });
+
+  factory ConviteOperador.deJson(Map<String, dynamic> json) => ConviteOperador(
+    nome: json['nome'] as String,
+    email: json['email'] as String,
+    otpauthUri: json['otpauth_uri'] as String,
+    expiraEm: DateTime.parse(json['expira_em'] as String),
+  );
+
+  final String nome;
+  final String email;
+  final String otpauthUri;
+  final DateTime expiraEm;
+
+  /// O segredo TOTP (base32), para escrever à mão na aplicação autenticadora.
+  String get chave => Uri.parse(otpauthUri).queryParameters['secret'] ?? '';
 }

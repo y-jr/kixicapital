@@ -110,6 +110,8 @@ Os mockups estão em `docs/mockups/src/`. Cada ecrã novo deve seguir o mockup c
 | O08 Razão e balancete | RAZ-04, RAZ-05 | `features/razao` |
 | O09 Auditoria | BKO-06 | `features/auditoria` |
 | O10 Parâmetros versionados | BKO-03 | `features/parametros` |
+| Operadores e bancos (sem mockup, segue o O10) | BKO-07, BKO-03 | `features/administracao` |
+| Convite do operador (sem mockup, segue o B01; também no `kixi_banco`) | BKO-07 | `features/auth/convite_pagina.dart` + `KixiAceitarConvite` (`kixi_ui`) |
 
 ## 5. Próximos passos
 
@@ -446,6 +448,28 @@ O plano tem 7 sprints de 2 semanas (secção 15). O **S0** (infraestrutura, CI/C
      - Alloy só com entradas do `docker.service`; alerta `JournaldDescartouLogs`; Grafana sem Basic, sessão de 12 h (1 h inativa), `zanzana` desligado;
      - Trivy com exceções por imagem (`infra/seguranca/trivy/`), sem entradas; Prometheus na linha LTS 3.13.6 (a 12/12/2026 passou à 3.17.0, ver abaixo).
    - **Trivy (19/12/2026, ramo `manutencao/excecoes-trivy`):** Alloy 1.23.0 (resolve o GHSA-vf52), Caddy compilado com o Go 1.27.5 e `x/net` v0.64.0; exceções aprovadas até 2027-01-11 para o openfga no Grafana (zanzana desligado: a flag estava em maiúsculas e não tinha efeito, corrigida) e o `x/net/html` no Alertmanager (sem Telegram; API só no IP do núcleo), com verificações na CI. **Por resolver:** os CVE-2026-97044 a 97053 (Go 1.27.5) nas imagens de terceiros e no Grafana, sem exceção aprovada; o job `seguranca-imagens` falha até saírem versões corrigidas (ver `infra/seguranca/trivy/LEIA-ME.md`); o destino do heartbeat e das sondas externas; a máscara de IP nos logs e o IP completo na auditoria (10 anos) com o jurista/DPO; o GID do `systemd-journal` na VPS; remover a leitura do formato 1 da cifra antes de produção.
+12. ~~**Backoffice: requisitos obrigatórios em falta**~~, **feito a 20/12/2026** (ramo `backoffice/obrigatorios`):
+   - **RF-BKO-03, parâmetros**: `GET/PUT /admin/parametros`, aprovar (TOTP novo) e rejeitar/retirar; ecrã O10. Editáveis só os financeiros e os limites de cobrança (`CAMPOS_EDITAVEIS`); autenticação e segurança ficam no código; a taxa anual só muda com versão nova do texto do mandato. Uma versão aprovada entra em vigor a partir de amanhã, para todos os processos a terem antes (cache das versões aprovadas recarregada a cada 30 s em `get_session` e no início de cada tarefa do worker).
+   - **RF-BKO-03, bancos**: criar e alterar (nome, dia de salários, custódia FLG, estado) por proposta e aprovação; código imutável; uma só custódia FLG ativa.
+   - **RF-BKO-06, auditoria**: `GET /admin/auditoria` (Compliance; período até 92 dias, filtros, cursor assinado, limite por minuto; cada consulta fica auditada) e ecrã O09.
+   - **RF-BKO-07, operadores**: um Operador Kixi propõe criar, desativar, reativar, mudar papel ou repor o acesso (de operadores da Kixi e dos bancos) e outro aprova com TOTP; ninguém altera a própria conta. O operador criado recebe um convite por e-mail (24 h, uso único, token só em hash na BD, no fragmento `#token=` do URL) e define a palavra-passe e a aplicação autenticadora. Desativar e mudar papel terminam as sessões. Quatro olhos garantido também na BD (`proposta_admin`, migração 0016).
+   - **Revisão de segurança aplicada** (2 altos, 4 médios, 8 baixos; nenhum crítico):
+     - o alvo de uma proposta não a rejeita (veto à própria desativação), também por CHECK `ck_proposta_admin_alvo_nao_decide`;
+     - reativar um operador gera credenciais novas e um convite (as antigas podiam ser a razão da desativação);
+     - desativar um banco termina as sessões dos seus operadores; o login e a renovação recusam operadores de bancos inativos (e convidados);
+     - backoffice e portal do banco com caminhos sem `#` (`usePathUrlStrategy`), para a ligação `/convite#token=` abrir o convite;
+     - parâmetros: não se propõe uma versão para antes de outra já aprovada (seria desfeita por ela); a aprovação fecha 10 min antes da meia-noite da véspera; uma linha ilegível já não deita abaixo a cache; salário mínimo vazio ou com os três níveis; teto de 100.000.000.000 Kz nos limites de cobrança;
+     - cada abertura do convite gera um segredo TOTP novo; quem propôs tem de continuar Operador Kixi ativo para a proposta se aprovar; uma só custódia FLG também por índice único; aprovações cruzadas em deadlock dão 409; as listagens de operadores e propostas ficam auditadas.
+     - **segregação de funções (A2, decidido a 21/12/2026):** criar, promover ou reativar uma conta da Kixi (Operador, Financeiro, Compliance) aprova-o o **Compliance**, não outro Operador Kixi; o resto continua com outro Operador. O Compliance rejeita só as que lhe cabe aprovar. Garantido também no trigger `proposta_admin_proteger` (papel de quem aprova). `exige_compliance` na listagem; o ecrã mostra "Conta da Kixi: aprova-a o Compliance."
+   - **a confirmar:**
+     - repor o acesso de uma conta Kixi continua com outro Operador (o convite vai para o e-mail que a conta já tem); com um só Compliance ativo, ninguém cria nem reativa contas Kixi se ele faltar;
+     - prazo de validade das propostas pendentes (hoje não caducam) e step-up TOTP também para rejeitar;
+     - anonimizar `proposta_admin.dados` (nome e e-mail) das propostas não aprovadas ao fim de N dias (Lei 22/11; hoje a tabela não se apaga);
+     - palavras-passe dos operadores contra uma lista de palavras-passe comprometidas (ASVS V2.1.7; já era assim antes);
+     - a kixikila guarda a versão dos parâmetros na **criação**; o requisito fala da **ativação** (o texto do O10 foi ajustado ao que o código faz);
+     - um banco novo também precisa de entrada em `KIXI_CONTAS_DESTINO` e da configuração no gateway (feito pela equipa técnica, fora do backoffice);
+     - validade do convite (24 h) e tentativas (5) em `ParametrosAutenticacao`, valores propostos;
+     - nenhum mockup para os ecrãs de operadores, bancos e convite (seguem o O10 e o B01).
 
 **Em cada RF:**
 1. Usa o agente `produto-requisitos` para confirmar o âmbito.

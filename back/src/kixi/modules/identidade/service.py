@@ -42,7 +42,13 @@ from kixi.core.security import (
 )
 from kixi.modules.auditoria.service import com_acao, registar_evento
 from kixi.modules.identidade import domain, otp
-from kixi.modules.identidade.models import ContaBancaria, Operador, Sessao, Utilizador
+from kixi.modules.identidade.models import (
+    ContaBancaria,
+    ConviteOperador,
+    Operador,
+    Sessao,
+    Utilizador,
+)
 from kixi.modules.identidade.schemas import (
     DesafioDoisFatores,
     RegistoPedido,
@@ -61,9 +67,16 @@ from kixi.modules.parametros.service import ParametrosAutenticacao, parametros_a
 
 __all__ = [
     "CAMPOS_CIFRADOS",
+    "PAPEIS_BANCO",
+    "PAPEIS_KIXI",
     "Contactos",
+    "ConviteGerado",
     "DadosParticipante",
+    "InfoConvite",
+    "ResumoOperador",
     "ResumoParticipante",
+    "abrir_convite",
+    "aceitar_convite",
     "ativos_entre",
     "concluir_login",
     "concluir_recuperacao",
@@ -76,24 +89,36 @@ __all__ = [
     "contagens_participantes",
     "contas_mascaradas",
     "criar_operador",
+    "criar_operador_convidado",
     "dados_completos",
+    "desativar_operador",
     "email_de_operador",
+    "enviar_convite",
     "iniciar_login",
     "limpar_registos_pendentes",
+    "listar_operadores",
     "login_operador",
     "mascarar_conta",
+    "mudar_papel_operador",
     "nomes_dos_participantes",
     "numeros_de_conta",
     "operadores_a_avisar",
+    "operadores_por_ids",
     "pedir_confirmacao",
     "pedir_recuperacao",
+    "reativar_operador",
     "reenviar_codigo",
     "registar",
     "renovar_sessao",
+    "repor_acesso_operador",
+    "resumo_operador",
     "resumos_participantes",
+    "revogar_sessoes_do_banco",
     "telefone_de",
     "terminar_sessao",
     "utilizador",
+    "validar_operador_novo",
+    "validar_papel_do_operador",
     "verificar_email",
     "verificar_telefone",
 ]
@@ -824,7 +849,12 @@ async def renovar_sessao(
         definir_ator(f"{papel.value}:{atual.utilizador_id}")
     else:
         operador = await session.get(Operador, atual.operador_id)
-        if operador is None or not operador.ativo:
+        if (
+            operador is None
+            or not operador.ativo
+            or operador.ativado_em is None
+            or (operador.banco_id is not None and not await banco_ativo(session, operador.banco_id))
+        ):
             raise _sessao_invalida()
         papel, banco_id = Papel(operador.papel), operador.banco_id
         definir_ator(f"{papel.value}:{operador.id}")
@@ -900,7 +930,12 @@ async def login_operador(
         operador.hash_palavra_passe, palavra_passe
     )
     passo = _passo_totp(segredo, codigo_totp)
-    if not (operador.ativo and palavra_passe_certa and passo is not None):
+    ativo = (
+        operador.ativo
+        and operador.ativado_em is not None  # convidado: ainda não
+        and (operador.banco_id is None or await banco_ativo(session, operador.banco_id))
+    )
+    if not (ativo and palavra_passe_certa and passo is not None):
         if bloqueio := await _registar_falha(session, redis, operador, p):
             raise bloqueio
         raise _credenciais_invalidas()
@@ -970,8 +1005,9 @@ async def confirmar_totp_operador(
         raise ErroNegocio("codigo_invalido", "Código de autenticação inválido.", status=400)
 
 
-_PAPEIS_BANCO = frozenset({Papel.BANCO_ANALISTA, Papel.BANCO_SUPERVISOR})
-_PAPEIS_KIXI = frozenset({Papel.KIXI_OPERADOR, Papel.KIXI_FINANCEIRO, Papel.KIXI_COMPLIANCE})
+PAPEIS_BANCO = frozenset({Papel.BANCO_ANALISTA, Papel.BANCO_SUPERVISOR})
+PAPEIS_KIXI = frozenset({Papel.KIXI_OPERADOR, Papel.KIXI_FINANCEIRO, Papel.KIXI_COMPLIANCE})
+_PAPEIS_BANCO, _PAPEIS_KIXI = PAPEIS_BANCO, PAPEIS_KIXI
 
 
 async def criar_operador(
@@ -1008,11 +1044,373 @@ async def criar_operador(
         ativo=True,
         tentativas_falhadas=0,
     )
+    operador.ativado_em = _agora()  # pela CLI, quem cria entrega o URI: já fica ativo
     async with com_acao(session, "criar_operador"):
         session.add(operador)
     await session.commit()
     uri = pyotp.TOTP(segredo).provisioning_uri(name=email, issuer_name="Kixi Capital")
     return operador.id, uri
+
+
+# --- RF-BKO-07: gestão dos operadores no backoffice (convite por e-mail) --------------------
+#
+# As alterações chegam aqui já aprovadas por um segundo operador Kixi (módulo
+# `administracao`). Estas funções não fazem commit: a decisão da proposta e a alteração
+# ficam na mesma transação. O e-mail do convite envia-se depois do commit (`enviar_convite`).
+
+
+@dataclass(frozen=True, slots=True)
+class ResumoOperador:
+    id: uuid.UUID
+    nome: str
+    email: str
+    papel: str
+    banco_id: uuid.UUID | None
+    ativo: bool
+    ativado_em: datetime | None
+    bloqueado_ate: datetime | None
+    convite_expira_em: datetime | None  # convite por aceitar, se houver
+
+
+@dataclass(frozen=True, slots=True)
+class ConviteGerado:
+    """Para enviar por e-mail depois do commit. O token só existe aqui (na BD, o hash)."""
+
+    email: str
+    nome: str
+    ligacao: str
+    expira_em: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class InfoConvite:
+    nome: str
+    email: str
+    otpauth_uri: str
+    expira_em: datetime
+
+
+def _hash_convite(token: str) -> str:
+    # 256 bits aleatórios: SHA-256 chega (como o refresh token).
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def validar_papel_do_operador(papel: Papel, banco_id: uuid.UUID | None) -> None:
+    if papel in PAPEIS_BANCO and banco_id is None:
+        raise ErroNegocio("banco_obrigatorio", "Um operador de banco precisa do banco.")
+    if papel in PAPEIS_KIXI and banco_id is not None:
+        raise ErroNegocio("banco_proibido", "Um operador da Kixi não pertence a um banco.")
+    if papel not in PAPEIS_BANCO | PAPEIS_KIXI:
+        raise ErroNegocio("papel_invalido", "Papel de operador inválido.")
+
+
+async def validar_operador_novo(
+    session: AsyncSession, *, nome: str, email: str, papel: Papel, banco_id: uuid.UUID | None
+) -> tuple[str, str]:
+    """Nome e e-mail normalizados de um operador a criar; recusa o que não se pode criar."""
+    nome = " ".join(nome.split())
+    if not 2 <= len(nome) <= 200:
+        raise ErroNegocio("nome_invalido", "Indique o nome (2 a 200 caracteres).")
+    email = domain.normalizar_email(email)
+    validar_papel_do_operador(papel, banco_id)
+    if banco_id is not None and not await banco_ativo(session, banco_id):
+        raise ErroNegocio("banco_invalido", "Banco desconhecido ou inativo.")
+    if await session.scalar(select(Operador.id).where(Operador.email == email)) is not None:
+        raise ErroNegocio("email_em_uso", "Já existe um operador com este e-mail.", status=409)
+    return nome, email
+
+
+async def _operador_para_alterar(session: AsyncSession, operador_id: uuid.UUID) -> Operador:
+    operador = await session.scalar(
+        select(Operador).where(Operador.id == operador_id).with_for_update()
+    )
+    if operador is None:
+        raise ErroNegocio("nao_encontrado", "Operador não encontrado.", status=404)
+    return operador
+
+
+async def _novo_convite(session: AsyncSession, operador: Operador) -> ConviteGerado:
+    """Anula o convite aberto, se houver, e cria outro."""
+    p = parametros_autenticacao()
+    agora = _agora()
+    await session.execute(
+        update(ConviteOperador)
+        .where(
+            ConviteOperador.operador_id == operador.id,
+            ConviteOperador.usado_em.is_(None),
+            ConviteOperador.anulado_em.is_(None),
+        )
+        .values(anulado_em=agora)
+    )
+    token = secrets.token_urlsafe(32)
+    expira_em = agora + timedelta(seconds=p.convite_validade_segundos)
+    session.add(
+        ConviteOperador(
+            operador_id=operador.id,
+            token_hash=_hash_convite(token),
+            expira_em=expira_em,
+            tentativas_falhadas=0,
+        )
+    )
+    cfg = get_settings()
+    base = cfg.url_portal_banco if operador.banco_id else cfg.url_backoffice
+    # No fragmento (#): o token não chega aos logs do servidor web; a app lê-o e chama a API.
+    return ConviteGerado(operador.email, operador.nome, f"{base}/convite#token={token}", expira_em)
+
+
+async def _credenciais_novas(operador: Operador) -> None:
+    """Palavra-passe que ninguém conhece e segredo TOTP novo: até aceitar o convite, a conta
+    não entra (e o login exige também `ativado_em`)."""
+    operador.hash_palavra_passe = await hash_palavra_passe_async(secrets.token_urlsafe(32))
+    operador.totp_segredo_cifrado = cifrar(
+        pyotp.random_base32(), CAMPO_TOTP_OPERADOR, id_linha=operador.id
+    )
+    operador.ativado_em = None
+    operador.tentativas_falhadas = 0
+    operador.bloqueado_ate = None
+
+
+async def _revogar_sessoes_do_operador(
+    session: AsyncSession, redis: Redis, operador_id: uuid.UUID
+) -> None:
+    """Todas as sessões do operador terminam já (os tokens de acesso também, pelo Redis)."""
+    familias = (
+        await session.scalars(
+            select(Sessao.familia_id)
+            .where(Sessao.operador_id == operador_id, Sessao.revogada_em.is_(None))
+            .distinct()
+        )
+    ).all()
+    for familia in familias:
+        await _revogar_familia(session, redis, familia)
+
+
+async def criar_operador_convidado(
+    session: AsyncSession,
+    *,
+    nome: str,
+    email: str,
+    papel: Papel,
+    banco_id: uuid.UUID | None,
+) -> tuple[uuid.UUID, ConviteGerado]:
+    nome, email = await validar_operador_novo(
+        session, nome=nome, email=email, papel=papel, banco_id=banco_id
+    )
+    operador = Operador(
+        id=uuid7(),
+        nome=nome,
+        email=email,
+        papel=papel.value,
+        banco_id=banco_id,
+        ativo=True,
+    )
+    await _credenciais_novas(operador)
+    session.add(operador)
+    await session.flush()
+    return operador.id, await _novo_convite(session, operador)
+
+
+async def desativar_operador(session: AsyncSession, redis: Redis, operador_id: uuid.UUID) -> None:
+    operador = await _operador_para_alterar(session, operador_id)
+    if not operador.ativo:
+        raise ErroNegocio("ja_inativo", "O operador já está inativo.", status=409)
+    operador.ativo = False
+    await session.execute(
+        update(ConviteOperador)
+        .where(
+            ConviteOperador.operador_id == operador.id,
+            ConviteOperador.usado_em.is_(None),
+            ConviteOperador.anulado_em.is_(None),
+        )
+        .values(anulado_em=_agora())
+    )
+    await _revogar_sessoes_do_operador(session, redis, operador.id)
+    await session.flush()
+
+
+async def reativar_operador(session: AsyncSession, operador_id: uuid.UUID) -> ConviteGerado:
+    """Volta com credenciais novas e um convite: as antigas podem ter sido a razão da
+    desativação (revisão de segurança M1)."""
+    operador = await _operador_para_alterar(session, operador_id)
+    if operador.ativo:
+        raise ErroNegocio("ja_ativo", "O operador já está ativo.", status=409)
+    operador.ativo = True
+    await _credenciais_novas(operador)
+    convite = await _novo_convite(session, operador)
+    await session.flush()
+    return convite
+
+
+async def revogar_sessoes_do_banco(
+    session: AsyncSession, redis: Redis, banco_id: uuid.UUID
+) -> None:
+    """Banco desativado: as sessões dos seus operadores terminam já (revisão M2). O login e
+    a renovação também recusam operadores de bancos inativos."""
+    ids = (await session.scalars(select(Operador.id).where(Operador.banco_id == banco_id))).all()
+    for operador_id in ids:
+        await _revogar_sessoes_do_operador(session, redis, operador_id)
+
+
+async def mudar_papel_operador(
+    session: AsyncSession, redis: Redis, operador_id: uuid.UUID, papel: Papel
+) -> None:
+    """O papel novo tem de ser do mesmo lado (Kixi ou banco). As sessões terminam: o papel
+    vai no token."""
+    operador = await _operador_para_alterar(session, operador_id)
+    validar_papel_do_operador(papel, operador.banco_id)
+    if operador.papel == papel.value:
+        raise ErroNegocio("sem_alteracoes", "O operador já tem este papel.", status=409)
+    operador.papel = papel.value
+    await _revogar_sessoes_do_operador(session, redis, operador.id)
+    await session.flush()
+
+
+async def repor_acesso_operador(
+    session: AsyncSession, redis: Redis, operador_id: uuid.UUID
+) -> ConviteGerado:
+    """Palavra-passe e TOTP perdidos (ou convite expirado): credenciais novas e um convite."""
+    operador = await _operador_para_alterar(session, operador_id)
+    if not operador.ativo:
+        raise ErroNegocio("operador_inativo", "Reative o operador primeiro.", status=409)
+    await _credenciais_novas(operador)
+    await _revogar_sessoes_do_operador(session, redis, operador.id)
+    convite = await _novo_convite(session, operador)
+    await session.flush()
+    return convite
+
+
+async def enviar_convite(mensageiro: Mensageiro, convite: ConviteGerado) -> None:
+    horas = (convite.expira_em - _agora()).total_seconds() // 3600
+    await _enviar_sem_falhar(
+        mensageiro,
+        Mensagem(
+            "email",
+            convite.email,
+            "Acesso à Kixi Capital",
+            f"Olá {convite.nome},\n\nFoi criado (ou reposto) o seu acesso à Kixi Capital. Para "
+            f"definir a palavra-passe e configurar a aplicação autenticadora, abra esta "
+            f"ligação (válida {int(horas)} horas, só uma vez):\n{convite.ligacao}\n\n"
+            "Se não esperava este e-mail, ignore-o e avise a Kixi Capital.",
+        ),
+    )
+
+
+async def _convites_abertos(
+    session: AsyncSession, operador_ids: set[uuid.UUID]
+) -> dict[uuid.UUID, datetime]:
+    if not operador_ids:
+        return {}
+    linhas = await session.execute(
+        select(ConviteOperador.operador_id, ConviteOperador.expira_em).where(
+            ConviteOperador.operador_id.in_(operador_ids),
+            ConviteOperador.usado_em.is_(None),
+            ConviteOperador.anulado_em.is_(None),
+        )
+    )
+    return {operador_id: expira_em for operador_id, expira_em in linhas.all()}
+
+
+def _resumo(o: Operador, convites: dict[uuid.UUID, datetime]) -> ResumoOperador:
+    return ResumoOperador(
+        id=o.id,
+        nome=o.nome,
+        email=o.email,
+        papel=o.papel,
+        banco_id=o.banco_id,
+        ativo=o.ativo,
+        ativado_em=o.ativado_em,
+        bloqueado_ate=o.bloqueado_ate,
+        convite_expira_em=convites.get(o.id),
+    )
+
+
+async def listar_operadores(session: AsyncSession) -> list[ResumoOperador]:
+    operadores = list(
+        (await session.scalars(select(Operador).order_by(Operador.nome, Operador.id))).all()
+    )
+    convites = await _convites_abertos(session, {o.id for o in operadores})
+    return [_resumo(o, convites) for o in operadores]
+
+
+async def resumo_operador(session: AsyncSession, operador_id: uuid.UUID) -> ResumoOperador | None:
+    o = await session.get(Operador, operador_id)
+    if o is None:
+        return None
+    return _resumo(o, await _convites_abertos(session, {o.id}))
+
+
+def _convite_invalido() -> ErroNegocio:
+    return ErroNegocio("ligacao_invalida", "Ligação inválida ou expirada.", status=400)
+
+
+async def _convite_valido(session: AsyncSession, token: str) -> tuple[ConviteOperador, Operador]:
+    if not 20 <= len(token) <= 100:
+        raise _convite_invalido()
+    convite = await session.scalar(
+        select(ConviteOperador)
+        .where(ConviteOperador.token_hash == _hash_convite(token))
+        .with_for_update()
+    )
+    if (
+        convite is None
+        or convite.usado_em is not None
+        or convite.anulado_em is not None
+        or convite.expira_em <= _agora()
+    ):
+        raise _convite_invalido()
+    operador = await session.get(Operador, convite.operador_id, with_for_update=True)
+    if operador is None or not operador.ativo:
+        raise _convite_invalido()
+    return convite, operador
+
+
+async def abrir_convite(session: AsyncSession, token: str) -> InfoConvite:
+    """O nome, o e-mail e o URI otpauth (QR) para a app autenticadora. Não gasta o convite:
+    só quem tem a ligação (enviada para o e-mail do operador) chega aqui. Cada abertura gera
+    um segredo TOTP novo: uma cópia vista antes deixa de servir (revisão B1)."""
+    convite, operador = await _convite_valido(session, token)
+    segredo = pyotp.random_base32()
+    async with com_acao(session, "abrir_convite"):
+        operador.totp_segredo_cifrado = cifrar(segredo, CAMPO_TOTP_OPERADOR, id_linha=operador.id)
+    await session.commit()
+    return InfoConvite(
+        nome=operador.nome,
+        email=operador.email,
+        otpauth_uri=pyotp.TOTP(segredo).provisioning_uri(
+            name=operador.email, issuer_name="Kixi Capital"
+        ),
+        expira_em=convite.expira_em,
+    )
+
+
+async def aceitar_convite(
+    session: AsyncSession, redis: Redis, token: str, palavra_passe: str, codigo_totp: str
+) -> None:
+    """Define a palavra-passe e confirma a app autenticadora com um código certo. À N.ª
+    tentativa errada o convite é anulado (é preciso pedir outro, com quatro olhos)."""
+    p = parametros_autenticacao()
+    convite, operador = await _convite_valido(session, token)
+    domain.validar_palavra_passe(
+        palavra_passe, p.palavra_passe_min, p.palavra_passe_max, operador.email
+    )
+    segredo = decifrar(operador.totp_segredo_cifrado, CAMPO_TOTP_OPERADOR, id_linha=operador.id)
+    passo = _passo_totp(segredo, codigo_totp)
+    if passo is None or not await _passo_totp_novo(redis, operador.id, passo):
+        async with com_acao(session, "convite_codigo_errado"):
+            convite.tentativas_falhadas += 1
+            if convite.tentativas_falhadas >= p.convite_max_tentativas:
+                convite.anulado_em = _agora()
+        await session.commit()
+        raise ErroNegocio("codigo_invalido", "Código de autenticação inválido.", status=400)
+    definir_ator(f"{operador.papel}:{operador.id}")
+    await sincronizar_contexto(session)
+    async with com_acao(session, "aceitar_convite"):
+        convite.usado_em = _agora()
+        operador.hash_palavra_passe = await hash_palavra_passe_async(palavra_passe)
+        operador.ativado_em = _agora()
+        operador.tentativas_falhadas = 0
+        operador.bloqueado_ate = None
+    await session.commit()
 
 
 # --- RF-AUT-04: recuperação da palavra-passe por OTP -------------------------------------
@@ -1292,6 +1690,32 @@ async def operadores_a_avisar(
             return []
         consulta = consulta.where(Operador.banco_id == banco_id)
     return list((await session.scalars(consulta.order_by(Operador.id))).all())
+
+
+@dataclass(frozen=True, slots=True)
+class DescricaoOperador:
+    nome: str
+    papel: str
+    banco_id: uuid.UUID | None
+    ativo: bool
+
+
+async def operadores_por_ids(
+    session: AsyncSession, operador_ids: set[uuid.UUID]
+) -> dict[uuid.UUID, DescricaoOperador]:
+    """Nome, papel e banco dos operadores (também os inativos), para mostrar quem fez cada
+    ação na auditoria (O09). Só leitura; sem e-mail."""
+    if not operador_ids:
+        return {}
+    linhas = await session.execute(
+        select(Operador.id, Operador.nome, Operador.papel, Operador.banco_id, Operador.ativo).where(
+            Operador.id.in_(operador_ids)
+        )
+    )
+    return {
+        ident: DescricaoOperador(nome, papel, banco_id, ativo)
+        for ident, nome, papel, banco_id, ativo in linhas.all()
+    }
 
 
 async def email_de_operador(

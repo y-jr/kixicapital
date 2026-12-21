@@ -64,6 +64,10 @@ class KixiEstadoChip extends StatelessWidget {
     'aberta': 'Aberta',
     'escalada': 'Escalada',
     'resolvida': 'Resolvida',
+    // operador (RF-BKO-07)
+    'ativo': 'Ativo',
+    'convidado': 'Convidado',
+    'inativo': 'Inativo',
   };
 
   static const _positivos = {
@@ -80,6 +84,7 @@ class KixiEstadoChip extends StatelessWidget {
     'executada',
     'resolvida',
     'paga',
+    'ativo',
   };
 
   static const _negativos = {
@@ -106,6 +111,7 @@ class KixiEstadoChip extends StatelessWidget {
     'gerado',
     'escalada',
     'envio_incerto',
+    'convidado',
   };
 
   /// O rótulo em português, ou o próprio código se for desconhecido.

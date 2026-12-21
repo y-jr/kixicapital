@@ -16,6 +16,7 @@
 | `0012_auditoria_particionada_e_selada` | pós-S6 | `auditoria` particionada por mês (RANGE de `em`, UTC) com DEFAULT de segurança; `kixi_auditoria_garantir_particoes`; `auditoria_selo` (cadeia de selos HMAC, só de acrescento) (RNF-12; revisão de segurança S0) |
 | `0014_selo_auditoria_endurecido` | pós-S6 | revisão de segurança da selagem: o trigger dos selos valida contra os dados reais (M2); `kixi_auditoria_transacoes_abertas()` para o papel `kixi_selador` (I1) |
 | `0015_dono_imutavel` | pós-S6 | revisão de segurança (B9): `conta_bancaria` (`id`, `utilizador_id`, `banco_id`, `numero_hash`) e `dispositivo` (`id`, `utilizador_id`, `token_hash`) imutáveis por trigger (ENABLE ALWAYS): o cifrado, preso à linha pelo AAD, fica também preso ao dono |
+| `0016_gestao_backoffice` | backoffice | RF-BKO-07 e RF-BKO-03: `operador.ativado_em` (sem ele não entra); `proposta_admin` (quatro olhos por CHECK, o alvo não decide, o trigger exige o Compliance para aprovar contas Kixi e um Operador Kixi para o resto, nasce pendente, imutável depois de decidida, não se apaga; uma pendente por alvo, por e-mail e por código de banco); `convite_operador` (só o hash do token, um aberto por operador); `parametro.justificacao`; `ux_banco_custodia_flg` (uma só custódia do FLG). Tabelas novas auditadas (o nome e o e-mail do operador proposto omitidos) |
 
 ## Auditoria particionada e selada (0012)
 

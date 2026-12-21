@@ -14,6 +14,9 @@ from kixi.core.redis_cliente import get_redis, limitar
 from kixi.core.security import Papel, exige_papel
 from kixi.modules.identidade import service, sessao_web
 from kixi.modules.identidade.schemas import (
+    ConviteAbrir,
+    ConviteAceitar,
+    ConviteInfo,
     DesafioDoisFatores,
     DoisFatoresPedido,
     EmailVerificar,
@@ -281,6 +284,30 @@ async def concluir_recuperacao(
         pedido.desafio_id,
         pedido.codigo,
         pedido.nova_palavra_passe.get_secret_value(),
+    )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/auth/convite/abrir")
+async def abrir_convite(pedido: ConviteAbrir, session: Sessao) -> ConviteInfo:
+    """RF-BKO-07: o operador convidado abre a ligação do e-mail e vê o QR da aplicação
+    autenticadora. Não gasta o convite."""
+    info = await service.abrir_convite(session, pedido.token)
+    return ConviteInfo(
+        nome=info.nome, email=info.email, otpauth_uri=info.otpauth_uri, expira_em=info.expira_em
+    )
+
+
+@router.post("/auth/convite/aceitar", status_code=status.HTTP_204_NO_CONTENT)
+async def aceitar_convite(pedido: ConviteAceitar, session: Sessao, redis: RedisDep) -> Response:
+    """RF-BKO-07: define a palavra-passe e confirma a aplicação autenticadora com um código.
+    Depois, entra pelo login normal (B01)."""
+    await service.aceitar_convite(
+        session,
+        redis,
+        pedido.token,
+        pedido.palavra_passe.get_secret_value(),
+        pedido.codigo_totp,
     )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 

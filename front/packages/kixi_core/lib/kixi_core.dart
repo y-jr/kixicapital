@@ -4,9 +4,11 @@
 /// (`/openapi.json`) assim que os endpoints estabilizarem; até lá são escritos à mão.
 library;
 
+export 'src/administracao/administracao.dart';
 export 'src/api/cliente_api.dart';
 export 'src/api/nova_tentativa.dart';
 export 'src/api/problema_api.dart';
+export 'src/auditoria/auditoria.dart';
 export 'src/auth/autenticacao.dart';
 export 'src/auth/contrato_sessao_web.dart';
 export 'src/auth/dados_da_sessao.dart';

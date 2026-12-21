@@ -25,7 +25,7 @@ from sqlalchemy.pool import NullPool
 from testcontainers.postgres import PostgresContainer
 from testcontainers.redis import RedisContainer
 
-from kixi.core.db import SessaoKixi, get_session, uuid7
+from kixi.core.db import SessaoKixi, get_session, preparar_sessao, uuid7
 from kixi.core.fila import FilaMemoria, get_fila
 from kixi.core.redis_cliente import get_redis
 from kixi.main import create_app
@@ -114,6 +114,17 @@ async def redis(url_redis: str) -> AsyncIterator[Redis]:
     await cliente.aclose()
 
 
+@pytest.fixture(autouse=True)
+def _parametros_sem_cache() -> Iterator[None]:
+    """Cada teste tem a sua BD (ou o seu estado): as versões de parâmetros lidas num teste não
+    passam para o seguinte (RF-BKO-03)."""
+    from kixi.modules.parametros.service import limpar_cache
+
+    limpar_cache()
+    yield
+    limpar_cache()
+
+
 @pytest.fixture
 def mensageiro() -> MensageiroMemoria:
     return MensageiroMemoria()
@@ -135,6 +146,7 @@ def app_testes(
 
     async def _sessao() -> AsyncIterator[AsyncSession]:
         async with sessoes() as session:
+            await preparar_sessao(session)  # como a app (parâmetros versionados)
             yield session
 
     async def _redis() -> Redis:

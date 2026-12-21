@@ -428,6 +428,35 @@ CLASSIFICACAO: dict[str, dict[str, bool]] = {  # coluna -> é pessoal?
         "totp_segredo_cifrado": True,
         "tentativas_falhadas": False,
         "bloqueado_ate": False,
+        "ativado_em": False,
+    },
+    # RF-BKO-07: o convite guarda só o hash do token (pessoal: omitido).
+    "convite_operador": {
+        "id": False,
+        "criado_em": False,
+        "atualizado_em": False,
+        "operador_id": False,
+        "token_hash": True,
+        "expira_em": False,
+        "usado_em": False,
+        "anulado_em": False,
+        "tentativas_falhadas": False,
+    },
+    # RF-BKO-07/03: o nome e o e-mail do operador proposto vão em `dados`; o filtro tira-os
+    # lá de dentro (test_administracao_api), o resto da proposta fica auditado.
+    "proposta_admin": {
+        "id": False,
+        "criado_em": False,
+        "atualizado_em": False,
+        "tipo": False,
+        "alvo_id": False,
+        "dados": False,
+        "motivo": False,
+        "estado": False,
+        "proposto_por": False,
+        "decidido_por": False,
+        "decidido_em": False,
+        "nota_decisao": False,
     },
     # M1 (revisão S5): a auditoria da notificação guarda só ids, evento, canal e estado; os
     # parâmetros (valores, datas, conta) ficam omitidos, para a retenção apagar de facto.
