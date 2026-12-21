@@ -1,5 +1,7 @@
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from kixi.core.errors import registar_handlers
 from kixi.core.redis_cliente import get_redis
 from kixi.core.security import Papel, chave_sessao_revogada, emitir_token_acesso
 from kixi.main import create_app
@@ -40,10 +42,18 @@ def test_endpoint_protegido_exige_token() -> None:
 
 
 def test_endpoint_por_implementar_devolve_problem_json() -> None:
-    token = emitir_token_acesso("0193-u", Papel.KIXI_COMPLIANCE, sessao_id="s-1")
-    r = client.get("/api/v1/admin/auditoria", headers={"Authorization": f"Bearer {token}"})
+    # Já não há rotas por implementar no MVP; o tratador continua para as que vierem.
+    pequena = FastAPI()
+    registar_handlers(pequena)
+
+    @pequena.get("/por-fazer")
+    async def por_fazer() -> None:
+        raise NotImplementedError
+
+    r = TestClient(pequena).get("/por-fazer")
     assert r.status_code == 501
     assert r.headers["content-type"].startswith("application/problem+json")
+    assert r.json()["code"] == "por_implementar"
 
 
 def test_openapi_lista_os_modulos() -> None:

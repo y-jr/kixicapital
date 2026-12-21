@@ -1,7 +1,16 @@
 import uuid
 from datetime import date, datetime
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, String, UniqueConstraint
+from sqlalchemy import (
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    SmallInteger,
+    String,
+    UniqueConstraint,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from kixi.core.db import Base, ComDatas, ComId
@@ -60,6 +69,33 @@ class Operador(ComId, ComDatas, Base):
     ativo: Mapped[bool] = mapped_column(default=True)
     tentativas_falhadas: Mapped[int] = mapped_column(default=0)
     bloqueado_ate: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Quando aceitou o convite (RF-BKO-07, 0016). Vazio: convidado (ou com o acesso reposto)
+    # e ainda sem palavra-passe; não consegue entrar.
+    ativado_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ConviteOperador(ComId, ComDatas, Base):
+    """Ligação de uso único para um operador definir a palavra-passe e configurar o TOTP
+    (RF-BKO-07). Guarda-se só o SHA-256 do token (256 bits aleatórios)."""
+
+    __tablename__ = "convite_operador"
+    __table_args__ = (
+        CheckConstraint("usado_em IS NULL OR anulado_em IS NULL", name="um_fim"),
+        # Um convite aberto por operador: um novo anula o anterior.
+        Index(
+            "ux_convite_operador_aberto",
+            "operador_id",
+            unique=True,
+            postgresql_where=text("usado_em IS NULL AND anulado_em IS NULL"),
+        ),
+    )
+
+    operador_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("operador.id"))
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    expira_em: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    usado_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    anulado_em: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    tentativas_falhadas: Mapped[int] = mapped_column(SmallInteger, default=0, server_default="0")
 
 
 class Sessao(ComId, ComDatas, Base):

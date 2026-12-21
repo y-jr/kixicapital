@@ -16,6 +16,16 @@ class Banco(ComId, ComDatas, Base):
     custodia_flg: Mapped[bool] = mapped_column(default=False)  # banco de custódia do FLG
     ativo: Mapped[bool] = mapped_column(default=True)
 
+    # Uma só custódia do FLG, também com aprovações em simultâneo (migração 0016).
+    __table_args__ = (
+        Index(
+            "ux_banco_custodia_flg",
+            text("(true)"),
+            unique=True,
+            postgresql_where=text("custodia_flg"),
+        ),
+    )
+
 
 class ValidacaoBancaria(ComId, ComDatas, Base):
     """Validação do participante pelo seu banco (RF-ONB-01 a 05).

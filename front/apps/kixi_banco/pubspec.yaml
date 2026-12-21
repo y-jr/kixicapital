@@ -12,6 +12,8 @@ dependencies:
   flutter:
     sdk: flutter
   flutter_riverpod: ^3.4.3
+  flutter_web_plugins:
+    sdk: flutter
   go_router: ^18.1.2
   kixi_core:
     path: ../../packages/kixi_core

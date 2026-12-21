@@ -54,11 +54,16 @@ void main() {
     expect(milhoesDeKz(4999999), '0,0');
   });
 
-  testWidgets('menu do Operador: Painel, Kixikilas, Relatórios e Parâmetros', (
-    tester,
-  ) async {
+  testWidgets('menu do Operador: Painel, Kixikilas, Relatórios, Parâmetros e '
+      'Operadores e bancos', (tester) async {
     await abrir(tester, papel: 'kixi_operador', em: '/painel');
-    expect(menu(tester), ['Painel', 'Kixikilas', 'Relatórios', 'Parâmetros']);
+    expect(menu(tester), [
+      'Painel',
+      'Kixikilas',
+      'Relatórios',
+      'Parâmetros',
+      'Operadores e bancos',
+    ]);
     // Sem acesso aos lotes: o atalho do painel não navega.
     final router = routerDe(tester);
     router.go('/lotes');
@@ -83,13 +88,21 @@ void main() {
     },
   );
 
-  testWidgets('menu do Compliance: Painel, Razão e Auditoria', (tester) async {
-    await abrir(tester, papel: 'kixi_compliance', em: '/painel');
-    expect(menu(tester), ['Painel', 'Razão', 'Auditoria']);
-    routerDe(tester).go('/excecoes');
-    await tester.pumpAndSettle();
-    expect(find.text('Painel de operações'), findsOneWidget);
-  });
+  testWidgets(
+    'menu do Compliance: Painel, Razão, Auditoria e Operadores e bancos',
+    (tester) async {
+      await abrir(tester, papel: 'kixi_compliance', em: '/painel');
+      expect(menu(tester), [
+        'Painel',
+        'Razão',
+        'Auditoria',
+        'Operadores e bancos',
+      ]);
+      routerDe(tester).go('/excecoes');
+      await tester.pumpAndSettle();
+      expect(find.text('Painel de operações'), findsOneWidget);
+    },
+  );
 
   test('redirecionar: fora do papel volta ao painel', () {
     AsyncData<Utilizador?> de(Papel p) =>

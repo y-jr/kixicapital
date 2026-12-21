@@ -114,6 +114,7 @@ source_modules = [
     "kixi.modules.notificacoes.domain",
     "kixi.modules.relatorios.domain",
     "kixi.modules.auditoria.domain",
+    "kixi.modules.administracao.domain",
 ]
 forbidden_modules = ["fastapi", "sqlalchemy", "celery", "redis"]
 
@@ -131,6 +132,7 @@ modules = [
     "kixi.modules.notificacoes.models",
     "kixi.modules.auditoria.models",
     "kixi.modules.parametros.models",
+    "kixi.modules.administracao.models",
 ]
 
 [[tool.importlinter.contracts]]

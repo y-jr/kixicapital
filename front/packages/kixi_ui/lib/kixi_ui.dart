@@ -1,6 +1,7 @@
 /// Design system da Kixi Capital: tema, formatos pt-AO e componentes partilhados.
 library;
 
+export 'src/componentes/aceitar_convite.dart';
 export 'src/componentes/caixa.dart';
 export 'src/componentes/campo_codigo.dart';
 export 'src/componentes/cartao_valor.dart';

@@ -117,3 +117,39 @@ class FormatoDataDigitada extends TextInputFormatter {
     );
   }
 }
+
+/// Fração decimal em texto ("0.012") -> "1,2%". Sem `double`: só se desloca a vírgula.
+String formatarPercentagem(String fracao) {
+  final negativo = fracao.startsWith('-');
+  final limpo = negativo ? fracao.substring(1) : fracao;
+  final partes = limpo.split('.');
+  final inteiro = partes[0];
+  final decimais = (partes.length > 1 ? partes[1] : '').padRight(2, '0');
+  var parteInteira = (inteiro + decimais.substring(0, 2)).replaceFirst(
+    RegExp(r'^0+(?=\d)'),
+    '',
+  );
+  if (parteInteira.isEmpty) parteInteira = '0';
+  final resto = decimais.substring(2).replaceFirst(RegExp(r'0+$'), '');
+  return '${negativo ? '-' : ''}$parteInteira${resto.isEmpty ? '' : ',$resto'}%';
+}
+
+/// "1,2" ou "1,2%" -> "0.012" (fração em texto, para a API); null se não for válida. Sem
+/// `double`.
+String? lerPercentagem(String texto) {
+  final limpo = texto.replaceAll(RegExp(r'[\s%]'), '').replaceAll('.', ',');
+  final partes = RegExp(r'^(\d{1,3})(?:,(\d{1,6}))?$').firstMatch(limpo);
+  if (partes == null) return null;
+  final digitos = '${partes[1]!.padLeft(3, '0')}${partes[2] ?? ''}';
+  // Duas casas para a esquerda: 001,2 -> 0.012
+  final inteiro = digitos.substring(
+    0,
+    digitos.length - (partes[2]?.length ?? 0) - 2,
+  );
+  final fracao = digitos.substring(
+    digitos.length - (partes[2]?.length ?? 0) - 2,
+  );
+  final i = inteiro.replaceFirst(RegExp(r'^0+(?=\d)'), '');
+  final f = fracao.replaceFirst(RegExp(r'0+$'), '');
+  return f.isEmpty ? (i.isEmpty ? '0' : i) : '${i.isEmpty ? '0' : i}.$f';
+}

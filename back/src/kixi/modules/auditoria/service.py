@@ -32,22 +32,27 @@ import uuid
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
-from sqlalchemy import Row, text
+from sqlalchemy import Row, and_, or_, select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from kixi.config import CHAVE_SELO_DEV, chave_selo_valida, get_settings
 from kixi.core.contexto import ATOR_ANONIMO, contexto_atual
+from kixi.core.excecoes import ErroNegocio
 from kixi.modules.auditoria import domain
+from kixi.modules.auditoria.models import Auditoria
 from kixi.modules.parametros.domain import PARAMETROS_AUDITORIA_PADRAO, ParametrosAuditoria
 
 __all__ = [
     "ChaveSeloEmFalta",
     "EstadoSelagem",
+    "FiltroAuditoria",
+    "LinhaAuditoria",
+    "PaginaAuditoria",
     "ResultadoParticoes",
     "ResultadoSelagem",
     "ResultadoVerificacao",
@@ -56,6 +61,7 @@ __all__ = [
     "estado_selagem",
     "garantir_particoes",
     "mensagem_ancora",
+    "pesquisar",
     "publicar_ancora",
     "registar_evento",
     "selar",
@@ -108,6 +114,136 @@ async def registar_evento(
             "ip": contexto.ip if contexto else None,
             "correlacao": contexto.id_correlacao if contexto else None,
         },
+    )
+
+
+# --- Consulta (O09, RF-BKO-06) --------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class FiltroAuditoria:
+    """Filtros da pesquisa. `de` e `ate` limitam `em` ([de, ate)); os outros são exatos."""
+
+    de: datetime | None = None
+    ate: datetime | None = None
+    ator: str | None = None
+    acao: str | None = None
+    entidade: str | None = None
+    entidade_id: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class LinhaAuditoria:
+    id: uuid.UUID
+    em: datetime
+    ator: str
+    acao: str
+    entidade: str
+    entidade_id: str
+    antes: dict[str, Any] | None
+    depois: dict[str, Any] | None
+    ip: str | None
+    id_correlacao: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class PaginaAuditoria:
+    de: datetime
+    ate: datetime
+    linhas: list[LinhaAuditoria]
+    seguinte: tuple[datetime, uuid.UUID] | None  # (em, id) da última linha, se houver mais
+
+
+def _intervalo(filtro: FiltroAuditoria, p: ParametrosAuditoria) -> tuple[datetime, datetime]:
+    """O intervalo pedido, com os valores por omissão (últimos N dias) e o máximo de dias.
+    Datas sem fuso são recusadas: o servidor não adivinha o fuso de quem pede."""
+    for valor in (filtro.de, filtro.ate):
+        if valor is not None and valor.tzinfo is None:
+            raise ErroNegocio("data_invalida", "As datas têm de indicar o fuso horário.")
+    ate = filtro.ate or datetime.now(UTC)
+    de = filtro.de or ate - timedelta(days=p.consulta_dias_por_omissao)
+    if de >= ate:
+        raise ErroNegocio("intervalo_invalido", "O início tem de ser anterior ao fim.")
+    if ate - de > timedelta(days=p.consulta_dias_max):
+        raise ErroNegocio(
+            "intervalo_grande",
+            f"O intervalo máximo é de {p.consulta_dias_max} dias.",
+        )
+    return de, ate
+
+
+async def pesquisar(
+    session: AsyncSession,
+    filtro: FiltroAuditoria,
+    *,
+    limite: int,
+    depois_de: tuple[datetime, uuid.UUID] | None = None,
+    parametros: ParametrosAuditoria = PARAMETROS_AUDITORIA_PADRAO,
+) -> PaginaAuditoria:
+    """Uma página da auditoria, da mais recente para a mais antiga (`em`, depois `id`).
+
+    O intervalo é sempre limitado (o Postgres só lê as partições desses meses). A própria
+    consulta fica na auditoria (`consultar_auditoria`, com os filtros), na mesma transação:
+    quem chama faz commit. Os dados pessoais já foram omitidos pelo trigger na escrita."""
+    de, ate = _intervalo(filtro, parametros)
+    condicoes = [Auditoria.em >= de, Auditoria.em < ate]
+    for coluna, valor in (
+        (Auditoria.ator, filtro.ator),
+        (Auditoria.acao, filtro.acao),
+        (Auditoria.entidade, filtro.entidade),
+        (Auditoria.entidade_id, filtro.entidade_id),
+    ):
+        if valor is not None:
+            condicoes.append(coluna == valor)
+    if depois_de is not None:
+        em, ident = depois_de
+        condicoes.append(or_(Auditoria.em < em, and_(Auditoria.em == em, Auditoria.id < ident)))
+    linhas = list(
+        (
+            await session.scalars(
+                select(Auditoria)
+                .where(*condicoes)
+                .order_by(Auditoria.em.desc(), Auditoria.id.desc())
+                .limit(limite + 1)
+            )
+        ).all()
+    )
+    mais = len(linhas) > limite
+    linhas = linhas[:limite]
+    await registar_evento(
+        session,
+        "consultar_auditoria",
+        "auditoria",
+        "pesquisa",
+        {
+            "de": de.isoformat(),
+            "ate": ate.isoformat(),
+            "ator": filtro.ator,
+            "acao": filtro.acao,
+            "entidade": filtro.entidade,
+            "entidade_id": filtro.entidade_id,
+            "pagina_seguinte": depois_de is not None,
+        },
+    )
+    return PaginaAuditoria(
+        de=de,
+        ate=ate,
+        linhas=[
+            LinhaAuditoria(
+                id=a.id,
+                em=a.em,
+                ator=a.ator,
+                acao=a.acao,
+                entidade=a.entidade,
+                entidade_id=a.entidade_id,
+                antes=a.antes,
+                depois=a.depois,
+                ip=str(a.ip) if a.ip is not None else None,
+                id_correlacao=a.id_correlacao,
+            )
+            for a in linhas
+        ],
+        seguinte=(linhas[-1].em, linhas[-1].id) if mais and linhas else None,
     )
 
 

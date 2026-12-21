@@ -32,3 +32,5 @@ class Parametro(ComId, ComDatas, Base):
     vigente_desde: Mapped[date]
     proposto_por: Mapped[uuid.UUID] = mapped_column(ForeignKey("operador.id"))
     aprovado_por: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("operador.id"))
+    # O motivo da proposta (mockup O10, 0016); imutável como o resto da versão.
+    justificacao: Mapped[str] = mapped_column(String(500), default="", server_default="")

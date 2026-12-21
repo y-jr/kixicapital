@@ -526,6 +526,16 @@ Caminhos que o backend expõe e que não estavam na tabela acima (lista tirada d
 | POST | /auth/email/verificar | Verificar o e-mail com o token da ligação enviada | identidade | RF-AUT-02 | Público |
 | POST | /auth/recuperar/concluir | Código + nova palavra-passe; termina todas as sessões | identidade | RF-AUT-04 | Público |
 | POST | /auth/operador/login | Login dos operadores do banco e da Kixi: e-mail, palavra-passe e TOTP (B01, TC-19); na web, o refresh token vai em cookie | identidade | RF-BKO-07 | Público (operadores) |
+| POST | /auth/convite/abrir | Abre o convite de um operador (token da ligação do e-mail, no fragmento `#token=`): nome, e-mail e URI `otpauth` da aplicação autenticadora; não gasta o convite | identidade | RF-BKO-07 | Público (convidado) |
+| POST | /auth/convite/aceitar | Define a palavra-passe e confirma um código TOTP; o convite fica usado (24 h, uso único; 5 códigos errados anulam-no) | identidade | RF-BKO-07 | Público (convidado) |
+| POST | /admin/parametros/{id}/aprovar | Aprovar uma versão proposta por outro operador, com um código TOTP novo; entra em vigor na data proposta (sempre a partir de amanhã) | parametros | RF-BKO-03 | Operador Kixi |
+| POST | /admin/parametros/{id}/rejeitar | Rejeitar (outro operador) ou retirar (o autor) uma versão proposta, com nota | parametros | RF-BKO-03 | Operador Kixi |
+| GET | /admin/operadores | Operadores do banco e da Kixi: papel, banco, estado (`ativo`, `convidado`, `inativo`), validade do convite | administracao | RF-BKO-07 | Operador Kixi, Compliance |
+| GET | /admin/bancos | Todos os bancos, ativos ou não | administracao | RF-BKO-03 | Operador Kixi, Compliance |
+| GET | /admin/propostas | Propostas de gestão (filtro `estado`) | administracao | RF-BKO-07, RF-BKO-03 | Operador Kixi, Compliance |
+| POST | /admin/propostas | Propor: criar, desativar, reativar, mudar papel ou repor o acesso de um operador; criar ou alterar um banco. Ninguém propõe alterações à própria conta | administracao | RF-BKO-07, RF-BKO-03 | Operador Kixi |
+| POST | /admin/propostas/{id}/aprovar | Aprovar a proposta de outro operador, com um código TOTP novo; criar ou repor acesso envia o convite por e-mail | administracao | RF-BKO-07, RF-BKO-03 | Operador Kixi (quatro olhos) |
+| POST | /admin/propostas/{id}/rejeitar | Rejeitar (outro operador) ou cancelar (o autor), com nota | administracao | RF-BKO-07, RF-BKO-03 | Operador Kixi |
 | POST | /auth/sair | Terminar sessão (ecrã 16): invalida a sessão e os tokens de acesso dela; na web, lê e apaga o cookie | identidade | a confirmar (RNF-08) | Autenticado (refresh token) |
 | GET | /bancos | Bancos ativos (id, código, nome) para o registo (ecrã 05); só dados públicos, em cache 5 min, limitado por IP | onboarding | RF-AUT-01 | Público |
 | GET | /banco/validacoes/{id} | Detalhe do pedido de validação com os dados completos, só enquanto está pendente; consulta auditada e limitada (B04) | onboarding | RF-BKO-01, RF-ONB-02 | Banco |

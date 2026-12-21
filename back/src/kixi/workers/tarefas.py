@@ -23,6 +23,7 @@ from kixi.core.fila import FilaCelery
 from kixi.modules.candidaturas import service as candidaturas
 from kixi.modules.faturacao import service as faturacao
 from kixi.modules.liquidacao import service as liquidacao
+from kixi.modules.parametros import service as parametros
 from kixi.modules.parametros.service import taxa_e_mandato_incoerentes
 from kixi.workers.celery_app import celery_app
 
@@ -78,6 +79,9 @@ async def _correr[T](job: str, caso: Callable[[AsyncSession], Awaitable[T]]) -> 
         fabrica = async_sessionmaker(engine, expire_on_commit=False, sync_session_class=SessaoKixi)
         with em_contexto(f"job:{job}"):
             async with fabrica() as session:
+                # Os parâmetros versionados em vigor (RF-BKO-03), lidos no início da tarefa.
+                await parametros.recarregar(session)
+                await session.rollback()
                 return await caso(session)
     finally:
         await engine.dispose()

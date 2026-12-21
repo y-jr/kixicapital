@@ -49,6 +49,9 @@ TABELAS_MIGRADAS = frozenset(
         "dispositivo",
         # Pós-S6 — selos da auditoria (0012; as partições `auditoria_p*` ficam de fora)
         "auditoria_selo",
+        # Backoffice — operadores, bancos e convites (0016)
+        "proposta_admin",
+        "convite_operador",
     }
 )
 

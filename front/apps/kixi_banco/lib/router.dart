@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:kixi_core/kixi_core.dart';
 import 'package:kixi_ui/kixi_ui.dart';
 
+import 'features/auth/convite_pagina.dart';
 import 'features/auth/entrar_pagina.dart';
 import 'features/candidaturas/candidaturas_pagina.dart';
 import 'features/ciclos/ciclo_detalhe_pagina.dart';
@@ -38,6 +39,9 @@ const destinos = [
 /// Sem sessão de um operador de banco, só o B01; com sessão, o B01 leva ao painel (B02).
 String? redirecionar(AsyncValue<Utilizador?> sessao, Uri uri) {
   final caminho = uri.path;
+  // RF-BKO-07: o convite abre-se sem sessão (e sem esperar por ela: o token vai no
+  // fragmento e não deve passar para outro URL).
+  if (caminho == '/convite') return null;
   if (sessao.isLoading && !sessao.hasValue) {
     return caminho == '/a-carregar'
         ? null
@@ -75,6 +79,15 @@ final routerProvider = Provider<GoRouter>((ref) {
             const Scaffold(body: Center(child: KixiLogo(altura: 40))),
       ),
       GoRoute(path: '/entrar', builder: (_, _) => const EntrarPagina()),
+      GoRoute(
+        path: '/convite',
+        builder: (_, state) => ConvitePagina(
+          // Na web, o fragmento (#token=…) também está em Uri.base.
+          fragmento: state.uri.fragment.isNotEmpty
+              ? state.uri.fragment
+              : Uri.base.fragment,
+        ),
+      ),
       ShellRoute(
         builder: (context, state, child) => KixiShell(
           titulo: 'Portal do Banco',
