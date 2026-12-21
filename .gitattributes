@@ -3,3 +3,5 @@
 *.sh      text eol=lf
 *.alloy   text eol=lf
 Dockerfile text eol=lf
+# XSD oficiais da ISO 20022: guardados byte a byte, para o SHA-256 bater com o publicado.
+back/src/kixi_bank_gateway/xsd/*.xsd -text

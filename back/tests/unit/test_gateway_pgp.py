@@ -135,3 +135,24 @@ def test_repr_sem_segredos() -> None:
         assert c.kixi.senha not in repr(cofre)
     finally:
         cofre.fechar()
+
+
+def test_m2_conteudo_descomprimido_acima_do_teto_e_recusado(banco: CofrePgp) -> None:
+    """Uma mensagem comprimida pequena que se expande para lá do teto não chega a ser lida."""
+    c = chaves()
+    pequena = novo_cofre(c.kixi, c.banco)
+    pequena.max_claro = 64 * 1024
+    try:
+        cifrado = banco.assinar_e_cifrar(b"0" * (1024 * 1024), c.kixi.fingerprint)
+        assert len(cifrado) < 64 * 1024  # comprimido
+        with pytest.raises(FicheiroInvalido) as exc:  # o gpg pára: a assinatura fica por ver
+            pequena.decifrar_e_verificar(cifrado, c.banco.fingerprint)
+        assert exc.value.codigo in (CodigoErro.DECIFRAGEM_FALHOU, CodigoErro.ASSINATURA_INVALIDA)
+        assert (
+            pequena.decifrar_e_verificar(
+                banco.assinar_e_cifrar(CLARO, c.kixi.fingerprint), c.banco.fingerprint
+            )
+            == CLARO
+        )
+    finally:
+        pequena.fechar()

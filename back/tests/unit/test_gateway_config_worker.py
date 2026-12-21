@@ -56,6 +56,23 @@ def test_config_de_dev() -> None:
     assert config.retornos_segundos == 300
 
 
+def test_formato_iso20022_com_conta_flg_e_bic() -> None:
+    banco = carregar_config(
+        _env(
+            GATEWAY_BANCO_BAI_FORMATO="iso20022-v1",
+            GATEWAY_BANCO_BAI_CONTA_FLG="ao06 0040 0000 1111 1111 1110 1",
+            GATEWAY_BANCO_BAI_BIC="baipaolu",
+        )
+    ).bancos["BAI"]
+    assert (banco.formato, banco.conta_flg, banco.bic) == (
+        "iso20022-v1",
+        "AO06004000001111111111101",
+        "BAIPAOLU",
+    )
+    assert carregar_config(_env()).bancos["BAI"].conta_flg is None  # csv-v1 não precisa
+    assert "AO06004000001111111111101" not in repr(banco)  # fora dos repr e dos logs (B2)
+
+
 def test_repr_sem_segredos() -> None:
     texto = repr(carregar_config(_env(GATEWAY_BANCO_BAI_SENHA="senha-secreta")))
     for segredo in ("senha-secreta", "segredo-s3", "PRIVATE KEY", CHAVE_FILA_DEV):
@@ -82,6 +99,9 @@ def test_chaves_em_ficheiro(tmp_path: Path) -> None:
         ({"GATEWAY_BANCO_BAI_PORTA": "x"}, "PORTA"),
         ({"GATEWAY_BANCO_BAI_PASTA_ENVIO": "../etc"}, "PASTA_ENVIO"),
         ({"GATEWAY_BANCO_BAI_FORMATO": "posicional"}, "FORMATO"),
+        ({"GATEWAY_BANCO_BAI_FORMATO": "iso20022-v1"}, "CONTA_FLG é obrigatória"),
+        ({"GATEWAY_BANCO_BAI_CONTA_FLG": "0040-1111"}, "CONTA_FLG inválida"),
+        ({"GATEWAY_BANCO_BAI_BIC": "BAI"}, "BIC inválido"),
         ({"GATEWAY_S3_SEGREDO": ""}, "GATEWAY_S3_SEGREDO"),
     ],
 )

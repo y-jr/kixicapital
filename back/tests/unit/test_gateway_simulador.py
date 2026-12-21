@@ -17,7 +17,8 @@ from gateway_apoio import CHAVE_FILA, chaves, lote_exemplo, mensagem_lote, novo_
 from kixi_bank_gateway.adaptadores import AdaptadorMemoria
 from kixi_bank_gateway.arquivo import ArquivoMemoria
 from kixi_bank_gateway.envelope import abrir, selar
-from kixi_bank_gateway.formato import CSV_V1, Movimento
+from kixi_bank_gateway.formato import CSV_V1, Formato, Movimento
+from kixi_bank_gateway.formato_iso20022 import FormatoIso20022
 from kixi_bank_gateway.pgp import CofrePgp
 from kixi_bank_gateway.servico import (
     TAREFA_IMPORTAR_EXTRATO,
@@ -50,24 +51,33 @@ def cofres() -> Iterator[tuple[CofrePgp, CofrePgp, CofrePgp]]:
         cofre.fechar()
 
 
+ISO = FormatoIso20022(conta_flg="AO06004000001111111111101")
+
+
 def _contexto(
-    kixi: CofrePgp, adaptador: AdaptadorMemoria, enviadas: list[tuple[str, list[Any], str]]
+    kixi: CofrePgp,
+    adaptador: AdaptadorMemoria,
+    enviadas: list[tuple[str, list[Any], str]],
+    formato: Formato = CSV_V1,
 ) -> Contexto:
     return Contexto(
         chave_fila=CHAVE_FILA,
         arquivo=ArquivoMemoria(),
         pgp=kixi,
-        bancos={"BAI": LigacaoBanco("BAI", CSV_V1, chaves().banco.fingerprint, lambda: adaptador)},
+        bancos={"BAI": LigacaoBanco("BAI", formato, chaves().banco.fingerprint, lambda: adaptador)},
         enviar_tarefa=lambda n, a, f: enviadas.append((n, a, f)),
         relogio=lambda: datetime.now(ZoneInfo("Africa/Luanda")),
     )
 
 
-def test_ciclo_com_o_banco_simulado(cofres: tuple[CofrePgp, CofrePgp, CofrePgp]) -> None:
+@pytest.mark.parametrize(("formato", "motivo"), [(CSV_V1, "SALDO"), (ISO, "AM04")])
+def test_ciclo_com_o_banco_simulado(
+    cofres: tuple[CofrePgp, CofrePgp, CofrePgp], formato: Any, motivo: str
+) -> None:
     kixi, banco, _ = cofres
     gateway = AdaptadorMemoria("BAI")
     enviadas: list[tuple[str, list[Any], str]] = []
-    ctx = _contexto(kixi, gateway, enviadas)
+    ctx = _contexto(kixi, gateway, enviadas, formato)
 
     resultado = tratar_enviar_lote(
         ctx, selar(CHAVE_FILA, "enviar_lote", LOTE.lote_id, mensagem_lote(LOTE))
@@ -82,9 +92,11 @@ def test_ciclo_com_o_banco_simulado(cofres: tuple[CofrePgp, CofrePgp, CofrePgp])
         pgp_banco=banco,
         fingerprint_kixi=chaves().kixi.fingerprint,
         recusar=["KXAB12C4"],
-        motivo="SALDO",
+        motivo=motivo,
+        formato=formato,
     )
     assert escritos == [nome_retorno(resultado["nome"])]
+    assert resultado["nome"].endswith(f"{formato.extensao}.pgp")
     assert resultado["nome"] in lado_banco.processados
 
     for nome, conteudo in lado_banco.enviados.items():
@@ -93,7 +105,7 @@ def test_ciclo_com_o_banco_simulado(cofres: tuple[CofrePgp, CofrePgp, CofrePgp])
     assert mensagem["valido"] and mensagem["lote_id"] == LOTE.lote_id
     assert [(r["referencia"], r["estado"], r["motivo"]) for r in mensagem["registos"]] == [
         ("KXAB12C3", "executado", ""),
-        ("KXAB12C4", "recusado", "SALDO"),
+        ("KXAB12C4", "recusado", motivo),
         ("KXAB12C5", "executado", ""),
     ]
     publicada = abrir(CHAVE_FILA, "importar_retorno", enviadas[-1][1][0])

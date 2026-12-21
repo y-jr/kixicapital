@@ -150,3 +150,28 @@ corpo uma linha por movimento com `referencia;valor` (com sinal, em cêntimos).
 - Para aprovar um lote de pagamentos, comissões ou receita, é preciso um extrato com data ≥ à data
   do lote cujo saldo confira com o razão. Sem ele, a aprovação dá 409 `extrato_em_falta` ou
   `flg_nao_confere` (`# a confirmar`: idade máxima do extrato e se o banco envia extratos intradiários).
+
+## Formatos dos ficheiros (19/12/2026)
+
+O contrato da fila não muda com o formato: o gateway converte os mesmos JSON para o formato do
+banco (`GATEWAY_BANCO_<B>_FORMATO`).
+
+- **`csv-v1`**: CSV com linha de controlo e trailer (`formato.py`); nomes `….csv.pgp`.
+- **`iso20022-v1`**: pain.008.001.08 (`contribuicoes`), pain.001.001.09 (`pagamentos`,
+  `comissoes`, `receita`), retorno em pain.002.001.10 e extrato da conta FLG em camt.053.001.08
+  (`formato_iso20022.py`, XSD oficiais em `kixi_bank_gateway/xsd/`); nomes `….xml.pgp`.
+  - O `lote_id` vai no `MsgId` sem hífens (o `MsgId` tem até 35 caracteres) e volta no
+    `OrgnlMsgId`; o gateway exige que o `lote_id` seja um UUID na forma canónica.
+  - Precisa de `GATEWAY_BANCO_<B>_CONTA_FLG` (e, opcional, `_BIC`).
+  - Os ficheiros recebidos são validados contra o XSD antes das regras do contrato; os códigos de
+    erro novos são `xml_mal_formado`, `mensagem_desconhecida`, `esquema_invalido`,
+    `moeda_invalida` e `conta_divergente`.
+  - Limites antes da validação (revisão de segurança): XML em claro até 32 MiB
+    (`ficheiro_grande`), profundidade até 32 níveis e sem `SplmtryData` (`esquema_invalido`); o
+    gpg pára aos 64 MiB descomprimidos. No pain.002, `GrpSts`, `PmtInfSts` e `NbOfTxsPerSts`, se
+    vierem, têm de bater com o estado de cada instrução.
+- **Qualquer formato:** uma falha inesperada a ler um ficheiro (que nenhuma regra previu) rejeita-o
+  inteiro com `erro_leitura` em vez de parar a recolha; um ficheiro cujo processamento falhe fica
+  no servidor e a recolha segue para os seguintes.
+  - Versões das mensagens, nomes dos participantes, referência do mandato e estados aceites:
+    a confirmar com o banco piloto (lista no topo de `formato_iso20022.py`).

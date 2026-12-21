@@ -624,3 +624,69 @@ def test_m1_reprocessar_recusa_o_que_nao_esta_no_arquivo(
     with pytest.raises(ValueError):
         reprocessar(m.ctx, **argumentos)
     assert m.enviadas == []
+
+
+# --- revisão ISO 20022 (A1): uma falha inesperada não pára a recolha do banco ---------------------
+
+
+class _FormatoQueRebenta:
+    """Um formato cuja leitura levanta uma exceção que nenhum código previu."""
+
+    identificador = "teste"
+    extensao = ".xml"
+
+    def e_extrato(self, conteudo: bytes) -> bool:
+        raise RecursionError("fundo demais")
+
+
+def test_a1_falha_inesperada_rejeita_o_ficheiro_inteiro(m: Montagem) -> None:
+    ctx = replace(
+        m.ctx,
+        bancos={"BAI": LigacaoBanco("BAI", _FormatoQueRebenta(), "BANCO", lambda: m.adaptador)},  # type: ignore[arg-type]
+    )
+    for nome in ("RET_A.xml.pgp", "RET_B.xml.pgp"):
+        m.adaptador.colocar_retorno(nome, PgpFalso("BANCO").assinar_e_cifrar(b"<x/>", "KIXI"))
+
+    publicadas = recolher_retornos(ctx, "BAI")
+
+    assert [(p["nome"], p["valido"], p["erro"]) for p in publicadas] == [
+        ("RET_A.xml.pgp", False, "erro_leitura"),
+        ("RET_B.xml.pgp", False, "erro_leitura"),
+    ]
+    assert set(m.adaptador.processados) == {"RET_A.xml.pgp", "RET_B.xml.pgp"}
+
+
+def test_a1_um_ficheiro_que_falha_nao_impede_os_seguintes(
+    m: Montagem, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from kixi_bank_gateway import servico
+
+    original = servico.processar_retorno
+
+    def processar(ctx: Contexto, ligacao: LigacaoBanco, nome: str, conteudo: bytes) -> Any:
+        if nome.startswith("RET_A"):
+            raise RuntimeError("inesperado")
+        return original(ctx, ligacao, nome, conteudo)
+
+    monkeypatch.setattr(servico, "processar_retorno", processar)
+    m.adaptador.colocar_retorno("RET_A.csv.pgp", _ficheiro_retorno())
+    m.adaptador.colocar_retorno("RET_B.csv.pgp", _ficheiro_retorno())
+
+    publicadas = recolher_retornos(m.ctx, "BAI")
+
+    assert [p["nome"] for p in publicadas] == ["RET_B.csv.pgp"]
+    assert "RET_A.csv.pgp" in m.adaptador.retornos  # fica no servidor para a próxima recolha
+
+
+def test_a1_falha_do_arquivo_continua_a_repetir_a_tarefa(
+    m: Montagem, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from kixi_bank_gateway import servico
+
+    def processar(*_: Any) -> Any:
+        raise ErroArquivo("arquivo_indisponivel")
+
+    monkeypatch.setattr(servico, "processar_retorno", processar)
+    m.adaptador.colocar_retorno("RET_A.csv.pgp", _ficheiro_retorno())
+    with pytest.raises(ErroArquivo):
+        recolher_retornos(m.ctx, "BAI")
