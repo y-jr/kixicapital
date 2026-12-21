@@ -110,6 +110,24 @@ Map<String, dynamic> propostaJson({String autor = 'o-2'}) => {
   'decidido_em': null,
   'nota_decisao': null,
   'criado_em': '2026-10-28T16:05:00Z',
+  'exige_compliance': false,
+};
+
+/// Criar uma conta da Kixi: aprova-a o Compliance (revisão A2).
+Map<String, dynamic> propostaContaKixiJson() => {
+  ...propostaJson(),
+  'id': 'pa-2',
+  'tipo': 'criar_operador',
+  'alvo_id': null,
+  'alvo': 'Gil Neto',
+  'dados': {
+    'nome_operador': 'Gil Neto',
+    'email': 'gil@kixicapital.ao',
+    'papel': 'kixi_financeiro',
+    'banco_id': null,
+  },
+  'motivo': 'Reforço da equipa financeira.',
+  'exige_compliance': true,
 };
 
 void main() {
@@ -272,7 +290,7 @@ void main() {
       'papel': 'banco_analista',
       'banco_id': 'b-1',
     });
-    expect(find.textContaining('Falta a aprovação'), findsOneWidget);
+    expect(find.textContaining('à espera de aprovação'), findsOneWidget);
   });
 
   testWidgets('Propostas: outro operador aprova com TOTP', (tester) async {
@@ -329,6 +347,60 @@ void main() {
     await tester.tap(find.text('Propostas (1)'));
     await tester.pumpAndSettle();
     expect(find.widgetWithText(FilledButton, 'Aprovar'), findsNothing);
+  });
+
+  testWidgets('Contas Kixi: o Operador não aprova; o Compliance aprova', (
+    tester,
+  ) async {
+    final respostas = {
+      '/admin/operadores': () => json(200, <Object>[]),
+      '/admin/bancos': () => json(200, bancosJson),
+      '/admin/propostas': () => json(200, [propostaContaKixiJson()]),
+      '/admin/propostas/pa-2/aprovar': () => json(204, null),
+    };
+    await abrir(
+      tester,
+      papel: 'kixi_operador',
+      em: '/administracao',
+      respostas: respostas,
+    );
+    await tester.tap(find.text('Propostas (1)'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Criar operador Gil Neto (Financeiro Kixi)'),
+      findsOneWidget,
+    );
+    expect(find.text('Conta da Kixi: aprova-a o Compliance.'), findsOneWidget);
+    final aprovar = tester.widget<FilledButton>(
+      find.widgetWithText(FilledButton, 'Aprovar'),
+    );
+    expect(aprovar.onPressed, isNull);
+    expect(find.widgetWithText(OutlinedButton, 'Rejeitar'), findsOneWidget);
+
+    final servidor = ServidorFalso()..respostas.addAll(respostas);
+    await abrir(
+      tester,
+      papel: 'kixi_compliance',
+      em: '/administracao',
+      servidor: servidor,
+    );
+    await tester.tap(find.text('Propostas (1)'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Aprovar'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Código da aplicação autenticadora'),
+      '112233',
+    );
+    await tester.pump();
+    await tester.tap(find.widgetWithText(FilledButton, 'Aprovar').last);
+    await tester.pumpAndSettle();
+    expect(
+      servidor.pedidos
+          .lastWhere((p) => p.$1 == '/admin/propostas/pa-2/aprovar')
+          .$2,
+      {'codigo_totp': '112233'},
+    );
   });
 
   testWidgets('Financeiro não vê operadores nem parâmetros', (tester) async {

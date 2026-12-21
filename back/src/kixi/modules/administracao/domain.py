@@ -30,6 +30,11 @@ TIPOS_OPERADOR = frozenset(
 TIPOS_BANCO = frozenset({TipoProposta.CRIAR_BANCO, TipoProposta.ALTERAR_BANCO})
 TIPOS_CRIAR = frozenset({TipoProposta.CRIAR_OPERADOR, TipoProposta.CRIAR_BANCO})
 
+# Papéis da Kixi (os valores de `kixi.core.security.Papel`; o domínio não importa FastAPI).
+PAPEIS_KIXI = frozenset({"kixi_operador", "kixi_financeiro", "kixi_compliance"})
+PAPEL_COMPLIANCE = "kixi_compliance"
+PAPEL_OPERADOR = "kixi_operador"
+
 # Campos de `dados` por tipo (todos obrigatórios; nenhum outro é aceite).
 CAMPOS: dict[TipoProposta, frozenset[str]] = {
     TipoProposta.CRIAR_OPERADOR: frozenset({"nome_operador", "email", "papel", "banco_id"}),
@@ -44,6 +49,19 @@ CAMPOS: dict[TipoProposta, frozenset[str]] = {
         {"codigo", "nome", "dia_processamento_salarios", "custodia_flg", "ativo"}
     ),
 }
+
+
+def exige_compliance(tipo: TipoProposta, dados: dict[str, object], papel_alvo: str | None) -> bool:
+    """Criar, promover ou reativar uma conta da Kixi aprova-o o Compliance, não outro Operador
+    Kixi (revisão de segurança A2: dois operadores em conluio não criam identidades novas
+    para aprovar sozinhos lotes ou parâmetros). `papel_alvo`: o papel atual do operador alvo.
+
+    Repor o acesso fica de fora: o convite vai para o e-mail que a conta já tem."""
+    if tipo in (TipoProposta.CRIAR_OPERADOR, TipoProposta.MUDAR_PAPEL_OPERADOR):
+        return dados.get("papel") in PAPEIS_KIXI
+    if tipo == TipoProposta.REATIVAR_OPERADOR:
+        return papel_alvo in PAPEIS_KIXI
+    return False
 
 
 class DadosInvalidos(ValueError):

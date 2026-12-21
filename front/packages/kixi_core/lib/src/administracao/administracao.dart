@@ -205,6 +205,7 @@ class PropostaAdmin {
     this.decididoPor,
     this.decididoEm,
     this.notaDecisao,
+    this.exigeCompliance = false,
   });
 
   factory PropostaAdmin.deJson(Map<String, dynamic> json) => PropostaAdmin(
@@ -222,6 +223,7 @@ class PropostaAdmin {
         : DateTime.parse(json['decidido_em'] as String),
     notaDecisao: json['nota_decisao'] as String?,
     criadoEm: DateTime.parse(json['criado_em'] as String),
+    exigeCompliance: json['exige_compliance'] as bool? ?? false,
   );
 
   final String id;
@@ -236,6 +238,10 @@ class PropostaAdmin {
   final DateTime? decididoEm;
   final String? notaDecisao;
   final DateTime criadoEm;
+
+  /// Criar, promover ou reativar uma conta da Kixi: aprova-a o Compliance, não outro
+  /// Operador Kixi (revisão de segurança A2).
+  final bool exigeCompliance;
 }
 
 /// GET/PUT /admin/parametros, /admin/operadores, /admin/bancos e /admin/propostas.

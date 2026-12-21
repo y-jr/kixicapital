@@ -1,6 +1,8 @@
 """Operadores e bancos com quatro olhos no backoffice (RF-BKO-07, RF-BKO-03): propostas,
 aprovação com TOTP, convite por e-mail, desativação com sessões terminadas e bancos.
 
+Criar, promover ou reativar uma conta da Kixi aprova-o o Compliance (revisão A2).
+
 TC-19 (2FA de operadores) continua em `test_login_api.py`; aqui o operador convidado só entra
 depois de configurar a aplicação autenticadora. Cada teste tem a sua BD.
 """
@@ -40,6 +42,12 @@ async def ana(engine: AsyncEngine) -> dict[str, str]:
 @pytest.fixture
 async def bruno(engine: AsyncEngine) -> dict[str, str]:
     return await operador(engine, Papel.KIXI_OPERADOR)
+
+
+@pytest.fixture
+async def clara(engine: AsyncEngine) -> dict[str, str]:
+    """Compliance: aprova criar, promover ou reativar contas da Kixi (revisão A2)."""
+    return await operador(engine, Papel.KIXI_COMPLIANCE)
 
 
 async def _propor(
@@ -193,6 +201,7 @@ async def test_rf_bko_07_desativar_termina_as_sessoes(
     mensageiro: MensageiroMemoria,
     ana: dict[str, str],
     bruno: dict[str, str],
+    clara: dict[str, str],
 ) -> None:
     carla = await operador(engine, Papel.KIXI_FINANCEIRO)
     r = await _login(api, carla["email"], PALAVRA_PASSE, _codigo(carla["totp"]))
@@ -210,7 +219,7 @@ async def test_rf_bko_07_desativar_termina_as_sessoes(
 
     # Revisão M1: volta com credenciais novas e um convite; as antigas já não entram.
     ident = (await _propor(api, ana, "reativar_operador", carla["id"])).json()["id"]
-    assert (await _aprovar(api, bruno, ident)).status_code == 204
+    assert (await _aprovar(api, clara, ident)).status_code == 204
     assert (await _operadores(api, ana))[carla["email"]]["estado"] == "convidado"
     assert _token_do_convite(mensageiro, carla["email"])
     r = await _login(api, carla["email"], PALAVRA_PASSE, _codigo(carla["totp"]))
@@ -223,6 +232,7 @@ async def test_rf_bko_07_mudar_papel_e_repor_acesso(
     mensageiro: MensageiroMemoria,
     ana: dict[str, str],
     bruno: dict[str, str],
+    clara: dict[str, str],
 ) -> None:
     carla = await operador(engine, Papel.KIXI_FINANCEIRO)
     r = await _propor(api, ana, "mudar_papel_operador", carla["id"], {"papel": "banco_analista"})
@@ -230,7 +240,7 @@ async def test_rf_bko_07_mudar_papel_e_repor_acesso(
     ident = (
         await _propor(api, ana, "mudar_papel_operador", carla["id"], {"papel": "kixi_compliance"})
     ).json()["id"]
-    assert (await _aprovar(api, bruno, ident)).status_code == 204
+    assert (await _aprovar(api, clara, ident)).status_code == 204
     assert (await _operadores(api, ana))[carla["email"]]["papel"] == "kixi_compliance"
 
     ident = (await _propor(api, ana, "repor_acesso_operador", carla["id"])).json()["id"]
@@ -284,7 +294,7 @@ async def test_rf_bko_07_convite_anulado_depois_de_codigos_errados(
     api: httpx.AsyncClient,
     mensageiro: MensageiroMemoria,
     ana: dict[str, str],
-    bruno: dict[str, str],
+    clara: dict[str, str],
 ) -> None:
     dados = {
         "nome_operador": "Dora",
@@ -293,7 +303,7 @@ async def test_rf_bko_07_convite_anulado_depois_de_codigos_errados(
         "banco_id": None,
     }
     ident = (await _propor(api, ana, "criar_operador", dados=dados)).json()["id"]
-    assert (await _aprovar(api, bruno, ident)).status_code == 204
+    assert (await _aprovar(api, clara, ident)).status_code == 204
     token = _token_do_convite(mensageiro, "dora@kixicapital.ao")
     assert "localhost:8082/convite#token=" in mensageiro.enviadas[-1].texto  # backoffice
     pedido = {"token": token, "palavra_passe": NOVA_PALAVRA_PASSE, "codigo_totp": "000000"}
@@ -435,7 +445,7 @@ async def test_rf_bko_07_cada_abertura_do_convite_gera_outro_segredo(
     api: httpx.AsyncClient,
     mensageiro: MensageiroMemoria,
     ana: dict[str, str],
-    bruno: dict[str, str],
+    clara: dict[str, str],
 ) -> None:
     """Revisão B1: um segredo visto antes (ligação reencaminhada) deixa de servir."""
     dados = {
@@ -445,7 +455,7 @@ async def test_rf_bko_07_cada_abertura_do_convite_gera_outro_segredo(
         "banco_id": None,
     }
     ident = (await _propor(api, ana, "criar_operador", dados=dados)).json()["id"]
-    assert (await _aprovar(api, bruno, ident)).status_code == 204
+    assert (await _aprovar(api, clara, ident)).status_code == 204
     token = _token_do_convite(mensageiro, "filipa@kixicapital.ao")
 
     def segredo(r: httpx.Response) -> str:
@@ -470,3 +480,67 @@ async def test_rf_bko_03_uma_so_custodia_tambem_na_bd(engine: AsyncEngine) -> No
     await criar_banco(engine, custodia=True)
     with pytest.raises(Exception, match="ux_banco_custodia_flg"):
         await criar_banco(engine, custodia=True)
+
+
+async def test_rf_bko_07_contas_kixi_aprovadas_pelo_compliance(
+    api: httpx.AsyncClient,
+    engine: AsyncEngine,
+    ana: dict[str, str],
+    bruno: dict[str, str],
+    clara: dict[str, str],
+) -> None:
+    """Revisão A2: dois Operadores Kixi não criam, promovem nem reativam contas da Kixi
+    sozinhos; aprova-o o Compliance. O resto continua com outro Operador, e o Compliance
+    não o aprova nem o rejeita. A BD também o garante."""
+    dados = {
+        "nome_operador": "Gil",
+        "email": "gil@kixicapital.ao",
+        "papel": "kixi_financeiro",
+        "banco_id": None,
+    }
+    criar = (await _propor(api, ana, "criar_operador", dados=dados)).json()["id"]
+    banco = await criar_banco(engine)
+    carla = await operador(engine, Papel.BANCO_ANALISTA, banco["id"])
+    desativar = (await _propor(api, ana, "desativar_operador", carla["id"])).json()["id"]
+
+    propostas = {p["id"]: p for p in (await api.get(PROPOSTAS, headers=cab(clara))).json()}
+    assert propostas[criar]["exige_compliance"] is True
+    assert propostas[desativar]["exige_compliance"] is False
+
+    r = await _aprovar(api, bruno, criar)
+    assert (r.status_code, r.json()["code"]) == (403, "exige_compliance")
+    r = await _aprovar(api, clara, desativar)
+    assert (r.status_code, r.json()["code"]) == (403, "exige_operador")
+    r = await api.post(
+        f"{PROPOSTAS}/{desativar}/rejeitar", headers=cab(clara), json={"nota": "Não"}
+    )
+    assert (r.status_code, r.json()["code"]) == (403, "exige_operador")
+
+    # Na BD: um Operador Kixi não fica como quem aprovou a criação de uma conta Kixi.
+    async with sessoes(engine)() as s:
+        with pytest.raises(Exception, match="não pode ser aprovada"):
+            await s.execute(
+                text(
+                    "UPDATE proposta_admin SET estado = 'aprovada', decidido_por = :quem,"
+                    " decidido_em = now() WHERE id = :id"
+                ),
+                {"id": criar, "quem": bruno["id"]},
+            )
+
+    assert (await _aprovar(api, clara, criar)).status_code == 204
+    assert (await _aprovar(api, bruno, desativar)).status_code == 204
+    operadores = await _operadores(api, ana)
+    assert operadores["gil@kixicapital.ao"]["papel"] == "kixi_financeiro"
+    assert operadores[carla["email"]]["estado"] == "inativo"
+
+    # O Compliance rejeita o que lhe cabe aprovar (aqui, reativar um Operador Kixi).
+    async with sessoes(engine)() as s:
+        await s.execute(
+            text("UPDATE operador SET ativo = false WHERE id = :id"), {"id": bruno["id"]}
+        )
+        await s.commit()
+    reativar = (await _propor(api, ana, "reativar_operador", bruno["id"])).json()["id"]
+    r = await api.post(
+        f"{PROPOSTAS}/{reativar}/rejeitar", headers=cab(clara), json={"nota": "Sem motivo."}
+    )
+    assert r.status_code == 204, r.text

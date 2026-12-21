@@ -6,7 +6,8 @@ Create Date: 2026-12-20
 
 - `proposta_admin`: pedidos de criar, desativar, reativar, mudar o papel ou repor o acesso
   de um operador, e de criar ou alterar um banco. Um operador Kixi propõe, outro aprova
-  (`ck_proposta_admin_quatro_olhos`). Os dados da proposta nunca mudam; só a decisão
+  (`ck_proposta_admin_quatro_olhos`); criar, promover ou reativar uma conta da Kixi aprova-o
+  o Compliance (revisão A2, no trigger `proposta_admin_proteger`). Os dados da proposta nunca mudam; só a decisão
   (pendente -> aprovada | rejeitada | cancelada), e uma vez decidida a linha é imutável
   (trigger `proposta_admin_proteger`). Uma só proposta pendente por alvo (operador ou
   banco), por e-mail de operador novo e por código de banco novo.
@@ -43,6 +44,9 @@ TIPOS_PROPOSTA = (
 )
 
 
+_PAPEIS_KIXI = "'kixi_operador', 'kixi_financeiro', 'kixi_compliance'"
+
+
 def _datas() -> list[sa.Column]:  # type: ignore[type-arg]
     return [
         sa.Column(
@@ -72,6 +76,9 @@ def _auditar(tabela: str, extra: str = "") -> None:
 
 _PROPOSTA_PROTEGER = f"""
 CREATE FUNCTION proposta_admin_proteger() RETURNS trigger {_CABECALHO}
+DECLARE
+    papel_decisor text;
+    papel_exigido text;
 BEGIN
     IF TG_OP = 'INSERT' THEN
         IF NEW.estado <> 'pendente' OR NEW.decidido_por IS NOT NULL
@@ -95,6 +102,21 @@ BEGIN
     THEN
         RAISE EXCEPTION 'a proposta % só pode ser decidida, sem outras alterações', OLD.id
             USING ERRCODE = 'integrity_constraint_violation';
+    END IF;
+    -- Quem aprova (revisão A2): o Compliance se a proposta criar, promover ou reativar uma
+    -- conta da Kixi; senão, um Operador Kixi.
+    IF NEW.estado = 'aprovada' THEN
+        papel_exigido := CASE WHEN (NEW.tipo IN ('criar_operador', 'mudar_papel_operador')
+                     AND NEW.dados->>'papel' IN ({_PAPEIS_KIXI}))
+                    OR (NEW.tipo = 'reativar_operador'
+                        AND EXISTS (SELECT 1 FROM operador
+                                    WHERE id = NEW.alvo_id AND papel IN ({_PAPEIS_KIXI})))
+            THEN 'kixi_compliance' ELSE 'kixi_operador' END;
+        SELECT papel INTO papel_decisor FROM operador WHERE id = NEW.decidido_por;
+        IF papel_decisor IS DISTINCT FROM papel_exigido THEN
+            RAISE EXCEPTION 'a proposta % não pode ser aprovada por %', OLD.id, papel_decisor
+                USING ERRCODE = 'integrity_constraint_violation';
+        END IF;
     END IF;
     RETURN NEW;
 END $$

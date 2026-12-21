@@ -1,8 +1,10 @@
 """Interface pública do módulo administracao.
 
 Propostas com quatro olhos para operadores (RF-BKO-07) e bancos (RF-BKO-03): um operador
-Kixi propõe, outro aprova (com um código TOTP novo, na API). A alteração executa-se pelos
-serviços dos módulos donos (identidade, onboarding), na mesma transação da decisão.
+Kixi propõe, outro aprova (com um código TOTP novo, na API). Criar, promover ou reativar uma
+conta da Kixi aprova-o o Compliance (revisão A2); o resto, outro Operador Kixi. A alteração
+executa-se pelos serviços dos módulos donos (identidade, onboarding), na mesma transação da
+decisão.
 
 Regras além do CHECK da BD:
 - ninguém propõe nem aprova uma alteração sobre a própria conta;
@@ -26,11 +28,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from kixi.core.excecoes import ErroNegocio
 from kixi.core.security import Papel
 from kixi.modules.administracao.domain import (
+    PAPEL_COMPLIANCE,
+    PAPEL_OPERADOR,
     TIPOS_BANCO,
     TIPOS_CRIAR,
     TIPOS_OPERADOR,
     DadosInvalidos,
     TipoProposta,
+    exige_compliance,
     verificar_campos,
 )
 from kixi.modules.administracao.models import PropostaAdmin
@@ -61,9 +66,10 @@ class ResumoProposta:
     decidido_em: datetime | None
     nota_decisao: str | None
     criado_em: datetime
+    exige_compliance: bool  # quem a aprova: o Compliance (True) ou outro Operador Kixi
 
 
-def _resumo(p: PropostaAdmin) -> ResumoProposta:
+def _resumo(p: PropostaAdmin, compliance: bool) -> ResumoProposta:
     return ResumoProposta(
         p.id,
         p.tipo,
@@ -76,7 +82,26 @@ def _resumo(p: PropostaAdmin) -> ResumoProposta:
         p.decidido_em,
         p.nota_decisao,
         p.criado_em,
+        compliance,
     )
+
+
+async def _papeis_dos_alvos(
+    session: AsyncSession, propostas: list[PropostaAdmin]
+) -> dict[uuid.UUID, str]:
+    """O papel atual dos operadores a reativar (só esses contam para `exige_compliance`)."""
+    ids = {
+        p.alvo_id
+        for p in propostas
+        if p.tipo == TipoProposta.REATIVAR_OPERADOR and p.alvo_id is not None
+    }
+    operadores = await identidade.operadores_por_ids(session, ids)
+    return {i: o.papel for i, o in operadores.items()}
+
+
+def _exige_compliance(p: PropostaAdmin, papeis_alvo: dict[uuid.UUID, str]) -> bool:
+    papel_alvo = papeis_alvo.get(p.alvo_id) if p.alvo_id is not None else None
+    return exige_compliance(TipoProposta(p.tipo), dict(p.dados), papel_alvo)
 
 
 def _papel(valor: object) -> Papel:
@@ -290,9 +315,20 @@ async def aprovar(
             "Uma alteração à sua conta tem de ser aprovada por outros.",
             status=403,
         )
-    proponente = (await identidade.operadores_por_ids(session, {proposta.proposto_por})).get(
-        proposta.proposto_por
-    )
+    pessoas = await identidade.operadores_por_ids(session, {proposta.proposto_por, operador_id})
+    decisor, proponente = pessoas.get(operador_id), pessoas.get(proposta.proposto_por)
+    compliance = _exige_compliance(proposta, await _papeis_dos_alvos(session, [proposta]))
+    papel_decisor = decisor.papel if decisor is not None else None
+    if compliance and papel_decisor != PAPEL_COMPLIANCE:
+        raise ErroNegocio(
+            "exige_compliance",
+            "Criar, promover ou reativar uma conta da Kixi é aprovado pelo Compliance.",
+            status=403,
+        )
+    if not compliance and papel_decisor != PAPEL_OPERADOR:
+        raise ErroNegocio(
+            "exige_operador", "Esta proposta é aprovada por um Operador Kixi.", status=403
+        )
     if proponente is None or not proponente.ativo or proponente.papel != Papel.KIXI_OPERADOR.value:
         raise ErroNegocio(
             "proponente_inativo",
@@ -315,8 +351,17 @@ async def rejeitar(
     session: AsyncSession, operador_id: uuid.UUID, proposta_id: uuid.UUID, nota: str
 ) -> None:
     """Outro operador rejeita; quem propôs cancela a sua. O alvo não decide (revisão A1):
-    senão vetava a própria desativação."""
+    senão vetava a própria desativação. O Compliance só rejeita as que lhe cabe aprovar."""
     proposta = await _pendente(session, proposta_id)
+    decisor = (await identidade.operadores_por_ids(session, {operador_id})).get(operador_id)
+    papel = decisor.papel if decisor is not None else None
+    if papel != PAPEL_OPERADOR and not (
+        papel == PAPEL_COMPLIANCE
+        and _exige_compliance(proposta, await _papeis_dos_alvos(session, [proposta]))
+    ):
+        raise ErroNegocio(
+            "exige_operador", "Esta proposta é decidida por um Operador Kixi.", status=403
+        )
     if proposta.alvo_id == operador_id:
         raise ErroNegocio(
             "propria_conta",
@@ -342,4 +387,6 @@ async def listar(
     consulta = select(PropostaAdmin).order_by(PropostaAdmin.criado_em.desc()).limit(limite)
     if estado is not None:
         consulta = consulta.where(PropostaAdmin.estado == estado)
-    return [_resumo(p) for p in await session.scalars(consulta)]
+    propostas = list(await session.scalars(consulta))
+    papeis_alvo = await _papeis_dos_alvos(session, propostas)
+    return [_resumo(p, _exige_compliance(p, papeis_alvo)) for p in propostas]

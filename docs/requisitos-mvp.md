@@ -534,8 +534,8 @@ Caminhos que o backend expõe e que não estavam na tabela acima (lista tirada d
 | GET | /admin/bancos | Todos os bancos, ativos ou não | administracao | RF-BKO-03 | Operador Kixi, Compliance |
 | GET | /admin/propostas | Propostas de gestão (filtro `estado`) | administracao | RF-BKO-07, RF-BKO-03 | Operador Kixi, Compliance |
 | POST | /admin/propostas | Propor: criar, desativar, reativar, mudar papel ou repor o acesso de um operador; criar ou alterar um banco. Ninguém propõe alterações à própria conta | administracao | RF-BKO-07, RF-BKO-03 | Operador Kixi |
-| POST | /admin/propostas/{id}/aprovar | Aprovar a proposta de outro operador, com um código TOTP novo; criar ou repor acesso envia o convite por e-mail | administracao | RF-BKO-07, RF-BKO-03 | Operador Kixi (quatro olhos) |
-| POST | /admin/propostas/{id}/rejeitar | Rejeitar (outro operador) ou cancelar (o autor), com nota | administracao | RF-BKO-07, RF-BKO-03 | Operador Kixi |
+| POST | /admin/propostas/{id}/aprovar | Aprovar a proposta de outro operador, com um código TOTP novo; criar ou repor acesso envia o convite por e-mail. Criar, promover ou reativar uma conta da Kixi aprova-o o Compliance (`exige_compliance`) | administracao | RF-BKO-07, RF-BKO-03 | Operador Kixi (quatro olhos); Compliance nas contas Kixi |
+| POST | /admin/propostas/{id}/rejeitar | Rejeitar (outro operador) ou cancelar (o autor), com nota | administracao | RF-BKO-07, RF-BKO-03 | Operador Kixi; Compliance nas contas Kixi |
 | POST | /auth/sair | Terminar sessão (ecrã 16): invalida a sessão e os tokens de acesso dela; na web, lê e apaga o cookie | identidade | a confirmar (RNF-08) | Autenticado (refresh token) |
 | GET | /bancos | Bancos ativos (id, código, nome) para o registo (ecrã 05); só dados públicos, em cache 5 min, limitado por IP | onboarding | RF-AUT-01 | Público |
 | GET | /banco/validacoes/{id} | Detalhe do pedido de validação com os dados completos, só enquanto está pendente; consulta auditada e limitada (B04) | onboarding | RF-BKO-01, RF-ONB-02 | Banco |

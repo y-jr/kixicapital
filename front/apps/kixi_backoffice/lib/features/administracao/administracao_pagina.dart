@@ -8,7 +8,8 @@ import '../comum/quatro_olhos.dart';
 
 /// Operadores e bancos (RF-BKO-07, RF-BKO-03). **Sem mockup**: segue o O10. Um Operador
 /// Kixi propõe (criar, desativar, reativar, mudar papel, repor acesso; criar ou alterar um
-/// banco) e outro aprova com um código da aplicação autenticadora. O Compliance só consulta.
+/// banco) e outro aprova com um código da aplicação autenticadora. Criar, promover ou
+/// reativar uma conta da Kixi aprova-o o Compliance (revisão A2); fora disso, só consulta.
 /// O operador criado recebe por e-mail um convite de uso único (24 h).
 final operadoresProvider = FutureProvider.autoDispose<List<OperadorResumo>>(
   (ref) => ref.watch(administracaoProvider).operadores(),
@@ -152,9 +153,7 @@ Future<void> _proporSimples(
 void _avisarProposta(BuildContext context) => ScaffoldMessenger.of(context)
     .showSnackBar(
       const SnackBar(
-        content: Text(
-          'Proposta registada. Falta a aprovação de outro operador.',
-        ),
+        content: Text('Proposta registada. Fica à espera de aprovação.'),
       ),
     );
 
@@ -399,6 +398,8 @@ class _Propostas extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final propor = _podePropor(ref);
+    final compliance =
+        ref.watch(utilizadorAtualProvider).value?.papel == Papel.kixiCompliance;
     final eu = ref.watch(utilizadorAtualProvider).value?.id;
     final servico = ref.read(administracaoProvider);
     final suave = TextStyle(
@@ -422,6 +423,12 @@ class _Propostas extends ConsumerWidget {
                 final autor = p.propostoPor.id == eu;
                 final pendente = p.estado == 'pendente';
                 final descricao = descreverProposta(p);
+                // Quem decide: o Compliance as contas Kixi; outro Operador o resto.
+                final decide = propor || (compliance && p.exigeCompliance);
+                final aprova =
+                    !autor &&
+                    p.alvoId != eu &&
+                    (p.exigeCompliance ? compliance : propor);
                 return Card(
                   margin: EdgeInsets.zero,
                   child: Padding(
@@ -451,7 +458,15 @@ class _Propostas extends ConsumerWidget {
                         Text('Motivo: ${p.motivo}'),
                         if (p.notaDecisao != null)
                           Text('Nota: ${p.notaDecisao}'),
-                        if (pendente && propor) ...[
+                        if (pendente && p.exigeCompliance)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: Text(
+                              'Conta da Kixi: aprova-a o Compliance.',
+                              style: suave,
+                            ),
+                          ),
+                        if (pendente && decide) ...[
                           const SizedBox(height: 12),
                           Row(
                             mainAxisAlignment: MainAxisAlignment.end,
@@ -474,7 +489,7 @@ class _Propostas extends ConsumerWidget {
                               ),
                               const SizedBox(width: 12),
                               FilledButton(
-                                onPressed: autor || p.alvoId == eu
+                                onPressed: !aprova
                                     ? null
                                     : () async {
                                         final feito = await aprovarComCodigo(

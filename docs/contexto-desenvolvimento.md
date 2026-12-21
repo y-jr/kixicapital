@@ -460,8 +460,9 @@ O plano tem 7 sprints de 2 semanas (secção 15). O **S0** (infraestrutura, CI/C
      - backoffice e portal do banco com caminhos sem `#` (`usePathUrlStrategy`), para a ligação `/convite#token=` abrir o convite;
      - parâmetros: não se propõe uma versão para antes de outra já aprovada (seria desfeita por ela); a aprovação fecha 10 min antes da meia-noite da véspera; uma linha ilegível já não deita abaixo a cache; salário mínimo vazio ou com os três níveis; teto de 100.000.000.000 Kz nos limites de cobrança;
      - cada abertura do convite gera um segredo TOTP novo; quem propôs tem de continuar Operador Kixi ativo para a proposta se aprovar; uma só custódia FLG também por índice único; aprovações cruzadas em deadlock dão 409; as listagens de operadores e propostas ficam auditadas.
+     - **segregação de funções (A2, decidido a 21/12/2026):** criar, promover ou reativar uma conta da Kixi (Operador, Financeiro, Compliance) aprova-o o **Compliance**, não outro Operador Kixi; o resto continua com outro Operador. O Compliance rejeita só as que lhe cabe aprovar. Garantido também no trigger `proposta_admin_proteger` (papel de quem aprova). `exige_compliance` na listagem; o ecrã mostra "Conta da Kixi: aprova-a o Compliance."
    - **a confirmar:**
-     - **segregação de funções (revisão A2):** dois Operadores Kixi podem criar contas Financeiro ou Operador e, em conluio, aprovar lotes ou parâmetros sozinhos; hipóteses: aprovação por outro papel (Compliance) ao criar ou promover papéis Kixi, domínio de e-mail corporativo obrigatório, aviso ao Compliance;
+     - repor o acesso de uma conta Kixi continua com outro Operador (o convite vai para o e-mail que a conta já tem); com um só Compliance ativo, ninguém cria nem reativa contas Kixi se ele faltar;
      - prazo de validade das propostas pendentes (hoje não caducam) e step-up TOTP também para rejeitar;
      - anonimizar `proposta_admin.dados` (nome e e-mail) das propostas não aprovadas ao fim de N dias (Lei 22/11; hoje a tabela não se apaga);
      - palavras-passe dos operadores contra uma lista de palavras-passe comprometidas (ASVS V2.1.7; já era assim antes);

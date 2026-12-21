@@ -1,7 +1,8 @@
 """Operadores, bancos e propostas com quatro olhos no backoffice (RF-BKO-03, RF-BKO-07).
 
-Propor e aprovar: só o Operador da Kixi (outro operador aprova, com um código TOTP novo).
-Consultar: Operador e Compliance.
+Propor: só o Operador da Kixi. Aprovar (com um código TOTP novo): outro Operador Kixi, ou o
+Compliance se a proposta criar, promover ou reativar uma conta da Kixi (revisão A2); o
+serviço decide qual. Consultar: Operador e Compliance.
 """
 
 import uuid
@@ -31,6 +32,8 @@ OperadorKixi = Annotated[dict[str, Any], Depends(exige_papel(Papel.KIXI_OPERADOR
 Consulta = Annotated[
     dict[str, Any], Depends(exige_papel(Papel.KIXI_OPERADOR, Papel.KIXI_COMPLIANCE))
 ]
+# Aprovar e rejeitar: o serviço vê, proposta a proposta, se cabe ao Operador ou ao Compliance.
+Decisor = Consulta
 Sessao = Annotated[AsyncSession, Depends(get_session)]
 RedisDep = Annotated[Redis, Depends(get_redis)]
 
@@ -125,6 +128,7 @@ class PropostaResumo(BaseModel):
     decidido_em: datetime | None
     nota_decisao: str | None
     criado_em: datetime
+    exige_compliance: bool  # aprova-a o Compliance (criar, promover ou reativar conta Kixi)
 
 
 @router.get("/admin/propostas")
@@ -179,6 +183,7 @@ async def listar_propostas(
             decidido_em=p.decidido_em,
             nota_decisao=p.nota_decisao,
             criado_em=p.criado_em,
+            exige_compliance=p.exige_compliance,
         )
         for p in propostas
     ]
@@ -227,7 +232,7 @@ class Aprovacao(BaseModel):
 async def aprovar(
     proposta_id: uuid.UUID,
     pedido: Aprovacao,
-    user: OperadorKixi,
+    user: Decisor,
     session: Sessao,
     redis: RedisDep,
     mensageiro: Annotated[Mensageiro, Depends(get_mensageiro)],
@@ -257,7 +262,8 @@ class Rejeicao(BaseModel):
 
 @router.post("/admin/propostas/{proposta_id}/rejeitar", status_code=status.HTTP_204_NO_CONTENT)
 async def rejeitar(
-    proposta_id: uuid.UUID, pedido: Rejeicao, user: OperadorKixi, session: Sessao
+    proposta_id: uuid.UUID, pedido: Rejeicao, user: Decisor, session: Sessao
 ) -> None:
-    """Outro operador rejeita; quem propôs cancela a sua."""
+    """Outro operador rejeita; quem propôs cancela a sua. O Compliance rejeita as que lhe
+    cabe aprovar."""
     await service.rejeitar(session, uuid.UUID(user["sub"]), proposta_id, pedido.nota)
